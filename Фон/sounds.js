@@ -1,6 +1,10 @@
 // Фон/sounds.js
 // Realitic Atmosphere — звуковой движок (сервисный блок, не знает о других блоках).
-// НОВОЕ: нормализация громкости по RMS (dBFS) с допуском ±10% от целевой полосы.
+// Нормализация громкости управляется флагом normalize из вызова:
+//   normalize: true  → RMS подводится к полосе -14 dBFS ±5%; треки >= 6 c сначала
+//                      выравниваются внутри (оконный AGC ±6 дБ);
+//   normalize: false → звук играет как есть, громкость = переданный volume (%).
+// Дефолт: type 'effects' → true, type 'music' → false.
 class SoundEngine {
     constructor() {
         this.ctx = null;
@@ -18,15 +22,14 @@ class SoundEngine {
         this._dolbyGraphs = new Set();
 
         // ===== НОРМАЛИЗАЦИЯ =====
-        this.normGain = {};                 // id → множитель громкости
-        this.NORM_TARGET_DB = -14;          // целевой RMS, dBFS
-        this.NORM_BAND = 0.10;              // допуск ±10%
-        this.NORM_MAX_GAIN = 8;             // предел усиления ×8
-        this.NORM_MIN_GAIN = 0.2;           // предел ослабления ×0.2
-        this.NORM_SKIP = new Set([          // музыку меню не трогаем (калибрована шинами)
-            'menu_theme', 'menu_settings_theme', 'menu_game_settings_theme',
-            'menu_titles', 'settings_music'
-        ]);
+        this.normGain = {};            // ключ "id|1" / "id|0" → множитель
+        this.normMeta = {};            // ключ → { normalized, leveled, dbfs, gain }
+        this.NORM_TARGET_DB = -14;
+        this.NORM_BAND = 0.05;         // ±5%
+        this.NORM_MAX_GAIN = 8;
+        this.NORM_MIN_GAIN = 0.2;
+        this.LEVEL_MIN = 6.0;          // сек, длиннее → выравнивание внутри трека
+        this.LEVEL_CLAMP = [0.5, 2.0]; // ±6 дБ
     }
 
     init() {
@@ -54,7 +57,7 @@ class SoundEngine {
         this.setMasterVolume('effects', this.volumes.effects);
     }
 
-    // ===== ЗАМЕР ГРОМКОСТИ: RMS + пик по всем каналам =====
+    // ===== ЗАМЕР РЕАЛЬНОЙ ГРОМКОСТИ (dBFS), не зависит от volume (%) =====
     _measure(buffer) {
         let sum = 0, count = 0, peak = 0;
         for (let c = 0; c < buffer.numberOfChannels; c++) {
@@ -67,26 +70,83 @@ class SoundEngine {
             }
             count += d.length;
         }
-        const rms = count ? Math.sqrt(sum / count) : 0;
-        return { rms, peak };
+        return { rms: count ? Math.sqrt(sum / count) : 0, peak };
     }
 
-    // ===== НОРМАЛИЗАЦИЯ: подводим RMS к полосе target ±10% =====
-    _normalize(id, buffer) {
-        if (this.NORM_SKIP.has(id)) return 1;
+    // ===== ВЫРАВНИВАНИЕ ГРОМКОСТИ ВНУТРИ ТРЕКА (оконный AGC) =====
+    _levelTrack(buffer) {
+        const sr = buffer.sampleRate;
+        const n = buffer.numberOfChannels;
+        const win = Math.floor(sr * 0.25);
+        const hop = Math.floor(sr * 0.05);
+        const frames = Math.max(1, Math.floor(buffer.length / hop));
+        const rmsArr = new Float32Array(frames);
+        for (let f = 0; f < frames; f++) {
+            const start = f * hop;
+            const end = Math.min(buffer.length, start + win);
+            let sum = 0, cnt = 0;
+            for (let c = 0; c < n; c++) {
+                const d = buffer.getChannelData(c);
+                for (let i = start; i < end; i++) { sum += d[i] * d[i]; cnt++; }
+            }
+            rmsArr[f] = cnt ? Math.sqrt(sum / cnt) : 0;
+        }
+        const active = Array.from(rmsArr).filter(r => r > 0.001).sort((a, b) => a - b);
+        if (active.length < 4) return false;
+        const med = active[Math.floor(active.length / 2)];
+        const gains = new Float32Array(frames);
+        for (let f = 0; f < frames; f++) {
+            const r = rmsArr[f];
+            gains[f] = r > 0.0008
+                ? Math.min(this.LEVEL_CLAMP[1], Math.max(this.LEVEL_CLAMP[0], med / r))
+                : 1;
+        }
+        const sm = Math.max(1, Math.round(0.3 * sr / hop));
+        const smooth = new Float32Array(frames);
+        for (let f = 0; f < frames; f++) {
+            let acc = 0, cnt = 0;
+            for (let k = Math.max(0, f - sm); k <= Math.min(frames - 1, f + sm); k++) { acc += gains[k]; cnt++; }
+            smooth[f] = acc / cnt;
+        }
+        for (let c = 0; c < n; c++) {
+            const d = buffer.getChannelData(c);
+            for (let i = 0; i < d.length; i++) {
+                const pos = i / hop;
+                const f0 = Math.min(frames - 1, Math.floor(pos));
+                const f1 = Math.min(frames - 1, f0 + 1);
+                const t = pos - f0;
+                d[i] *= smooth[f0] + (smooth[f1] - smooth[f0]) * t;
+            }
+        }
+        return true;
+    }
+
+    // ===== НОРМАЛИЗАЦИЯ ПО ФЛАГУ =====
+    _normalize(id, buffer, flag) {
+        const key = id + '|' + (flag ? '1' : '0');
+        if (!flag) {
+            this.normMeta[key] = { normalized: false, leveled: false, dbfs: null, gain: 1 };
+            return 1;
+        }
+        let leveled = false;
+        if (buffer.duration >= this.LEVEL_MIN) leveled = this._levelTrack(buffer);
         const { rms, peak } = this._measure(buffer);
-        if (rms < 1e-4 || peak < 1e-4) return 1;               // тишина — не трогаем
-        const target = Math.pow(10, this.NORM_TARGET_DB / 20); // линейный RMS цели
+        if (rms < 1e-4 || peak < 1e-4) {
+            this.normMeta[key] = { normalized: true, leveled, dbfs: null, gain: 1 };
+            return 1;
+        }
+        const target = Math.pow(10, this.NORM_TARGET_DB / 20);
         const lo = target * (1 - this.NORM_BAND);
         const hi = target * (1 + this.NORM_BAND);
         let gain = 1;
-        if (rms < lo) gain = lo / rms;        // тише полосы → тянем к нижней границе
-        else if (rms > hi) gain = hi / rms;   // громче полосы → прижимаем к верхней
+        if (rms < lo) gain = lo / rms;
+        else if (rms > hi) gain = hi / rms;
         gain = Math.min(gain, this.NORM_MAX_GAIN);
         gain = Math.max(gain, this.NORM_MIN_GAIN);
-        gain = Math.min(gain, 0.98 / peak);   // защита от клиппинга
+        gain = Math.min(gain, 0.98 / peak);
         const db = 20 * Math.log10(rms);
-        console.info(`[Sounds] norm ${id}: ${db.toFixed(1)} dBFS → gain ×${gain.toFixed(2)}`);
+        this.normMeta[key] = { normalized: true, leveled, dbfs: Math.round(db * 10) / 10, gain: Math.round(gain * 100) / 100 };
+        console.info(`[Sounds] norm ${id}: ${db.toFixed(1)} dBFS${leveled ? ' (трек выровнен)' : ''} → gain ×${gain.toFixed(2)}`);
         return gain;
     }
 
@@ -100,15 +160,21 @@ class SoundEngine {
                 if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
                 arrayBuffer = await response.arrayBuffer();
             }
-            const buffer = await this.ctx.decodeAudioData(arrayBuffer);
-            this.loadedBuffers[id] = buffer;
-            this.normGain[id] = this._normalize(id, buffer);
+            this.loadedBuffers[id] = await this.ctx.decodeAudioData(arrayBuffer);
         } catch (e) {
             console.warn(`Ошибка загрузки звука ${id}:`, e);
         }
     }
 
-    getNormGain(id) { return this.normGain[id] ?? 1; }
+    getNormGain(id, normalize) {
+        const key = id + '|' + (normalize ? '1' : '0');
+        if (this.normGain[key] !== undefined) return this.normGain[key];
+        const buf = this.loadedBuffers[id];
+        if (!buf) return 1;
+        this.normGain[key] = this._normalize(id, buf, normalize);
+        return this.normGain[key];
+    }
+    getNormInfo(id, normalize) { return this.normMeta[id + '|' + (normalize ? '1' : '0')] || null; }
 
     _dolbyParams(intensity) {
         const i = intensity / 100;
@@ -201,7 +267,8 @@ class SoundEngine {
             reverb = false, dolby = false, dolbyMode = 'none',
             modeOverride = null, panSweep = false, channelGains = null,
             tailFade = 0, cutTo = 0,
-            loopEndOffset = 0, offset = 0
+            loopEndOffset = 0, offset = 0,
+            normalize = (type === 'effects')   // ★ флаг из блока; дефолт: эффекты — да, музыка — нет
         } = options;
 
         const buffer = this.loadedBuffers[id];
@@ -214,8 +281,7 @@ class SoundEngine {
         }
 
         const gainNode = this.ctx.createGain();
-        // ★ громкость звука × нормализационный множитель (по децибелам) ★
-        gainNode.gain.value = volume * this.getNormGain(id);
+        gainNode.gain.value = volume * this.getNormGain(id, normalize);
         const targetBus = type === 'music' ? this.masterMusic : this.masterEffects;
         const chain = [gainNode];
         const t0 = this.ctx.currentTime;

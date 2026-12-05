@@ -39,7 +39,6 @@ export const Menu = {
     ]
   },
 
-  // Вспомогательная функция для получения громкости с учетом настроек
   getMusicVolume(base = 0.32) {
     const mult = (Settings.current.masterVolume || 100) / 100;
     return base * mult;
@@ -56,7 +55,7 @@ export const Menu = {
     this.currentState = mode;
     this.isTransitioning = false;
     this.currentScreen = 'main';
-    this.duck = 1;  // начинаем с полной громкости на титульном экране
+    this.duck = 1;
 
     const container = document.getElementById('game-container');
     if (!container) throw new Error('game-container was not found');
@@ -193,7 +192,7 @@ export const Menu = {
     const footerEl = container.querySelector('.woland-menu__footer');
     const titleScreen = container.querySelector('.woland-menu__title-screen');
 
-    // ★ ЗАПУСК МУЗЫКИ С УЧЕТОМ НАСТРОЕК ★
+    // ★ ЗАПУСК МУЗЫКИ: normalize:false — музыка живёт по % шин ★
     if (window.SoundsEngine) {
       window.SoundsEngine.init();
       
@@ -202,7 +201,6 @@ export const Menu = {
           if (window.SoundsEngine.currentMusicTrack !== 'menu_theme') {
             window.SoundsEngine.setMasterVolume('music', 0);
             
-            // Применяем громкость из настроек
             const finalVol = this.getMusicVolume(0.32);
             const isDolby = Settings.current.audioMode === 'dolby';
             
@@ -211,12 +209,12 @@ export const Menu = {
               type: 'music',
               dolby: isDolby,
               loopEndOffset: 0.41,
-              volume: finalVol
+              volume: finalVol,
+              normalize: false
             });
             
             window.SoundsEngine.currentMusicTrack = 'menu_theme';
             
-            // Плавное появление до нужной громкости
             let vol = 0; 
             const step = finalVol / 20;
             const fadeIn = setInterval(() => {
@@ -248,13 +246,13 @@ export const Menu = {
       titleScreen.style.pointerEvents = 'auto';
     }, 4000);
 
+    // ★ ГРОЗА: normalize:true — эффекты выравниваются по dB ★
     const playThunder = () => {
       if (!window.SoundsEngine) return;
       const mainSound = THUNDER_SOUNDS[Math.floor(Math.random() * THUNDER_SOUNDS.length)];
       const mainPan = Math.random() * 2 - 1;
       const mainVol = Math.random() * 0.5 + 0.5;
       
-      // ★ ГРОМОСТЬ С УЧЕТОМ НАСТРОЕК И DUCK ★
       const finalVol = mainVol * this.getEffectsVolume(1.0) * (this.duck ?? 1);
       const isDolby = Settings.current.audioMode === 'dolby';
 
@@ -263,7 +261,8 @@ export const Menu = {
         pan: mainPan, 
         volume: finalVol, 
         reverb: true,
-        dolby: isDolby
+        dolby: isDolby,
+        normalize: true
       });
       
       if (Math.random() > 0.4) {
@@ -276,7 +275,8 @@ export const Menu = {
             pan: mainPan > 0 ? -0.9 : 0.9, 
             volume: echoVol, 
             reverb: true,
-            dolby: isDolby
+            dolby: isDolby,
+            normalize: true
           });
         }, Math.random() * 600 + 200);
       }
@@ -375,12 +375,13 @@ export const Menu = {
       if (this.isTransitioning) return;
       this.isTransitioning = true;
 
-      // ★ КНОПКИ С УЧЕТОМ ГРОМКОСТИ И DUCK ★
+      // ★ КНОПКИ: normalize:true ★
       if (window.SoundsEngine && btnInfo.sound) {
         window.SoundsEngine.play(btnInfo.sound, { 
           type: 'effects',
           dolby: false,
-          volume: this.getEffectsVolume(1.0) * (this.duck ?? 1)
+          volume: this.getEffectsVolume(1.0) * (this.duck ?? 1),
+          normalize: true
         });
       }
 
@@ -402,12 +403,12 @@ export const Menu = {
         this.isTransitioning = false;
       }
       else {
-        // ★ ПЕРЕХОД В ИГРУ: FADE OUT С УЧЕТОМ DUCK ★
         if (window.SoundsEngine) {
           window.SoundsEngine.play('transition', { 
             type: 'effects', 
             dolby: false,
-            volume: this.getEffectsVolume(1.0) * (this.duck ?? 1)
+            volume: this.getEffectsVolume(1.0) * (this.duck ?? 1),
+            normalize: true
           });
 
           const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(0.32);
@@ -465,7 +466,8 @@ export const Menu = {
               window.SoundsEngine.currentMusicTrack = null;
               const isDolby = Settings.current.audioMode === 'dolby';
               window.SoundsEngine.play('menu_theme', { 
-                loop: true, type: 'music', dolby: isDolby, loopEndOffset: 0.41, volume: this.getMusicVolume(0.32)
+                loop: true, type: 'music', dolby: isDolby, loopEndOffset: 0.41,
+                volume: this.getMusicVolume(0.32), normalize: false
               });
             }
           }
@@ -476,18 +478,17 @@ export const Menu = {
     const goToMenu = () => {
       if (this.isTransitioning || this.currentState === 'menu') return;
       this.isTransitioning = true;
-      this.duck = 0.5;  // ★ ПРИГЛУШАЕМ КНОПКИ/ГРОМ В МЕНЮ
+      this.duck = 0.5;
       
       menuEl.classList.add('menu-mode', 'dark-shade');
       
-      // ★ ЗВУК ПЕРЕХОДА С DUCK ★
       if (window.SoundsEngine) window.SoundsEngine.play('transition', { 
         type: 'effects', 
         dolby: false,
-        volume: this.getEffectsVolume(1.0) * (this.duck ?? 1)
+        volume: this.getEffectsVolume(1.0) * (this.duck ?? 1),
+        normalize: true
       });
 
-      // ★ FADE OUT ШИН (MUSIC И EFFECTS ОТДЕЛЬНО) ★
       if (window.SoundsEngine) {
         const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(0.32);
         const mTo = this.getMusicVolume(0.32) * 0.5;
@@ -521,13 +522,13 @@ export const Menu = {
       backBtn.onclick = () => {
         if (this.isTransitioning) return;
         this.isTransitioning = true;
-        this.duck = 1;  // ★ ВОССТАНАВЛИВАЕМ ПОЛНУЮ ГРОМКОСТЬ НА ТИТУЛЬНОМ ★
+        this.duck = 1;
         
-        // ★ КНОПКА НАЗАД (БЕЗ DUCK, Т.К. УЖЕ duck=1) ★
         if (window.SoundsEngine) window.SoundsEngine.play('btn_back', { 
           type: 'effects', 
           dolby: false,
-          volume: this.getEffectsVolume(1.0) * (this.duck ?? 1)
+          volume: this.getEffectsVolume(1.0) * (this.duck ?? 1),
+          normalize: true
         });
         
         backBtn.style.opacity = '0';
@@ -539,7 +540,6 @@ export const Menu = {
 
         menuEl.classList.remove('menu-mode', 'dark-shade');
         
-        // ★ FADE IN ШИН (MUSIC И EFFECTS ОТДЕЛЬНО) ★
         if (window.SoundsEngine) {
           const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(0.32) * 0.5;
           const mTo = this.getMusicVolume(0.32);

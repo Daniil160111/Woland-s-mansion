@@ -39,7 +39,8 @@ const TIPS = {
   textureQuality: 'Детализация текстур поверхностей.',
   drawDistance: 'Как далеко видны объекты. Влияет на производительность.',
   resetAll: 'Вернуть все настройки к заводским. Игра перезапустится.',
-  clearCache: 'Очистить кэш медиа и кода. Игра перезапустится.'
+  clearCache: 'Очистить кэш медиа и кода. Игра перезапустится.',
+  saveLogs: 'Сохранить логи работы приложения в файл wm.logs.txt.'
 };
 
 export const SettingsMenu = {
@@ -91,7 +92,6 @@ export const SettingsMenu = {
     eng.play(name, { type: 'effects', dolby: false });
   },
 
-  // ==================== ЛИНЗОВАЯ КАРТА СМЕЩЕНИЙ (реальное преломление + увеличение) ====================
   _buildLensMap() {
     const S = 256;
     const cv = document.createElement('canvas');
@@ -100,7 +100,7 @@ export const SettingsMenu = {
     const img = g.createImageData(S, S);
     const vec = new Float32Array(S * S * 2);
     let maxMag = 0.0001;
-    const K = 1.18;                       // увеличение центра
+    const K = 1.18;
     const inner = 1 - 1 / K;
     for (let y = 0; y < S; y++) {
       for (let x = 0; x < S; x++) {
@@ -110,7 +110,7 @@ export const SettingsMenu = {
         const i = (y * S + x) * 2;
         if (r >= 1 || r === 0) { vec[i] = 0; vec[i + 1] = 0; continue; }
         const bezel = Math.pow(Math.max(0, (r - 0.55) / 0.45), 1.6);
-        const mag = inner + bezel * 0.55;  // к краю линза гнёт сильнее
+        const mag = inner + bezel * 0.55;
         const dx = -nx / r * mag * r;
         const dy = -ny / r * mag * r;
         vec[i] = dx; vec[i + 1] = dy;
@@ -128,7 +128,6 @@ export const SettingsMenu = {
     return cv.toDataURL('image/png');
   },
 
-  // ==================== ГРЯЗНО/ЧИСТО ====================
   _snapEq() {
     const a = this._snapshot || {}, b = Settings.current || {};
     const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
@@ -182,6 +181,8 @@ export const SettingsMenu = {
       else { eng.ctx.resume(); this._wakePill(); this._tryMusicRetry(); }
     };
     document.addEventListener('visibilitychange', this._visHandler);
+
+    if (window.WLogs) window.WLogs.info('settings', 'open', 'настройки открыты', ['SettingsMenu.start()', 'Settings.init()', '_renderShell(container)']);
   },
 
   async leave() {
@@ -198,6 +199,7 @@ export const SettingsMenu = {
       : Promise.resolve();
     await Promise.all([anim, this._stopMusic(280)]);
     this._cleanup();
+    if (window.WLogs) window.WLogs.info('settings', 'close', 'настройки закрыты (saved=' + this._saved + ')', ['SettingsMenu.leave()', '_stopMusic(280)']);
   },
 
   _cleanup() {
@@ -239,7 +241,8 @@ export const SettingsMenu = {
       eng.setMasterVolume('music', 0);
       this._musicSource = eng.play(MUSIC_ID, { type: 'music', loop: true, volume: this._musicTrackVolume(), dolby: Settings.current.audioMode === 'dolby' });
       this._fadeBus('music', this._musicBusTarget(), 700);
-    } catch (e) { console.warn('[Settings] музыка:', e); }
+      if (window.WLogs) window.WLogs.info('settings', 'music-start', 'музыка настроек запущена', ['_startMusic()', 'eng.play(MUSIC_ID, ...)']);
+    } catch (e) { console.warn('[Settings] музыка:', e); if (window.WLogs) window.WLogs.error('settings', 'music-start', 'ошибка запуска музыки', ['eng.play(MUSIC_ID, ...)'], e); }
   },
   _tryMusicRetry() {
     if (this._musicRetry && this._active && !this._musicSource) { this._musicRetry = false; this._startMusic(); }
@@ -289,6 +292,7 @@ export const SettingsMenu = {
       this._demoSource = src;
       src.addEventListener('ended', () => { if (this._demoSource === src) this._demoSource = null; });
     }
+    if (window.WLogs) window.WLogs.info('settings', 'demo-play', 'демо режима: ' + mode, ['_playDemoForMode(mode)', 'eng.play(DEMO_ID, opts)']);
   },
 
   // ==================== ЗАМОК ====================
@@ -349,6 +353,7 @@ export const SettingsMenu = {
     this._musicStartedAt = eng.ctx.currentTime - offset;
     eng.setDolbyIntensity(100);
     this._musicSource = eng.play(MUSIC_ID, { type: 'music', loop: true, volume: this._musicTrackVolume(), offset, dolby: Settings.current.audioMode === 'dolby' });
+    if (window.WLogs) window.WLogs.info('settings', 'music-restart', 'музыка перезапущена с offset=' + offset.toFixed(2), ['_restartMusicWithMode()', 'eng.play(MUSIC_ID, {offset})']);
   },
 
   // ==================== ВОЛНА: ТОЛЬКО КНОПКИ ====================
@@ -368,7 +373,6 @@ export const SettingsMenu = {
     }, true);
   },
 
-  // блик на панелях следует за пальцем/курсором
   _bindSheen(host) {
     const layout = host.querySelector('.settings-layout');
     if (!layout) return;
@@ -502,6 +506,7 @@ export const SettingsMenu = {
       await this.leave();
       const mod = await import('./menu.js');
       if (mod?.Menu) mod.Menu.start('menu');
+      if (window.WLogs) window.WLogs.info('settings', 'back', 'выход из настроек', ["$('#btn-settings-back').onclick", 'this.leave()']);
     };
     container.querySelector('#btn-settings-save').onclick = () => this.saveSettings();
 
@@ -553,6 +558,7 @@ export const SettingsMenu = {
       this.currentTab = cat; this.activeCategory = cat;
       this._updateTabsAria();
       this._buzz(10);
+      if (window.WLogs) window.WLogs.info('settings', 'tab-switch', 'вкладка: ' + cat, ['_commit(idx)', '_updateTabsAria()']);
     }
   },
   _updateTabsAria() {
@@ -577,9 +583,9 @@ export const SettingsMenu = {
   _fillPage(page, cat) {
     page.setAttribute('role', 'tabpanel');
     if (cat === 'audio')      this._pageAudio(page);
-    if (cat === 'brightness') this._pageBrightness(page);
-    if (cat === 'graphics')   this._pageGraphics(page);
-    if (cat === 'system')     this._pageSystem(page);
+    else if (cat === 'brightness') this._pageBrightness(page);
+    else if (cat === 'graphics')   this._pageGraphics(page);
+    else if (cat === 'system')     this._pageSystem(page);
   },
 
   _sliderHTML(id, label, min, max, val, tipKey) {
@@ -613,7 +619,6 @@ export const SettingsMenu = {
       </div>`;
   },
 
-  // метка значения: ищем внутри своей группы + глобальный fallback
   _syncLabel(st, v) {
     const group = st.el.closest('.setting-group');
     const lab = group?.querySelector('#val-' + st.key) || document.getElementById('val-' + st.key);
@@ -699,7 +704,7 @@ export const SettingsMenu = {
       const dy = y - st.downY;
       st.yT = clamp(dy * 0.12, -WALL_Y, WALL_Y);
       st.wallY = Math.max(0, Math.abs(dy) - WALL_DEAD);
-      if (cont) this._syncLabel(st, valueAt(st.target));   // цифра обновляется сразу под пальцем
+      if (cont) this._syncLabel(st, valueAt(st.target));
       else {
         const i = clamp(Math.round((st.target - st.min) / ((st.max - st.min) / (n - 1 || 1))), 0, n - 1);
         if (st.lastStop === -1) st.lastStop = i;
@@ -782,6 +787,7 @@ export const SettingsMenu = {
         if (st.onRelease) st.onRelease(val);
       }
       st.changed = false;
+      if (window.WLogs) window.WLogs.info('settings', 'audio-mode', 'режим звука: ' + val, ['_liqRelease(st)', '_playDemoForMode(val)']);
       return;
     }
     if (!st.changed) return;
@@ -796,6 +802,7 @@ export const SettingsMenu = {
     this._playFree('btn_select');
     this._buzz(this._canVib ? [8, 24, 10] : 8, thumb);
     st.changed = false;
+    if (window.WLogs) window.WLogs.info('settings', 'value-change', st.key + ' = ' + st.lastV, ['_liqRelease(st)', 'Settings.set(st.key, val)']);
   },
 
   _wakeLiq() {
@@ -922,6 +929,7 @@ export const SettingsMenu = {
       if (category === 'audio') { this.applyEngineVolumes(150); this._restartMusicWithMode(); }
       TABS.forEach((t, i) => this._rebuildPage(i));
       this._syncDirty();
+      if (window.WLogs) window.WLogs.info('settings', 'reset-category', 'сброшена категория: ' + category, ['_bindRecommended(page, category)', 'Settings.resetCategory(category)']);
     };
   },
 
@@ -933,6 +941,9 @@ export const SettingsMenu = {
         </button>
         <button id="btn-clear-cache" class="g-btn danger wide" data-tooltip="${TIPS.clearCache}">
           <span class="tip-icon btn-tip" aria-label="Справка">?</span>Сбросить кэш медиа и кода
+        </button>
+        <button id="btn-save-logs" class="g-btn ghost wide" data-tooltip="${TIPS.saveLogs}">
+          <span class="tip-icon btn-tip" aria-label="Справка">?</span>Сохранить логи
         </button>
       </div>
     `;
@@ -947,6 +958,7 @@ export const SettingsMenu = {
       Settings.reset();
       this._snapshot = JSON.parse(JSON.stringify(Settings.current));
       this._syncDirty();
+      if (window.WLogs) window.WLogs.info('settings', 'reset-all', 'сброс всех настроек → перезагрузка', ["$('#btn-reset-settings').onclick", 'Settings.reset()']);
       setTimeout(() => location.reload(), 500);
     };
     page.querySelector('#btn-clear-cache').onclick = async () => {
@@ -973,7 +985,83 @@ export const SettingsMenu = {
         const req = indexedDB.deleteDatabase('woland_db');
         req.onsuccess = req.onerror = req.onblocked = reload;
       } catch (e) { console.warn(e); reload(); }
+      if (window.WLogs) window.WLogs.info('settings', 'clear-cache', 'очистка кэша → перезагрузка', ["$('#btn-clear-cache').onclick", 'caches.delete(k); indexedDB.deleteDatabase(woland_db)']);
     };
+
+    // ★ СОХРАНЕНИЕ ЛОГОВ ★
+    page.querySelector('#btn-save-logs').onclick = async () => {
+      if (this.isLocked() || this._dialogOpen) return;
+      if (window.WLogs) window.WLogs.info('settings', 'save-logs-open', 'открыто окно сохранения логов', ["$('#btn-save-logs').onclick", 'this._openLogsDialog()']);
+      await this._openLogsDialog();
+    };
+  },
+
+  // ==================== ДИАЛОГ СОХРАНЕНИЯ ЛОГОВ ====================
+  async _openLogsDialog() {
+    if (!window.WLogs) {
+      await this.confirmDialog({ title: 'Логи', text: 'Блок логов не загружен.', okText: 'OK' });
+      return;
+    }
+    const today = new Date();
+    const fmt = (d) => d.toISOString().slice(0, 10);
+    const overlay = document.createElement('div');
+    overlay.className = 'wm-overlay';
+    overlay.innerHTML = `
+      <div class="wm-dialog glass" role="alertdialog" aria-modal="true" aria-label="Сохранить логи">
+        <div class="wm-dialog-title">Сохранить логи</div>
+        <div class="wm-dialog-text">
+          <div style="display:flex;gap:8px;margin-bottom:8px;align-items:center;">
+            <label style="flex:1;font-size:12px;color:#aaa;">От: <input type="date" id="log-from" value="${fmt(today)}" style="width:100%;padding:4px;background:#1a1226;color:#fff;border:1px solid #444;border-radius:6px;"></label>
+            <label style="flex:1;font-size:12px;color:#aaa;">До: <input type="date" id="log-to" value="${fmt(today)}" style="width:100%;padding:4px;background:#1a1226;color:#fff;border:1px solid #444;border-radius:6px;"></label>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#ccc;margin-bottom:8px;">
+            <input type="checkbox" id="log-errors-only"> Только ошибки
+          </label>
+          <div style="font-size:11px;color:#888;margin-bottom:8px;">Всего записей: <span id="log-count">${WLogs.count()}</span></div>
+        </div>
+        <div class="wm-dialog-buttons col">
+          <button type="button" class="g-btn primary wm-b" id="log-download">Скачать wm.logs.txt</button>
+          <button type="button" class="g-btn ghost wm-b" id="log-cancel">Отмена</button>
+        </div>
+      </div>`;
+    const host = document.querySelector('.settings-layout') || document.body;
+    host.appendChild(overlay);
+    requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add('show')));
+
+    const updateCount = () => {
+      const from = document.getElementById('log-from').value;
+      const to = document.getElementById('log-to').value;
+      const errs = document.getElementById('log-errors-only').checked;
+      const opts = {};
+      if (from) opts.from = from + 'T00:00:00';
+      if (to) opts.to = to + 'T23:59:59';
+      if (errs) opts.errorsOnly = true;
+      const cnt = WLogs.query(opts).length;
+      document.getElementById('log-count').textContent = cnt;
+    };
+    overlay.querySelector('#log-from').addEventListener('change', updateCount);
+    overlay.querySelector('#log-to').addEventListener('change', updateCount);
+    overlay.querySelector('#log-errors-only').addEventListener('change', updateCount);
+
+    const close = () => {
+      overlay.classList.remove('show');
+      setTimeout(() => overlay.remove(), 150);
+    };
+
+    overlay.querySelector('#log-download').onclick = () => {
+      const from = document.getElementById('log-from').value;
+      const to = document.getElementById('log-to').value;
+      const errs = document.getElementById('log-errors-only').checked;
+      const opts = {};
+      if (from) opts.from = from + 'T00:00:00';
+      if (to) opts.to = to + 'T23:59:59';
+      if (errs) opts.errorsOnly = true;
+      const ok = WLogs.saveAs(opts, 'wm.logs.txt');
+      if (window.WLogs) window.WLogs.info('settings', 'save-logs-download', 'логи сохранены: ' + (ok ? 'ok' : 'fail') + ' (записей: ' + WLogs.query(opts).length + ')', ['WLogs.saveAs(opts, wm.logs.txt)', 'WLogs.query(opts)']);
+      close();
+    };
+    overlay.querySelector('#log-cancel').onclick = close;
+    overlay.onclick = (e) => { if (e.target === overlay) close(); };
   },
 
   // ==================== СОХРАНЕНИЕ / МОДАЛКА ====================
@@ -984,6 +1072,7 @@ export const SettingsMenu = {
     this._snapshot = JSON.parse(JSON.stringify(Settings.current));
     this._syncDirty();
     this._buzz(this._canVib ? [12, 30, 18] : 14);
+    if (window.WLogs) window.WLogs.info('settings', 'save', 'настройки сохранены', ['saveSettings()', 'Settings.save()']);
   },
 
   confirmDialog({ title = 'Подтверждение', text = '', okText = 'Да', cancelText = 'Нет', danger = false, buttons = null } = {}) {
@@ -1225,10 +1314,7 @@ export const SettingsMenu = {
     @keyframes fog2 { 0% { opacity:.85; } 50% { opacity:.65; } 100% { transform: translate3d(-7%,5%,0) scale(1.08); opacity:.9; } }
     @keyframes fog3 { 0% { opacity:.7; } 50% { opacity:.95; } 100% { transform: translate3d(4%,-5%,0) scale(1.15); opacity:.75; } }
     @keyframes fog4 { 0% { opacity:.55; } 50% { opacity:.85; } 100% { transform: translate3d(-5%,6%,0) scale(1.1); opacity:.6; } }
-    .settings-layout::after {
-      content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .05; z-index: 0;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
-    }
+    /* ★ звёздочки убраны: шумовой слой удалён ★ */
     .settings-layout > *:not(.wm-fog):not(.wm-overlay) { position: relative; z-index: 1; }
 
     .glass, .g-btn, .cat-bar, .pill, .liq-thumb, .wm-dialog, .liq-track {
@@ -1241,7 +1327,6 @@ export const SettingsMenu = {
     @supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
       .glass, .g-btn, .cat-bar, .pill, .liq-thumb, .wm-dialog, .liq-track { background: rgba(30,24,42,.78); }
     }
-    /* блик, следящий за пальцем */
     .setting-group::before, .cat-bar::before {
       content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 0;
       background: radial-gradient(220px 160px at var(--gx) var(--gy), rgba(255,255,255,.10), transparent 70%);
@@ -1334,7 +1419,6 @@ export const SettingsMenu = {
       border-radius: 50%; background: rgba(255,255,255,.26); filter: blur(3px); z-index: 1; pointer-events: none;
       top: calc(50% - var(--spilldiry,1) * (50% + var(--spilly,0) * 9px));
       opacity: var(--spilly,0); }
-    /* реальная линза: преломление + увеличение того, что под шайбой */
     .liq-lens { position: absolute; inset: -1px; border-radius: inherit; z-index: 0;
       -webkit-backdrop-filter: url(#wm-lens); backdrop-filter: url(#wm-lens); }
     .liq-lens::after { content: ''; position: absolute; inset: 0; border-radius: inherit;

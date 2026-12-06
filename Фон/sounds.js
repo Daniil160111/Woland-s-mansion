@@ -1,10 +1,7 @@
 // Фон/sounds.js
-// Realitic Atmosphere — звуковой движок (сервисный блок, не знает о других блоках).
-// Нормализация громкости управляется флагом normalize из вызова:
-//   normalize: true  → RMS подводится к полосе -14 dBFS ±5%; треки >= 6 c сначала
-//                      выравниваются внутри (оконный AGC ±6 дБ);
-//   normalize: false → звук играет как есть, громкость = переданный volume (%).
-// Дефолт: type 'effects' → true, type 'music' → false.
+// Realitic Atmosphere — звуковой движок (сервисный блок).
+// Нормализация громкости по dBFS внутри движка: эффекты выравниваются к -14 dBFS ±5%,
+// длинные треки (>=6с) сначала выравниваются внутри себя; музыка и короткие джинглы — по %.
 class SoundEngine {
     constructor() {
         this.ctx = null;
@@ -21,15 +18,15 @@ class SoundEngine {
         this._verticalImpulse = null;
         this._dolbyGraphs = new Set();
 
-        // ===== НОРМАЛИЗАЦИЯ =====
-        this.normGain = {};            // ключ "id|1" / "id|0" → множитель
-        this.normMeta = {};            // ключ → { normalized, leveled, dbfs, gain }
+        this.normGain = {};
+        this.normMeta = {};
         this.NORM_TARGET_DB = -14;
-        this.NORM_BAND = 0.05;         // ±5%
+        this.NORM_BAND = 0.05;
         this.NORM_MAX_GAIN = 8;
         this.NORM_MIN_GAIN = 0.2;
-        this.LEVEL_MIN = 6.0;          // сек, длиннее → выравнивание внутри трека
-        this.LEVEL_CLAMP = [0.5, 2.0]; // ±6 дБ
+        this.LEVEL_MIN = 6.0;
+        this.LEVEL_CLAMP = [0.5, 2.0];
+        this.SHORT_MUSIC_LIMIT = 4.0;
     }
 
     init() {
@@ -55,9 +52,9 @@ class SoundEngine {
         this.reverbGain.gain.value = 0.3;
         this.setMasterVolume('music', this.volumes.music);
         this.setMasterVolume('effects', this.volumes.effects);
+        if (window.WLogs) window.WLogs.info('sounds', 'init', 'AudioContext создан, sampleRate=' + this.ctx.sampleRate, ['new AudioContext()', 'masterMusic/masterEffects → destination']);
     }
 
-    // ===== ЗАМЕР РЕАЛЬНОЙ ГРОМКОСТИ (dBFS), не зависит от volume (%) =====
     _measure(buffer) {
         let sum = 0, count = 0, peak = 0;
         for (let c = 0; c < buffer.numberOfChannels; c++) {
@@ -73,7 +70,6 @@ class SoundEngine {
         return { rms: count ? Math.sqrt(sum / count) : 0, peak };
     }
 
-    // ===== ВЫРАВНИВАНИЕ ГРОМКОСТИ ВНУТРИ ТРЕКА (оконный AGC) =====
     _levelTrack(buffer) {
         const sr = buffer.sampleRate;
         const n = buffer.numberOfChannels;
@@ -97,9 +93,7 @@ class SoundEngine {
         const gains = new Float32Array(frames);
         for (let f = 0; f < frames; f++) {
             const r = rmsArr[f];
-            gains[f] = r > 0.0008
-                ? Math.min(this.LEVEL_CLAMP[1], Math.max(this.LEVEL_CLAMP[0], med / r))
-                : 1;
+            gains[f] = r > 0.0008 ? Math.min(this.LEVEL_CLAMP[1], Math.max(this.LEVEL_CLAMP[0], med / r)) : 1;
         }
         const sm = Math.max(1, Math.round(0.3 * sr / hop));
         const smooth = new Float32Array(frames);
@@ -121,18 +115,19 @@ class SoundEngine {
         return true;
     }
 
-    // ===== НОРМАЛИЗАЦИЯ ПО ФЛАГУ =====
-    _normalize(id, buffer, flag) {
-        const key = id + '|' + (flag ? '1' : '0');
-        if (!flag) {
-            this.normMeta[key] = { normalized: false, leveled: false, dbfs: null, gain: 1 };
+    _normalize(id, buffer, kind) {
+        const isMusic = kind === 'music';
+        if (isMusic && buffer.duration < this.SHORT_MUSIC_LIMIT) {
+            this.normGain[id] = 1;
+            this.normMeta[id] = { normalized: false, leveled: false, dbfs: null, gain: 1, reason: 'short-music' };
             return 1;
         }
         let leveled = false;
         if (buffer.duration >= this.LEVEL_MIN) leveled = this._levelTrack(buffer);
         const { rms, peak } = this._measure(buffer);
         if (rms < 1e-4 || peak < 1e-4) {
-            this.normMeta[key] = { normalized: true, leveled, dbfs: null, gain: 1 };
+            this.normGain[id] = 1;
+            this.normMeta[id] = { normalized: false, leveled, dbfs: null, gain: 1, reason: 'silence' };
             return 1;
         }
         const target = Math.pow(10, this.NORM_TARGET_DB / 20);
@@ -145,13 +140,15 @@ class SoundEngine {
         gain = Math.max(gain, this.NORM_MIN_GAIN);
         gain = Math.min(gain, 0.98 / peak);
         const db = 20 * Math.log10(rms);
-        this.normMeta[key] = { normalized: true, leveled, dbfs: Math.round(db * 10) / 10, gain: Math.round(gain * 100) / 100 };
-        console.info(`[Sounds] norm ${id}: ${db.toFixed(1)} dBFS${leveled ? ' (трек выровнен)' : ''} → gain ×${gain.toFixed(2)}`);
+        this.normGain[id] = gain;
+        this.normMeta[id] = { normalized: true, leveled, dbfs: Math.round(db * 10) / 10, gain: Math.round(gain * 100) / 100, reason: 'band' };
+        if (window.WLogs) window.WLogs.info('sounds', 'normalize', id + ': ' + db.toFixed(1) + ' dBFS → ×' + gain.toFixed(2) + (leveled ? ' (выровнен)' : ''), ['_measure(buffer)', '_levelTrack(buffer)', 'gain = lo/rms | hi/rms']);
         return gain;
     }
 
-    async loadSound(id, source) {
+    async loadSound(id, source, meta) {
         if (!this.ctx) return;
+        const kind = (meta && meta.kind) || 'effects';
         try {
             let arrayBuffer;
             if (source instanceof Blob) arrayBuffer = await source.arrayBuffer();
@@ -160,21 +157,16 @@ class SoundEngine {
                 if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
                 arrayBuffer = await response.arrayBuffer();
             }
-            this.loadedBuffers[id] = await this.ctx.decodeAudioData(arrayBuffer);
+            const buffer = await this.ctx.decodeAudioData(arrayBuffer);
+            this.loadedBuffers[id] = buffer;
+            this._normalize(id, buffer, kind);
         } catch (e) {
             console.warn(`Ошибка загрузки звука ${id}:`, e);
+            if (window.WLogs) window.WLogs.error('sounds', 'load-sound', 'не удалось загрузить/декодировать: ' + id, ['fetch(source)', 'ctx.decodeAudioData(arrayBuffer)'], e);
         }
     }
 
-    getNormGain(id, normalize) {
-        const key = id + '|' + (normalize ? '1' : '0');
-        if (this.normGain[key] !== undefined) return this.normGain[key];
-        const buf = this.loadedBuffers[id];
-        if (!buf) return 1;
-        this.normGain[key] = this._normalize(id, buf, normalize);
-        return this.normGain[key];
-    }
-    getNormInfo(id, normalize) { return this.normMeta[id + '|' + (normalize ? '1' : '0')] || null; }
+    getNormGain(id) { return this.normGain[id] ?? 1; }
 
     _dolbyParams(intensity) {
         const i = intensity / 100;
@@ -226,8 +218,7 @@ class SoundEngine {
         topGain.connect(apTop); apTop.connect(merger, 0, 0);
         bottomGain.connect(apBot); apBot.connect(merger, 0, 1);
         merger.connect(output);
-        const nodes = [splitter, merger, midGain, sideGain, inv, topShelf, bottomShelf,
-                       topDelay, bottomDelay, topGain, bottomGain, surroundSend, convolver, apTop, apBot];
+        const nodes = [splitter, merger, midGain, sideGain, inv, topShelf, bottomShelf, topDelay, bottomDelay, topGain, bottomGain, surroundSend, convolver, apTop, apBot];
         const graph = {
             apply: (intensity) => {
                 const q = this._dolbyParams(intensity);
@@ -261,14 +252,16 @@ class SoundEngine {
     }
 
     play(id, options = {}) {
-        if (!this.ctx || !this.loadedBuffers[id]) return null;
+        if (!this.ctx || !this.loadedBuffers[id]) {
+            if (window.WLogs) window.WLogs.warn('sounds', 'play', 'звук не воспроизведён (нет буфера): ' + id, ['this.loadedBuffers[id]', 'ctx.createBufferSource()']);
+            return null;
+        }
         const {
             loop = false, type = 'effects', volume = 1.0, position = null, pan = 0,
             reverb = false, dolby = false, dolbyMode = 'none',
             modeOverride = null, panSweep = false, channelGains = null,
             tailFade = 0, cutTo = 0,
-            loopEndOffset = 0, offset = 0,
-            normalize = (type === 'effects')   // ★ флаг из блока; дефолт: эффекты — да, музыка — нет
+            loopEndOffset = 0, offset = 0
         } = options;
 
         const buffer = this.loadedBuffers[id];
@@ -281,7 +274,7 @@ class SoundEngine {
         }
 
         const gainNode = this.ctx.createGain();
-        gainNode.gain.value = volume * this.getNormGain(id, normalize);
+        gainNode.gain.value = volume * this.getNormGain(id);
         const targetBus = type === 'music' ? this.masterMusic : this.masterEffects;
         const chain = [gainNode];
         const t0 = this.ctx.currentTime;
@@ -370,6 +363,7 @@ class SoundEngine {
             chain.forEach(n => { try { n.disconnect(); } catch (e) {} });
             if (modeGraph) modeGraph.destroy();
         };
+        if (window.WLogs) window.WLogs.info('sounds', 'play', id + ' [' + type + '] vol=' + volume.toFixed(2) + ' norm×' + this.getNormGain(id).toFixed(2), ['source.start(0, offset)', 'gainNode.gain.value = volume * normGain']);
         return source;
     }
 
@@ -379,6 +373,7 @@ class SoundEngine {
         this.activeSounds.clear();
         this._dolbyGraphs.forEach(g => g.destroy());
         this.currentMusicTrack = null;
+        if (window.WLogs) window.WLogs.info('sounds', 'stop-all', 'остановлены все звуки', ['activeSounds.forEach(stop)', '_dolbyGraphs.forEach(destroy)']);
     }
     setMasterVolume(type, value) {
         this.volumes[type] = value;
@@ -389,6 +384,7 @@ class SoundEngine {
     setAudioMode(mode) {
         if (mode === 'surround' || mode === 'dolby-vertical') mode = 'dolby';
         this.audioMode = mode;
+        if (window.WLogs) window.WLogs.info('sounds', 'set-audio-mode', 'режим: ' + mode, ['this.audioMode = mode']);
     }
     setDolbyIntensity(value) {
         this.dolbyIntensity = Math.max(0, Math.min(100, Number(value) || 0));

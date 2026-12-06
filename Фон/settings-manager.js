@@ -1,13 +1,13 @@
 // Фон/settings-manager.js
 export const Settings = {
     defaults: {
-        masterVolume: 100,   // 0-150
-        effectsVolume: 100,  // 0-150
-        audioMode: 'dolby',  // 'mono' | 'stereo' | 'dolby' (= Dolby Vertical)
-        dolbyIntensity: 100, // всегда 100
+        masterVolume: 100,
+        effectsVolume: 100,
+        audioMode: 'dolby',
+        dolbyIntensity: 100,
 
-        brightness: 100,     // 0-150
-        minBrightness: 25,   // 0-50, нижняя граница яркости
+        brightness: 100,
+        minBrightness: 25,
 
         aspectRatio: 'auto',
         shadows: 'medium',
@@ -25,17 +25,20 @@ export const Settings = {
         if (this.current.dolbyIntensity === undefined) this.current.dolbyIntensity = this.defaults.dolbyIntensity;
         this.current.dolbyIntensity = 100;
         this.apply();
+        if (window.WLogs) window.WLogs.info('settings-manager', 'init', 'настройки инициализированы (saved=' + (saved ? 'yes' : 'defaults') + ')', ["localStorage.getItem('woland_settings')", 'this.apply()']);
     },
 
     set(key, value) {
         this.current[key] = value;
         if (key === 'dolbyIntensity') this.current.dolbyIntensity = 100;
         this.apply();
+        if (window.WLogs) window.WLogs.info('settings-manager', 'set', key + ' = ' + JSON.stringify(value), ['this.current[key] = value', 'this.apply()']);
     },
 
     save() {
         localStorage.setItem('woland_settings', JSON.stringify(this.current));
         console.log('[Settings] Сохранено');
+        if (window.WLogs) window.WLogs.info('settings-manager', 'save', 'настройки сохранены в localStorage', ["localStorage.setItem('woland_settings', ...)"]);
     },
 
     reset() {
@@ -43,6 +46,7 @@ export const Settings = {
         localStorage.removeItem('woland_settings');
         this.apply();
         console.log('[Settings] Сброшено к заводским');
+        if (window.WLogs) window.WLogs.info('settings-manager', 'reset', 'сброс к заводским настройкам', ['this.current = { ...defaults }', "localStorage.removeItem('woland_settings')"]);
     },
 
     resetCategory(category) {
@@ -55,19 +59,16 @@ export const Settings = {
             categoryKeys[category].forEach(key => { this.current[key] = this.defaults[key]; });
             this.save();
             this.apply();
+            if (window.WLogs) window.WLogs.info('settings-manager', 'reset-category', 'сброшена категория: ' + category, ['categoryKeys[category].forEach(...)', 'this.save(); this.apply()']);
         }
     },
 
     apply() {
-        // 1. Яркость: минимальный порог = НИЖНЯЯ граница диапазона.
-        //    Ползунок 0..150 линейно отображается в minBrightness..150,
-        //    шаг сжимается пропорционально (при min=10 → 1 пункт ≈ 0.93%).
         const minB = clampNum(this.current.minBrightness ?? 25, 0, 50);
         const base = clampNum(this.current.brightness ?? 100, 0, 150);
         const effective = minB + (base / 150) * (150 - minB);
         document.body.style.filter = `brightness(${(effective / 100).toFixed(3)})`;
 
-        // 2. Звук (множители шин)
         if (window.SoundsEngine) {
             const baseMusic = 0.32;
             const baseEffects = 0.8;

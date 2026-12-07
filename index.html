@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Woland's Mansion</title>
 
-<!-- ★ РАННИЕ БЛОКИ ★ -->
+<!-- ★ РАННИЕ БЛОКИ: логи → ошибки → дисплей → шейдеры ★ -->
 <script src="./Фон/logs.js"></script>
 <script src="./Фон/error.js"></script>
 <script src="./Фон/display.js"></script>
@@ -24,16 +24,12 @@
 html,body{width:100%;height:100%;overflow:hidden;background:#050407;color:#fff;touch-action:none;}
 img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
-/* ==================== ЭКРАНЫ ==================== */
-.screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .6s cubic-bezier(.4,0,.2,1),visibility .6s;padding:20px;text-align:center;}
+.screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .5s cubic-bezier(.4,0,.2,1),visibility .5s;padding:20px;text-align:center;}
 .screen.active{opacity:1;visibility:visible;pointer-events:auto;}
-
-/* L1 / L2 */
 #screen-l1,#screen-l2{background:#000;padding:0;z-index:200;}
 .l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:0;transition:opacity 1.5s ease;}
 .l-image.visible{opacity:1;}
 
-/* INSTALL */
 #install-screen{background:radial-gradient(ellipse at center,#201020,#050407 75%);overflow-y:auto;justify-content:flex-start;padding-top:5vh;z-index:110;}
 .install-content{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;max-width:600px;margin:auto 0;gap:15px;}
 #install-screen>.install-content>img{width:min(80vw,400px);max-height:20vh;object-fit:contain;filter:drop-shadow(0 0 15px rgba(255,0,0,.5));}
@@ -41,65 +37,54 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .install-card{width:100%;padding:15px;border:1px solid #562323;border-radius:8px;background:rgba(255,255,255,.05);font-size:clamp(11px,1.6vh,14px);text-align:left;}
 .install-card strong{color:#ff7777;display:block;margin-bottom:4px;}
 .lang-switch{display:flex;gap:10px;margin-top:20px;justify-content:center;flex-wrap:wrap;}
-.lang-btn{background:transparent;color:#888;border:1px solid #333;padding:5px 10px;cursor:pointer;border-radius:5px;transition:all .4s;}
+.lang-btn{background:transparent;color:#888;border:1px solid #333;padding:5px 10px;cursor:pointer;border-radius:5px;transition:all .4s ease;}
 .lang-btn.active{color:#fff;border-color:#f00;background:rgba(255,0,0,.2);}
 .btn{padding:12px 30px;font-size:16px;background:linear-gradient(135deg,#800000,#400000);color:#fff;border:2px solid #f00;border-radius:10px;cursor:pointer;box-shadow:0 0 15px rgba(255,0,0,.4);width:100%;max-width:300px;}
 #footer-credit{position:absolute;bottom:15px;width:100%;text-align:center;font-size:12px;color:#555;}
 #install-btn{display:none;}
-[data-i18n]{transition:opacity .25s;}
+[data-i18n]{transition:opacity .25s ease;}
 
-/* ==================== ДИСКЛЕЙМЕР (искажение на картинке) ==================== */
+/* ==================== ДИСКЛЕЙМЕР ==================== */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;}
-#disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;filter:none;transition:filter .3s;}
-#disclaimer-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;mix-blend-mode:screen;opacity:.7;}
-/* искажение через CSS-анимацию на самой картинке */
-#disclaimer-screen.active #disclaimer-img{animation:disc-distort 2.8s cubic-bezier(.2,.7,.2,1) both;}
-@keyframes disc-distort{
-  0%{opacity:0;transform:scale(1.15);filter:blur(20px) brightness(3) hue-rotate(40deg) saturate(2);}
-  5%{opacity:.6;transform:scale(1.12) skewX(3deg);filter:blur(12px) brightness(2.5) hue-rotate(-20deg) saturate(3);}
-  8%{opacity:.15;transform:scale(1.08) skewX(-5deg) skewY(2deg);filter:blur(8px) brightness(4) contrast(2);}
-  12%{opacity:.9;transform:scale(1.05) skewX(2deg);filter:blur(4px) brightness(1.8) hue-rotate(10deg);}
-  15%{opacity:.3;transform:scale(1.03) skewY(-3deg);filter:blur(6px) brightness(3) saturate(4);}
-  20%{opacity:1;transform:scale(1.01);filter:blur(1px) brightness(1.2);}
-  30%{transform:scale(1);filter:blur(0) brightness(1) hue-rotate(0deg) saturate(1);}
-  100%{opacity:1;transform:scale(1);filter:none;}
+#disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;}
+#disclaimer-gl{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;}
+#disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
+@keyframes disc-in{
+  0%{opacity:0;transform:scale(1.10);filter:blur(16px) brightness(2.2);}
+  6%{opacity:.55;}8%{opacity:.12;}11%{opacity:.85;}13%{opacity:.3;}
+  17%{opacity:1;transform:scale(1.03);filter:blur(0) brightness(1.15);}
+  60%{transform:scale(1.008);filter:blur(0) brightness(1);}
+  100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1);}
 }
-/* сканлайны поверх */
-.disc-scan{position:absolute;inset:0;pointer-events:none;opacity:0;z-index:2;background:repeating-linear-gradient(0deg,rgba(255,255,255,.08) 0 1px,transparent 1px 3px);}
-#disclaimer-screen.active .disc-scan{animation:disc-scan 2.8s linear both;}
-@keyframes disc-scan{0%{opacity:0;transform:translateY(-5%)}20%{opacity:.2}100%{opacity:.12;transform:translateY(5%)}}
-/* хроматическая аберрация через pseudo */
-.disc-chroma{position:absolute;inset:0;pointer-events:none;z-index:3;opacity:0;background:inherit;mix-blend-mode:screen;}
-#disclaimer-screen.active .disc-chroma{animation:disc-chroma 2.8s steps(8) both;}
-@keyframes disc-chroma{0%,15%{opacity:.4;transform:translate(4px,-2px)}20%{opacity:.2;transform:translate(-3px,1px)}30%,100%{opacity:0;transform:none}}
-/* уход */
-#disclaimer-screen.out #disclaimer-img{transition:filter .4s ease,transform .4s ease,opacity .4s;filter:blur(8px) brightness(2) saturate(0);transform:scale(1.06);opacity:0;}
-#disclaimer-screen.out .disc-scan,#disclaimer-screen.out .disc-chroma{opacity:0!important;transition:opacity .3s;}
+.disc-scan{position:absolute;inset:0;pointer-events:none;opacity:.16;z-index:3;background:repeating-linear-gradient(0deg,rgba(255,255,255,.14) 0 1px,transparent 1px 3px);}
+#disclaimer-screen.active .disc-scan{animation:disc-scan 2.4s linear both;}
+@keyframes disc-scan{0%{transform:translateY(-3%);opacity:.3;}100%{transform:translateY(3%);opacity:.12;}}
+#disclaimer-screen.out #disclaimer-img{transition:filter .3s ease,transform .3s ease;filter:blur(6px) brightness(1.5);transform:scale(1.04);}
+#disclaimer-screen.out .disc-scan{opacity:0!important;transition:opacity .2s ease;}
 
-/* ==================== ПИКСЕЛЬНЫЙ ПЕРЕХОД ==================== */
-#pixel-canvas{position:fixed;inset:0;z-index:150;display:none;width:100%;height:100%;}
+#pixel-canvas{position:fixed;inset:0;z-index:150;display:none;width:100%;height:100%;background:transparent;}
+#fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 
 /* ==================== 3D ЗАГРУЗКА ==================== */
-#loading-screen{background:#000;z-index:90;padding:0;overflow:hidden;opacity:0;transition:opacity 1s cubic-bezier(.4,0,.2,1);}
+#loading-screen{background:#000;z-index:90;padding:0;overflow:hidden;opacity:0;transition:opacity .9s cubic-bezier(.4,0,.2,1);}
 #loading-screen.active{opacity:1;}
-#load-3d-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:0;}
-#load-status{position:absolute;bottom:20px;right:20px;z-index:2;text-align:right;font-size:13px;color:rgba(255,255,255,.7);line-height:1.6;max-width:280px;text-shadow:0 1px 4px rgba(0,0,0,.8);}
-#load-status .status-line{display:block;}
-#load-status .status-error{color:#ff4444;font-size:12px;}
-#load-status .status-retry{margin-top:8px;display:none;}
-#load-status .status-retry button{background:rgba(255,0,0,.3);border:1px solid #f44;color:#fff;padding:6px 16px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:12px;transition:background .2s;}
-#load-status .status-retry button:hover{background:rgba(255,0,0,.5);}
-/* покраснение при ошибке */
-#loading-screen.error-state{animation:error-red 1.5s ease forwards;}
-@keyframes error-red{
-  0%{background:#000;}
-  100%{background:radial-gradient(ellipse at center,#3a0000 0%,#1a0000 50%,#0a0000 100%);}
-}
-#loading-screen.error-state #load-3d-canvas{filter:hue-rotate(-60deg) saturate(3) brightness(.6);transition:filter 1.5s ease;}
-#loading-screen.error-state #load-status{color:#ff6666;}
-#loading-screen.error-state .status-retry{display:block;}
+#load-gl{position:absolute;inset:0;width:100%;height:100%;z-index:0;display:block;}
+#load-status{position:absolute;bottom:22px;right:22px;z-index:3;text-align:right;font-size:13px;line-height:1.7;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.9);max-width:min(60vw,340px);}
+#load-line1{display:block;font-weight:bold;}
+#load-line2{display:block;font-weight:bold;}
+#load-line3{display:none;color:#ff5555;font-weight:bold;}
+#load-retry-wrap{display:none;margin-top:10px;}
+#load-retry{background:rgba(120,0,0,.75);border:2px solid #ff3333;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:13px;font-weight:bold;letter-spacing:1px;transition:background .2s,transform .1s;pointer-events:auto;}
+#load-retry:hover{background:rgba(180,0,0,.85);}
+#load-retry:active{transform:scale(.96);}
+/* красная вуаль поверх всего при ошибке */
+#load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(140,0,0,.55) 0%,rgba(70,0,0,.75) 60%,rgba(25,0,0,.9) 100%);transition:opacity 1.5s cubic-bezier(.4,0,.2,1);}
+#loading-screen.err #load-redveil{opacity:1;}
+#loading-screen.err #load-line1,#loading-screen.err #load-line2{color:#ff6b6b;}
+#loading-screen.err #load-line3{display:block;}
+#loading-screen.err #load-retry-wrap{display:block;}
 
-/* ==================== RECOVERY ==================== */
+/* ==================== ВОССТАНОВИТЕЛЬНОЕ МЕНЮ (1:1 как было) ==================== */
 #recovery-screen{background:rgba(5,4,7,.97);z-index:300;}
 .recovery-box{width:min(92vw,460px);display:flex;flex-direction:column;gap:12px;}
 .recovery-title{font-size:20px;color:#ff7777;letter-spacing:2px;text-shadow:0 0 12px rgba(255,0,0,.5);}
@@ -110,74 +95,65 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .recovery-btn.danger{border-color:#aa2222;color:#ffaaaa;}
 .recovery-close{margin-top:8px;align-self:center;color:#666;font-size:12px;background:none;border:none;cursor:pointer;text-decoration:underline;}
 
-/* ==================== GAME CONTAINER ==================== */
 #game-container{position:fixed;inset:0;z-index:10;display:none;}
 #game-container.active{display:block;}
-#fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s cubic-bezier(.4,0,.2,1);}
 
-@media(prefers-reduced-motion:reduce){
-  #disclaimer-screen.active #disclaimer-img,#disclaimer-screen.active .disc-scan,#disclaimer-screen.active .disc-chroma{animation:none!important;}
+@media (prefers-reduced-motion:reduce){
+  #disclaimer-screen.active #disclaimer-img,.disc-scan{animation:none!important;}
   #disclaimer-screen.active #disclaimer-img{opacity:1;transform:none;filter:none;}
-  .screen{transition-duration:.01s;}
 }
 </style>
 </head>
 <body>
 
-<!-- L1 -->
-<section id="screen-l1" class="screen"><img id="img-l1" class="l-image" src="./Текстуры/Меню/L1.jpg" alt="L1" onerror="this.style.display='none'"></section>
-<!-- L2 -->
-<section id="screen-l2" class="screen"><img id="img-l2" class="l-image" src="./Текстуры/Меню/l2.jpg" alt="L2" onerror="this.style.display='none'"></section>
+<section id="screen-l1" class="screen"><img id="img-l1" class="l-image" src="./Текстуры/Меню/L1.jpg" alt="L1" onerror="this.style.display='none';"></section>
+<section id="screen-l2" class="screen"><img id="img-l2" class="l-image" src="./Текстуры/Меню/l2.jpg" alt="L2" onerror="this.style.display='none';"></section>
 
-<!-- INSTALL -->
 <section id="install-screen" class="screen">
-<div class="install-content">
-<img src="./Текстуры/Меню/Название.jpg" alt="Woland's Mansion" onerror="this.hidden=true">
-<p data-i18n="install_hint">Для комфортной игры на телефоне установите приложение.</p>
-<div class="install-card"><strong>iPhone / iPad (Safari)</strong><span data-i18n="ios_text">Поделиться → На экран "Домой"</span></div>
-<div class="install-card"><strong>Android (Chrome / Samsung)</strong><span data-i18n="android_text">Меню (⋮) → Установить приложение</span></div>
-<button id="install-btn" class="btn" data-i18n="install_btn">Установить приложение</button>
-<div class="lang-switch">
-<button class="lang-btn active" data-lang="ru">RU</button><button class="lang-btn" data-lang="en">EN</button><button class="lang-btn" data-lang="fr">FR</button><button class="lang-btn" data-lang="es">ES</button><button class="lang-btn" data-lang="it">IT</button>
-</div>
-</div>
-<div id="footer-credit">HTML Gaming 2026</div>
+  <div class="install-content">
+    <img src="./Текстуры/Меню/Название.jpg" alt="Woland's Mansion" onerror="this.hidden=true">
+    <p data-i18n="install_hint">Для комфортной игры на телефоне установите приложение.</p>
+    <div class="install-card"><strong>iPhone / iPad (Safari)</strong><span data-i18n="ios_text">Поделиться → На экран "Домой"</span></div>
+    <div class="install-card"><strong>Android (Chrome / Samsung)</strong><span data-i18n="android_text">Меню (⋮) → Установить приложение</span></div>
+    <button id="install-btn" class="btn" data-i18n="install_btn">Установить приложение</button>
+    <div class="lang-switch">
+      <button class="lang-btn active" data-lang="ru">RU</button><button class="lang-btn" data-lang="en">EN</button><button class="lang-btn" data-lang="fr">FR</button><button class="lang-btn" data-lang="es">ES</button><button class="lang-btn" data-lang="it">IT</button>
+    </div>
+  </div>
+  <div id="footer-credit">HTML Gaming 2026</div>
 </section>
 
-<!-- DISCLAIMER -->
 <section id="disclaimer-screen" class="screen">
-<img id="disclaimer-img" src="./Текстуры/Меню/Дисклеймер.jpg" alt="Disclaimer" onerror="this.style.display='none'">
-<canvas id="disclaimer-canvas"></canvas>
-<div class="disc-scan"></div>
-<div class="disc-chroma"></div>
+  <img id="disclaimer-img" src="./Текстуры/Меню/Дисклеймер.jpg" alt="Disclaimer" onerror="this.style.display='none';">
+  <canvas id="disclaimer-gl"></canvas>
+  <div class="disc-scan"></div>
 </section>
 
-<!-- PIXEL TRANSITION -->
 <canvas id="pixel-canvas"></canvas>
 
-<!-- 3D LOADING -->
 <section id="loading-screen" class="screen">
-<canvas id="load-3d-canvas"></canvas>
-<div id="load-status">
-<span class="status-line" id="load-text">Проверка...</span>
-<span class="status-line" id="load-mb"></span>
-<span class="status-line status-error" id="load-error" style="display:none"></span>
-<span class="status-retry" id="load-retry"><button id="load-retry-btn" type="button">Перезагрузить</button></span>
-</div>
+  <canvas id="load-gl"></canvas>
+  <div id="load-redveil"></div>
+  <div id="load-status">
+    <span id="load-line1">Проверка...</span>
+    <span id="load-line2"></span>
+    <span id="load-line3"></span>
+    <span id="load-retry-wrap"><button id="load-retry" type="button">Перезагрузить</button></span>
+  </div>
 </section>
 
-<!-- RECOVERY -->
+<!-- ★ ВОССТАНОВИТЕЛЬНОЕ МЕНЮ (7 тапов по L1) — 1:1 ★ -->
 <section id="recovery-screen" class="screen">
-<div class="recovery-box">
-<div class="recovery-title">ВОССТАНОВЛЕНИЕ</div>
-<div class="recovery-sub">Вызвано жестом (7 тапов по логотипу).</div>
-<button class="recovery-btn" data-act="save-logs">📥 Скачать логи сессии</button>
-<button class="recovery-btn" data-act="clear-shaders">🧹 Очистить кэш шейдеров</button>
-<button class="recovery-btn danger" data-act="clear-cache">⚠ Сбросить кэш медиа и кода</button>
-<button class="recovery-btn danger" data-act="reset-settings">⚠ Сбросить настройки</button>
-<button class="recovery-btn danger" data-act="full-reset">☢ Полный сброс и перезапуск</button>
-<button class="recovery-close" id="recovery-close">закрыть</button>
-</div>
+  <div class="recovery-box">
+    <div class="recovery-title">ВОССТАНОВЛЕНИЕ</div>
+    <div class="recovery-sub">Вызвано жестом (7 тапов по логотипу). Выберите действие:</div>
+    <button class="recovery-btn" data-act="save-logs">📥 Скачать логи сессии (wm.logs.txt)</button>
+    <button class="recovery-btn" data-act="clear-shaders">🧹 Очистить кэш шейдеров</button>
+    <button class="recovery-btn danger" data-act="clear-cache">⚠ Сбросить кэш медиа и кода</button>
+    <button class="recovery-btn danger" data-act="reset-settings">⚠ Сбросить настройки</button>
+    <button class="recovery-btn danger" data-act="full-reset">☢ Полный сброс и перезапуск</button>
+    <button class="recovery-close" id="recovery-close">закрыть</button>
+  </div>
 </section>
 
 <div id="game-container"></div>
@@ -190,7 +166,12 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 // INDEX.HTML — загрузчик Woland's Mansion
 // ============================================================================
 
-const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('index', a, m, c, e); } catch (x) {} };
+const L = (a, m, c, e, lv) => {
+  try {
+    if (!window.WLogs) return;
+    (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : lv === 'debug' ? WLogs.debug : WLogs.info)('index', a, m, c, e);
+  } catch (x) {}
+};
 L('boot', 'запуск приложения', ["'use strict'", 'WLogs.info(index, boot, ...)']);
 
 document.addEventListener('contextmenu', e => e.preventDefault());
@@ -198,183 +179,346 @@ document.addEventListener('dragstart', e => e.preventDefault());
 document.addEventListener('selectstart', e => e.preventDefault());
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(e => L('sw-register', 'SW не зарегистрирован', ["register('./sw.js')"], e, 'warn'));
+  navigator.serviceWorker.register('./sw.js', { scope: './' })
+    .catch(e => L('sw-register', 'SW не зарегистрирован', ["navigator.serviceWorker.register('./sw.js')"], e, 'warn'));
 }
 
 const $ = id => document.getElementById(id);
 
 // ==================== i18n ====================
-const TR = {
+const translations = {
   ru: { install_hint: "Для комфортной игры на телефоне установите приложение.", ios_text: "Поделиться → На экран 'Домой'", android_text: "Меню (⋮) → Установить приложение", install_btn: "Установить приложение" },
   en: { install_hint: "For the best experience on mobile, install the app.", ios_text: "Share → Add to Home Screen", android_text: "Menu (⋮) → Install app", install_btn: "Install App" },
   fr: { install_hint: "Pour une meilleure expérience, installez l'application.", ios_text: "Partager → Sur l'écran d'accueil", android_text: "Menu (⋮) → Installer l'application", install_btn: "Installer l'App" },
   es: { install_hint: "Para una mejor experiencia, instala la aplicación.", ios_text: "Compartir → Añadir a pantalla de inicio", android_text: "Menú (⋮) → Instalar aplicación", install_btn: "Instalar App" },
   it: { install_hint: "Per un'esperienza migliore, installa l'app.", ios_text: "Condividi → Aggiungi alla schermata Home", android_text: "Menu (⋮) → Installa app", install_btn: "Installa App" }
 };
-let lang = 'ru';
-async function setLanguage(l, force) {
-  if (lang === l && !force) return;
-  lang = l;
-  document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === l));
+let currentLang = 'ru';
+async function setLanguage(lang, force = false) {
+  if (currentLang === lang && !force) return;
+  currentLang = lang;
+  document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
   const els = document.querySelectorAll('[data-i18n]');
-  els.forEach(e => e.style.opacity = '0');
+  els.forEach(el => el.style.opacity = '0');
   await new Promise(r => setTimeout(r, 250));
-  els.forEach(e => { const k = e.dataset.i18n; if (TR[l][k]) e.textContent = TR[l][k]; e.style.opacity = '1'; });
-  L('set-language', l, ['setLanguage(l)', 'el.textContent = TR[l][k]']);
+  els.forEach(el => { const k = el.dataset.i18n; if (translations[lang][k]) el.textContent = translations[lang][k]; el.style.opacity = '1'; });
+  L('set-language', 'язык: ' + lang, ['setLanguage(lang)', 'el.textContent = translations[lang][k]']);
 }
 document.querySelectorAll('.lang-btn').forEach(b => b.addEventListener('click', () => setLanguage(b.dataset.lang)));
 
-// ==================== утилиты ====================
 function isPWA() { return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true; }
 function isMobile() { return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches); }
 
 let deferredPrompt = null;
-window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; $('install-btn').style.display = 'inline-block'; L('install-prompt', 'доступна установка PWA', ["addEventListener('beforeinstallprompt')"]); });
-$('install-btn').addEventListener('click', async () => { if (deferredPrompt) { deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; $('install-btn').style.display = 'none'; L('install-click', 'установка запущена', ['deferredPrompt.prompt()']); } });
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); deferredPrompt = e; $('install-btn').style.display = 'inline-block';
+  L('install-prompt', 'доступна установка PWA', ["addEventListener('beforeinstallprompt')"]);
+});
+$('install-btn').addEventListener('click', async () => {
+  if (deferredPrompt) {
+    deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null;
+    $('install-btn').style.display = 'none';
+    L('install-click', 'запущена установка', ['deferredPrompt.prompt()']);
+  }
+});
 
-const activateScreen = (id) => {
+const activateScreen = id => {
   document.querySelectorAll('.screen').forEach(el => el.classList.remove('active'));
   if (id) $(id).classList.add('active');
-  L('activate-screen', id || 'none', ['activateScreen(id)', '$(id).classList.add(active)']);
+  L('activate-screen', 'экран: ' + (id || 'none'), ['activateScreen(id)', '$(id).classList.add(active)']);
 };
 
-// ==================== RECOVERY (7 тапов) ====================
+// ============================================================================
+// ★ ВОССТАНОВЛЕНИЕ: 7 тапов по L1 — ЗАМОРАЖИВАЕТ всю последовательность ★
+// ============================================================================
 const DEV_TAPS = 7;
 let devTapCount = 0, devTapTimer = null;
-function openRecovery() { activateScreen('recovery-screen'); L('recovery-open', 'меню восстановления (7 тапов)', ['openRecovery()', 'devTapCount >= DEV_TAPS']); }
+let FROZEN = false;                 // флаг заморозки
+const freezeWaiters = [];           // ожидающие продолжения
+
+function freezeApp() {
+  FROZEN = true;
+  L('freeze', 'приложение заморожено (recovery)', ['FROZEN = true']);
+}
+function unfreezeApp() {
+  FROZEN = false;
+  L('unfreeze', 'приложение разморожено', ['FROZEN = false', 'freezeWaiters.forEach(resolve)']);
+  while (freezeWaiters.length) { const r = freezeWaiters.shift(); try { r(); } catch (e) {} }
+}
+// ожидание с учётом заморозки
+function wait(ms) {
+  return new Promise(resolve => {
+    const t0 = performance.now();
+    const tick = () => {
+      if (FROZEN) { freezeWaiters.push(() => setTimeout(tick, 0)); return; }
+      if (performance.now() - t0 >= ms) resolve();
+      else setTimeout(tick, Math.min(50, ms));
+    };
+    tick();
+  });
+}
+// «умная» пауза: время не течёт пока FROZEN
+function pause(ms) {
+  return new Promise(resolve => {
+    let left = ms, last = performance.now();
+    const step = () => {
+      const now = performance.now();
+      if (!FROZEN) left -= (now - last);
+      last = now;
+      if (left <= 0) resolve();
+      else setTimeout(step, 40);
+    };
+    step();
+  });
+}
+
+function openRecovery() {
+  freezeApp();
+  activateScreen('recovery-screen');
+  L('recovery-open', 'меню восстановления открыто (7 тапов)', ['openRecovery()', 'devTapCount >= DEV_TAPS']);
+}
+
 function recoveryAction(act) {
-  L('recovery-action', act, ['recoveryAction(act)']);
-  if (act === 'save-logs') { if (window.WLogs) WLogs.saveAs({}, 'wm.logs.txt'); }
-  else if (act === 'clear-shaders') { if (window.WShaders) WShaders.clearCache().then(() => alert('Кэш шейдеров очищен.')); }
-  else if (act === 'clear-cache') { (async () => { try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); } } catch (e) {} try { indexedDB.deleteDatabase('woland_db'); } catch (e) {} localStorage.removeItem('woland_version'); location.reload(); })(); }
-  else if (act === 'reset-settings') { localStorage.removeItem('woland_settings'); location.reload(); }
-  else if (act === 'full-reset') { (async () => { try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); } } catch (e) {} try { indexedDB.deleteDatabase('woland_db'); indexedDB.deleteDatabase('woland_logs'); if (window.WShaders) await WShaders.clearCache(); } catch (e) {} localStorage.clear(); location.reload(); })(); }
+  L('recovery-action', 'действие: ' + act, ['recoveryAction(act)']);
+  if (act === 'save-logs') {
+    if (window.WLogs) window.WLogs.saveAs({}, 'wm.logs.txt');
+  } else if (act === 'clear-shaders') {
+    if (window.WShaders) window.WShaders.clearCache().then(ok => {
+      L('recovery-shaders-cleared', 'кэш шейдеров очищен: ' + ok, ['WShaders.clearCache()']);
+      alert('Кэш шейдеров очищен.');
+    });
+    else alert('Движок шейдеров не загружен.');
+  } else if (act === 'clear-cache') {
+    (async () => {
+      try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); } } catch (e) {}
+      try { indexedDB.deleteDatabase('woland_db'); } catch (e) {}
+      localStorage.removeItem('woland_version');
+      location.reload();
+    })();
+  } else if (act === 'reset-settings') {
+    localStorage.removeItem('woland_settings'); location.reload();
+  } else if (act === 'full-reset') {
+    (async () => {
+      try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); } } catch (e) {}
+      try { indexedDB.deleteDatabase('woland_db'); indexedDB.deleteDatabase('woland_logs'); if (window.WShaders) await window.WShaders.clearCache(); } catch (e) {}
+      localStorage.clear(); location.reload();
+    })();
+  }
 }
 document.querySelectorAll('#recovery-screen .recovery-btn').forEach(b => b.addEventListener('click', () => recoveryAction(b.dataset.act)));
-$('recovery-close').addEventListener('click', () => { activateScreen('screen-l1'); const i = $('img-l1'); if (i) i.classList.add('visible'); });
+$('recovery-close').addEventListener('click', () => {
+  // возвращаемся ТОЧНО туда, где были, а не в начало
+  const back = recoveryReturnScreen || 'screen-l1';
+  activateScreen(back);
+  if (back === 'screen-l1') { const il = $('img-l1'); if (il) il.classList.add('visible'); }
+  if (back === 'screen-l2') { const il = $('img-l2'); if (il) il.classList.add('visible'); }
+  unfreezeApp();
+  L('recovery-close', 'возврат на экран: ' + back, ['activateScreen(back)', 'unfreezeApp()']);
+});
+let recoveryReturnScreen = 'screen-l1';
 
-// ==================== SETTINGS INIT ====================
+// ============================================================================
+// SETTINGS / SOUNDS INIT
+// ============================================================================
 let SettingsModule = null;
 try {
   const mod = await import('./Фон/settings-manager.js');
   SettingsModule = mod.Settings;
-  if (window.WDisplay) await WDisplay.ready;
+  if (window.WDisplay) { try { await WDisplay.ready; } catch (e) {} }
   SettingsModule.init();
-  L('settings-init', 'менеджер настроек готов', ["import('./Фон/settings-manager.js')", 'SettingsModule.init()']);
+  L('settings-init', 'менеджер настроек инициализирован', ["import('./Фон/settings-manager.js')", 'SettingsModule.init()']);
 } catch (e) {
-  L('settings-init', 'менеджер не загружен', ["import('./Фон/settings-manager.js')"], e, 'error');
+  L('settings-init', 'менеджер настроек не загружен', ["import('./Фон/settings-manager.js')"], e, 'error');
   if (window.WError) WError.blockLoad('settings-manager.js', e);
 }
-
 await import('./Фон/sounds.js').catch(e => L('sounds-import', 'звуковой движок не загружен', ["import('./Фон/sounds.js')"], e, 'error'));
 
-// ==================== IMMERSIVE ====================
 function enterImmersive() {
   try { window.SoundsEngine?.init(); } catch (e) {}
   if (!isMobile() && !isPWA()) return;
-  try { const el = document.documentElement; const req = el.requestFullscreen || el.webkitRequestFullscreen; if (req && !document.fullscreenElement) req.call(el, { navigationUI: 'hide' }).catch(() => {}); } catch (e) {}
+  try {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req && !document.fullscreenElement) req.call(el, { navigationUI: 'hide' }).catch(() => {});
+  } catch (e) {}
   try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) {}
-  L('enter-immersive', 'fullscreen + landscape', ['requestFullscreen()', 'orientation.lock(landscape)']);
+  L('enter-immersive', 'fullscreen + landscape', ['enterImmersive()', 'screen.orientation.lock(landscape)']);
 }
 
-// ==================== 3D ЗАГРУЗКА (WebGL туннель) ====================
-let load3DRunning = false;
-let load3DRaf = null;
-let loadMusicSource = null;
-let loadMusicPlaying = false;
+// ============================================================================
+// ★ 3D ТУННЕЛЬ ЗАГРУЗКИ (WebGL, бесконечный, кубы летят) ★
+// ============================================================================
+const TUNNEL_VS = `attribute vec2 a_pos;
+varying vec2 v_uv;
+void main(){ v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
 
-function startLoad3D() {
-  const canvas = $('load-3d-canvas');
-  if (!canvas) return;
-  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false }) || canvas.getContext('webgl', { antialias: true, alpha: false });
-  if (!gl) { L('load-3d', 'WebGL недоступен — 3D загрузка пропущена', ['canvas.getContext(webgl2)'], null, 'warn'); return; }
-
-  // resize
-  function resize() {
-    const w = canvas.clientWidth || innerWidth;
-    const h = canvas.clientHeight || innerHeight;
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
-  }
-  resize();
-  window.addEventListener('resize', resize);
-
-  // шейдеры туннеля
-  const vs = `attribute vec2 a_pos; varying vec2 v_uv; void main(){ v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
-  const fs = `precision highp float;
+const TUNNEL_FS = `precision highp float;
 varying vec2 v_uv;
 uniform float u_time;
-uniform vec2 u_res;
-uniform float u_error;
+uniform vec2  u_res;
+uniform float u_err;
 
-float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+float hash11(float p){ return fract(sin(p * 127.1) * 43758.5453123); }
+float hash21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+
+// кроваво-красный перевод по яркости (НЕ hue-rotate → не оранжевый)
+vec3 bloodify(vec3 c, float e){
+  float lum = dot(c, vec3(0.299, 0.587, 0.114));
+  vec3 red = vec3(min(1.0, lum * 1.65 + 0.04), lum * 0.055, lum * 0.035);
+  return mix(c, red, e);
+}
+
+// квадратная рамка (белые квадраты из видео)
+float frameBox(vec2 p, vec2 c, float s, float w){
+  vec2 d = abs(p - c) - vec2(s);
+  float outer = max(d.x, d.y);
+  float inner = max(abs(p.x - c.x), abs(p.y - c.y)) - (s - w);
+  return smoothstep(0.006, 0.0, abs(outer)) * step(0.0, inner + w);
+}
+
+// гранёный куб (псевдо-3D: три грани)
+vec3 cubeShape(vec2 p, vec2 c, float s, float rot, vec3 baseCol){
+  vec2 q = p - c;
+  float cs = cos(rot), sn = sin(rot);
+  q = mat2(cs, -sn, sn, cs) * q;
+  vec2 a = abs(q);
+  float body = max(a.x, a.y);
+  if (body > s) return vec3(0.0);
+  // верхняя грань (светлее), правая (темнее), передняя (база)
+  float top  = step(q.y, -s * 0.25);
+  float side = step(s * 0.30, q.x);
+  vec3 col = baseCol;
+  col = mix(col, baseCol * 1.45, top);
+  col = mix(col, baseCol * 0.55, side);
+  float edge = smoothstep(s, s * 0.90, body);
+  return col * edge;
+}
 
 void main(){
   vec2 uv = (v_uv - 0.5) * 2.0;
-  uv.x *= u_res.x / u_res.y;
+  uv.x *= u_res.x / max(u_res.y, 1.0);
   float t = u_time;
 
-  // туннель
-  float angle = atan(uv.y, uv.x);
-  float radius = length(uv);
-  float tunnel = 1.0 / (radius + 0.01);
-  float twist = angle / 3.14159 + tunnel * 0.3 + t * 0.5;
+  float r = length(uv);
+  float ang = atan(uv.y, uv.x);
+  float rr = max(r, 0.0008);
 
-  // стены туннеля (звезда)
-  float star = abs(sin(twist * 5.0)) * 0.5 + 0.5;
-  float wall = smoothstep(0.0, 0.3, star * tunnel * 0.15);
+  // ---- КЛАССИЧЕСКИЙ ТУННЕЛЬ: центр = бесконечная глубина ----
+  float depth = 0.34 / rr;
+  float tu = ang / 3.14159265;
+  float tv = depth + t * 0.75;
 
-  // цвет
-  vec3 col = vec3(0.0, wall * 0.8, wall * 0.2);
-  col += vec3(0.1, 0.6, 0.1) * pow(wall, 3.0);
+  // спиральные стены (6 лучей, закрутка по глубине)
+  float swirl = tu + tv * 0.55;
+  float rays = abs(sin(swirl * 3.14159265 * 3.0));
+  rays = pow(rays, 1.6);
 
-  // кубы (летают)
-  for(int i = 0; i < 6; i++){
+  // ступенчатые кольца глубины (как грани в видео)
+  float rings = fract(tv * 1.15);
+  float ringEdge = smoothstep(0.0, 0.10, rings) * smoothstep(1.0, 0.86, rings);
+
+  float wall = rays * (0.55 + 0.45 * ringEdge);
+
+  // затухание к краю и к центру
+  float nearFade = smoothstep(1.9, 0.25, r);
+  float coreHole = smoothstep(0.02, 0.20, r);
+
+  vec3 greenDark = vec3(0.015, 0.10, 0.035);
+  vec3 greenMid  = vec3(0.05, 0.62, 0.16);
+  vec3 greenHot  = vec3(0.42, 1.0, 0.42);
+
+  vec3 col = mix(greenDark, greenMid, wall);
+  col = mix(col, greenHot, pow(wall, 3.5) * 0.85);
+  col *= nearFade * coreHole;
+
+  // ---- ЦЕНТРАЛЬНОЕ СВЕЧЕНИЕ (бело-голубое ядро) ----
+  float core = exp(-r * 7.0);
+  col += vec3(0.75, 1.0, 0.98) * core * 1.25;
+  float halo = exp(-r * 2.4) * 0.35;
+  col += vec3(0.25, 0.85, 0.45) * halo;
+
+  // ---- ЛЕТЯЩИЕ КУБЫ (из центра наружу, бесконечно) ----
+  for (int i = 0; i < 10; i++){
     float fi = float(i);
-    float ct = t * 0.8 + fi * 1.2;
-    float cr = 0.3 + 0.2 * sin(fi * 2.3);
-    float ca = fi * 1.047 + t * 0.3;
-    vec2 cp = vec2(cos(ca), sin(ca)) * cr;
-    float cd = length(uv - cp);
-    float cube = smoothstep(0.08, 0.02, cd);
-    vec3 cc = vec3(hash(vec2(fi, 0.0)), hash(vec2(fi, 1.0)), hash(vec2(fi, 2.0)));
-    col += cc * cube * 0.8;
+    float seed = fi * 7.13 + 1.7;
+    float speed = 0.24 + hash11(seed) * 0.20;
+    float z = fract(t * speed + hash11(seed + 3.1));      // 0 далеко → 1 близко
+    float aa = hash11(seed + 5.5) * 6.2831 + t * (0.10 + hash11(seed + 9.0) * 0.16);
+    float rad3 = 0.20 + hash11(seed + 11.0) * 0.30;
+    float persp = 0.22 + z * z * 2.6;
+    vec2 cp = vec2(cos(aa), sin(aa)) * rad3 * persp;
+    float size = 0.018 + z * z * 0.115;
+    float rot = t * (0.5 + hash11(seed + 13.0)) + fi;
+
+    vec3 cc;
+    float pick = hash11(seed + 17.0);
+    if (pick < 0.18)      cc = vec3(0.85, 0.10, 0.10);   // красный
+    else if (pick < 0.36) cc = vec3(0.12, 0.32, 0.88);   // синий
+    else if (pick < 0.60) cc = vec3(0.10, 0.72, 0.22);   // зелёный
+    else if (pick < 0.76) cc = vec3(0.86, 0.70, 0.12);   // жёлтый
+    else if (pick < 0.90) cc = vec3(0.62, 0.62, 0.66);   // серый
+    else                  cc = vec3(0.55, 0.35, 0.18);   // коричневый
+
+    vec3 cube = cubeShape(uv, cp, size, rot, cc);
+    float fade = smoothstep(0.0, 0.10, z) * smoothstep(1.0, 0.86, z);
+    col += cube * fade;
   }
 
-  // центр (свет)
-  float glow = exp(-radius * 3.0) * 0.6;
-  col += vec3(0.5, 1.0, 0.8) * glow;
+  // ---- БЕЛЫЕ КВАДРАТНЫЕ РАМКИ ----
+  for (int j = 0; j < 6; j++){
+    float fj = float(j);
+    float sd = fj * 13.77 + 4.2;
+    float z = fract(t * (0.20 + hash11(sd) * 0.16) + hash11(sd + 2.0));
+    float aa = hash11(sd + 4.0) * 6.2831 + t * 0.08;
+    float persp = 0.25 + z * z * 2.4;
+    vec2 cp = vec2(cos(aa), sin(aa)) * (0.26 + hash11(sd + 6.0) * 0.26) * persp;
+    float s = 0.020 + z * z * 0.10;
+    float f = frameBox(uv, cp, s, s * 0.28);
+    float fade = smoothstep(0.0, 0.12, z) * smoothstep(1.0, 0.85, z);
+    col += vec3(0.95, 1.0, 0.98) * f * fade * 0.9;
+  }
 
-  // пульсация
-  col *= 0.8 + 0.2 * sin(t * 2.0);
+  // лёгкая пульсация яркости
+  col *= 0.90 + 0.10 * sin(t * 1.7);
 
-  // ошибка → красный
-  col = mix(col, vec3(col.r * 1.5, col.g * 0.2, col.b * 0.1), u_error);
+  // ---- ПОКРАСНЕНИЕ ПРИ ОШИБКЕ (кроваво-красный, не оранжевый) ----
+  col = bloodify(col, u_err);
+  col = mix(col, vec3(0.16, 0.0, 0.0), u_err * 0.35);
 
   gl_FragColor = vec4(col, 1.0);
 }`;
 
-  // компиляция
-  function compileShader(type, src) {
+let tunnel = null;
+
+function createTunnel(canvasId) {
+  const canvas = $(canvasId);
+  if (!canvas) return null;
+  const gl = canvas.getContext('webgl', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false })
+          || canvas.getContext('experimental-webgl', { antialias: false, alpha: false });
+  if (!gl) { L('tunnel-gl-fail', 'WebGL недоступен для туннеля', ['canvas.getContext(webgl)'], null, 'warn'); return null; }
+
+  function sh(type, src) {
     const s = gl.createShader(type);
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
+    gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      console.warn('[Load3D] shader compile error:', gl.getShaderInfoLog(s));
+      const info = gl.getShaderInfoLog(s);
       gl.deleteShader(s);
+      L('tunnel-shader-fail', info, ['gl.compileShader'], new Error(info), 'error');
       return null;
     }
     return s;
   }
-  const vsh = compileShader(gl.VERTEX_SHADER, vs);
-  const fsh = compileShader(gl.FRAGMENT_SHADER, fs);
-  if (!vsh || !fsh) { L('load-3d', 'компиляция шейдеров туннеля не удалась', ['compileShader(VS/FS)'], null, 'error'); return; }
+  const vs = sh(gl.VERTEX_SHADER, TUNNEL_VS);
+  const fs = sh(gl.FRAGMENT_SHADER, TUNNEL_FS);
+  if (!vs || !fs) return null;
   const prog = gl.createProgram();
-  gl.attachShader(prog, vsh); gl.attachShader(prog, fsh);
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { L('load-3d', 'линковка программы туннеля не удалась', ['gl.linkProgram'], null, 'error'); return; }
+  gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+  gl.deleteShader(vs); gl.deleteShader(fs);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    L('tunnel-link-fail', gl.getProgramInfoLog(prog), ['gl.linkProgram'], null, 'error');
+    return null;
+  }
   gl.useProgram(prog);
-
-  // квад
   const buf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
@@ -383,300 +527,580 @@ void main(){
   gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
 
   const uTime = gl.getUniformLocation(prog, 'u_time');
-  const uRes = gl.getUniformLocation(prog, 'u_res');
-  const uError = gl.getUniformLocation(prog, 'u_error');
+  const uRes  = gl.getUniformLocation(prog, 'u_res');
+  const uErr  = gl.getUniformLocation(prog, 'u_err');
 
-  let startTime = performance.now();
-  let errorLevel = 0;
-  load3DRunning = true;
-
-  function frame() {
-    if (!load3DRunning) return;
-    resize();
-    const t = (performance.now() - startTime) / 1000;
-    gl.uniform1f(uTime, t);
-    gl.uniform2f(uRes, canvas.width, canvas.height);
-    gl.uniform1f(uError, errorLevel);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
-    load3DRaf = requestAnimationFrame(frame);
-  }
-  frame();
-
-  // API для ошибки
-  window._load3DSetError = (level) => { errorLevel = Math.min(1, level); };
-  window._load3DStop = () => { load3DRunning = false; if (load3DRaf) cancelAnimationFrame(load3DRaf); };
-
-  L('load-3d', '3D-туннель запущен (WebGL)', ['startLoad3D()', 'gl.drawArrays(TRIANGLES)']);
+  const obj = {
+    canvas, gl, prog, uTime, uRes, uErr,
+    running: false, raf: null,
+    t0: performance.now(),
+    errTarget: 0, errCurrent: 0, errStart: 0, errFrom: 0,
+    lastFrame: 0, accum: 0,
+    resize() {
+      // реальный рендер-таргет через WDisplay (меньше высота = быстрее)
+      const h = (window.WDisplay && WDisplay.state) ? Math.min(WDisplay.state.renderHeight || 720, 720) : 720;
+      const rect = canvas.getBoundingClientRect();
+      const ratio = (rect.width > 0 && rect.height > 0) ? rect.width / rect.height : (innerWidth / Math.max(innerHeight, 1));
+      const hh = Math.max(240, Math.round(h / 2) * 2);
+      const ww = Math.max(320, Math.round(hh * ratio / 2) * 2);
+      if (canvas.width !== ww || canvas.height !== hh) {
+        canvas.width = ww; canvas.height = hh;
+        canvas.style.width = '100%'; canvas.style.height = '100%';
+        canvas.style.imageRendering = 'auto';
+        gl.viewport(0, 0, ww, hh);
+        L('tunnel-resize', ww + '×' + hh, ['canvas.width/height', 'gl.viewport']);
+      }
+    },
+    setError(on) {
+      this.errFrom = this.errCurrent;
+      this.errTarget = on ? 1 : 0;
+      this.errStart = performance.now();
+      L('tunnel-error', 'покраснение → ' + this.errTarget + ' за 1.5с', ['errTarget = 1', 'smoothstep over 1500ms']);
+    },
+    frame(now) {
+      if (!this.running) return;
+      this.raf = requestAnimationFrame(this.frame.bind(this));
+      // плавность: не чаще кадров экрана, но и не реже
+      const dt = now - (this.lastFrame || now);
+      this.lastFrame = now;
+      if (dt < 6) return;                       // защита от двойных rAF
+      this.resize();
+      // анимация покраснения 1.5с smoothstep
+      if (this.errCurrent !== this.errTarget) {
+        const k = Math.min(1, (now - this.errStart) / 1500);
+        const e = k * k * (3 - 2 * k);
+        this.errCurrent = this.errFrom + (this.errTarget - this.errFrom) * e;
+        if (k >= 1) this.errCurrent = this.errTarget;
+      }
+      const t = (now - this.t0) / 1000;
+      gl.useProgram(prog);
+      gl.uniform1f(uTime, t);
+      gl.uniform2f(uRes, canvas.width, canvas.height);
+      gl.uniform1f(uErr, this.errCurrent);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    },
+    start() {
+      if (this.running) return;
+      this.running = true;
+      this.t0 = performance.now();
+      this.lastFrame = 0;
+      this.resize();
+      this.raf = requestAnimationFrame(this.frame.bind(this));
+      L('tunnel-start', '3D-туннель запущен', ['requestAnimationFrame(frame)', 'gl.drawArrays(TRIANGLES)']);
+    },
+    stop() {
+      this.running = false;
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = null;
+      L('tunnel-stop', '3D-туннель остановлен', ['cancelAnimationFrame(raf)']);
+    }
+  };
+  return obj;
 }
 
-// ==================== МУЗЫКА ЗАГРУЗКИ ====================
+// ============================================================================
+// ★ МУЗЫКА ЗАГРУЗКИ (цикл с последних 8 секунд, плавный кроссфейд 1с) ★
+// ============================================================================
 const LOAD_MUSIC_ID = 'menu_loading';
 const LOAD_MUSIC_PATH = './Звуки/Меню/Загрузка.opus';
+let loadMusicTimer = null;
+let loadMusicSrcA = null, loadMusicSrcB = null;
+let loadMusicStopped = false;
 
 async function startLoadMusic() {
   const eng = window.SoundsEngine;
   if (!eng) return;
   eng.init();
-  // загружаем буфер
+  loadMusicStopped = false;
+
   if (!eng.loadedBuffers[LOAD_MUSIC_ID]) {
-    try {
-      await eng.loadSound(LOAD_MUSIC_ID, LOAD_MUSIC_PATH, { kind: 'music' });
-    } catch (e) {
-      L('load-music', 'музыка загрузки не загружена', ['eng.loadSound(LOAD_MUSIC_ID)'], e, 'warn');
-      return;
-    }
+    try { await eng.loadSound(LOAD_MUSIC_ID, LOAD_MUSIC_PATH, { kind: 'music' }); }
+    catch (e) { L('load-music-fail', 'музыка загрузки не загружена', ['eng.loadSound(LOAD_MUSIC_ID)'], e, 'warn'); return; }
   }
-  if (!eng.loadedBuffers[LOAD_MUSIC_ID]) return;
-  // играем циклично с плавным переходом (8с до конца)
   const buf = eng.loadedBuffers[LOAD_MUSIC_ID];
-  const loopStart = Math.max(0, buf.duration - 8);
-  loadMusicSource = eng.play(LOAD_MUSIC_ID, {
-    type: 'music', loop: true, volume: 0.6,
-    loopEndOffset: 0, offset: 0
-  });
-  // устанавливаем loopStart вручную (движок ставит 0..duration-offset)
-  if (loadMusicSource && eng.ctx) {
+  if (!buf) return;
+
+  const dur = buf.duration;
+  const loopFrom = Math.max(0, dur - 8);     // с 8-й секунды до конца
+  const XF = 1.0;                            // кроссфейд 1 секунда
+
+  // первый проигрыш — целиком с начала
+  loadMusicSrcA = eng.play(LOAD_MUSIC_ID, { type: 'music', loop: false, volume: 0.7, offset: 0 });
+  L('load-music-start', 'первый проигрыш с 0, длительность ' + dur.toFixed(2) + 'с', ["eng.play(LOAD_MUSIC_ID,{offset:0})"]);
+
+  // планируем кроссфейд на (dur - XF)
+  const scheduleNext = (fromOffset, isFirstLoop) => {
+    if (loadMusicStopped) return;
+    const segLen = dur - fromOffset;
+    const delay = Math.max(50, (segLen - XF) * 1000);
+    loadMusicTimer = setTimeout(() => {
+      if (loadMusicStopped) return;
+      const eng2 = window.SoundsEngine;
+      if (!eng2 || !eng2.ctx) return;
+      // новый источник с loopFrom, старый гаснет за XF
+      const next = eng2.play(LOAD_MUSIC_ID, { type: 'music', loop: false, volume: 0.0001, offset: fromOffset });
+      if (next) {
+        const t0 = eng2.ctx.currentTime;
+        // fade-in нового
+        try {
+          const g = eng2._chains.get(next);
+          if (g && g.chain && g.chain[0] && g.chain[0].gain) {
+            const gn = g.chain[0].gain;
+            gn.cancelScheduledValues(t0);
+            gn.setValueAtTime(0.0001, t0);
+            gn.linearRampToValueAtTime(0.7, t0 + XF);
+          }
+        } catch (e) {}
+        // fade-out старого
+        const prev = loadMusicSrcA;
+        if (prev) {
+          try {
+            const gp = eng2._chains.get(prev);
+            if (gp && gp.chain && gp.chain[0] && gp.chain[0].gain) {
+              const gn = gp.chain[0].gain;
+              gn.cancelScheduledValues(t0);
+              gn.setValueAtTime(gn.value, t0);
+              gn.linearRampToValueAtTime(0.0001, t0 + XF);
+            }
+            setTimeout(() => { try { eng2.stop(prev); } catch (e) {} }, XF * 1000 + 60);
+          } catch (e) {}
+        }
+        loadMusicSrcA = next;
+        L('load-music-crossfade', 'кроссфейд 1с, цикл с ' + fromOffset.toFixed(2) + 'с', ['play(offset=loopFrom)', 'gain.linearRamp(old→0, new→0.7)']);
+      }
+      scheduleNext(fromOffset, false);
+    }, delay);
+  };
+
+  // после первого полного проигрыша — циклим последние 8с
+  loadMusicTimer = setTimeout(() => {
+    if (loadMusicStopped) return;
+    const eng2 = window.SoundsEngine;
+    if (!eng2) return;
+    const next = eng2.play(LOAD_MUSIC_ID, { type: 'music', loop: false, volume: 0.7, offset: loopFrom });
+    const prev = loadMusicSrcA;
+    if (prev) setTimeout(() => { try { eng2.stop(prev); } catch (e) {} }, 1200);
+    loadMusicSrcA = next;
+    scheduleNext(loopFrom, true);
+  }, Math.max(100, (dur - XF) * 1000));
+
+  L('load-music-loop', 'цикл настроен: с ' + loopFrom.toFixed(2) + 'с до ' + dur.toFixed(2) + 'с, кроссфейд ' + XF + 'с',
+    ['loopFrom = duration - 8', 'scheduleNext(loopFrom)']);
+}
+
+function stopLoadMusic(fadeMs = 600) {
+  loadMusicStopped = true;
+  if (loadMusicTimer) { clearTimeout(loadMusicTimer); loadMusicTimer = null; }
+  const eng = window.SoundsEngine;
+  [loadMusicSrcA, loadMusicSrcB].forEach(src => {
+    if (!src || !eng) return;
     try {
-      loadMusicSource.loopStart = loopStart;
-      loadMusicSource.loopEnd = buf.duration;
-    } catch (e) {}
-  }
-  loadMusicPlaying = true;
-  L('load-music', 'музыка загрузки запущена (loop from ' + loopStart.toFixed(1) + 's)', ['eng.play(LOAD_MUSIC_ID, {loop:true})', 'loopStart = duration - 8']);
+      const rec = eng._chains.get(src);
+      if (rec && rec.chain && rec.chain[0] && rec.chain[0].gain && eng.ctx) {
+        const t0 = eng.ctx.currentTime;
+        const gn = rec.chain[0].gain;
+        gn.cancelScheduledValues(t0);
+        gn.setValueAtTime(gn.value, t0);
+        gn.linearRampToValueAtTime(0.0001, t0 + fadeMs / 1000);
+      }
+      setTimeout(() => { try { eng.stop(src); } catch (e) {} }, fadeMs + 60);
+    } catch (e) { try { eng.stop(src); } catch (x) {} }
+  });
+  loadMusicSrcA = null; loadMusicSrcB = null;
+  L('load-music-stop', 'музыка загрузки остановлена (fade ' + fadeMs + 'мс)', ['gain.linearRampToValueAtTime(0.0001)', 'eng.stop(src)']);
 }
 
-function stopLoadMusic() {
-  if (loadMusicSource && window.SoundsEngine) {
-    try { window.SoundsEngine.stop(loadMusicSource); } catch (e) {}
-    loadMusicSource = null;
-  }
-  loadMusicPlaying = false;
-  L('load-music-stop', 'музыка загрузки остановлена', ['SoundsEngine.stop(loadMusicSource)']);
-}
-
-// ==================== ЗАГРУЗКА АССЕТОВ ====================
+// ============================================================================
+// ★ IndexedDB ★
+// ============================================================================
 const DB_NAME = 'woland_db';
 let STORE_NAME = 'assets', db = null;
 
 function initDB() {
   return new Promise((resolve, reject) => {
-    const rq = indexedDB.open(DB_NAME);
+    let rq;
+    try { rq = indexedDB.open(DB_NAME); } catch (e) { reject(e); return; }
     rq.onupgradeneeded = e => { const d = e.target.result; if (!d.objectStoreNames.contains(STORE_NAME)) d.createObjectStore(STORE_NAME); };
-    rq.onsuccess = () => { db = rq.result; const n = [...db.objectStoreNames]; if (n.length) STORE_NAME = n.includes('assets') ? 'assets' : n[0]; db.onversionchange = () => { try { db.close(); } catch (e) {} db = null; }; resolve(); };
-    rq.onerror = () => reject(rq.error);
+    rq.onsuccess = () => {
+      db = rq.result;
+      const names = [...db.objectStoreNames];
+      if (names.length) STORE_NAME = names.includes('assets') ? 'assets' : names[0];
+      db.onversionchange = () => { try { db.close(); } catch (e) {} db = null; };
+      resolve();
+    };
+    rq.onerror = () => reject(rq.error || new Error('IDB open error'));
     rq.onblocked = () => reject(new Error('IDB blocked'));
   });
 }
-function getAsset(key) { return new Promise(r => { if (!db) return r(null); try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key); q.onsuccess = () => r(q.result || null); q.onerror = () => r(null); } catch (e) { r(null); } }); }
-function putAsset(key, blob) { return new Promise(r => { if (!db) return r(); try { const tx = db.transaction(STORE_NAME, 'readwrite'); tx.objectStore(STORE_NAME).put(blob, key); tx.oncomplete = () => r(); tx.onerror = () => r(); tx.onabort = () => r(); } catch (e) { r(); } }); }
-function allKeys() { return new Promise(r => { if (!db) return r([]); try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys(); q.onsuccess = () => r(q.result || []); q.onerror = () => r([]); } catch (e) { r([]); } }); }
+function getAsset(key) {
+  return new Promise(res => {
+    if (!db) return res(null);
+    try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }
+    catch (e) { res(null); }
+  });
+}
+function putAsset(key, blob) {
+  return new Promise((res, rej) => {
+    if (!db) return rej(new Error('no db'));
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(blob, key);
+      tx.oncomplete = () => res(true);
+      tx.onerror = () => rej(tx.error || new Error('IDB write error'));
+      tx.onabort = () => rej(tx.error || new Error('IDB abort'));
+    } catch (e) { rej(e); }
+  });
+}
+function deleteAsset(key) {
+  return new Promise(res => {
+    if (!db) return res(false);
+    try { const tx = db.transaction(STORE_NAME, 'readwrite'); tx.objectStore(STORE_NAME).delete(key); tx.oncomplete = () => res(true); tx.onerror = () => res(false); }
+    catch (e) { res(false); }
+  });
+}
+function allKeys() {
+  return new Promise(res => {
+    if (!db) return res([]);
+    try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); }
+    catch (e) { res([]); }
+  });
+}
 
 async function buildQueue() {
   const resp = await fetch('./load.json?t=' + Date.now(), { cache: 'no-store' });
-  if (!resp.ok) throw new Error('load.json HTTP ' + resp.status);
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
   const m = await resp.json();
   return [
-    ...Object.entries(m.sounds || {}).map(([id, d]) => ({ id, url: d.url, size: d.size, type: 'Звуки', kind: d.music ? 'music' : 'effects' })),
-    ...Object.entries(m.textures || {}).map(([id, d]) => ({ id, url: d.url, size: d.size, type: 'Текстуры' }))
+    ...Object.entries(m.sounds || {}).map(([id, d]) => ({ id, url: d.url, size: d.size || 0, type: 'Звуки', kind: d.music ? 'music' : 'effects' })),
+    ...Object.entries(m.textures || {}).map(([id, d]) => ({ id, url: d.url, size: d.size || 0, type: 'Текстуры' }))
   ];
 }
 
-const precheck = (async () => {
+const precheckPromise = (async () => {
   try {
     await initDB();
-    const q = await buildQueue();
-    const k = new Set(await allKeys());
+    const queue = await buildQueue();
+    const keys = new Set(await allKeys());
     const cached = [], missing = [];
-    for (const it of q) (k.has(it.url) ? cached : missing).push(it);
-    L('precheck', 'кэш: всего ' + q.length + ', есть ' + cached.length + ', нет ' + missing.length, ['initDB()', 'buildQueue()', 'keys.has(url)']);
-    return { queue: q, cached, missing };
+    for (const it of queue) (keys.has(it.url) ? cached : missing).push(it);
+    L('precheck', 'кэш: всего ' + queue.length + ', есть ' + cached.length + ', нет ' + missing.length,
+      ['await initDB()', 'await buildQueue()', 'keys.has(item.url)']);
+    return { queue, cached, missing };
   } catch (e) {
-    L('precheck', 'кэш недоступен', ['initDB()', 'buildQueue()'], e, 'error');
-    try { const q = await buildQueue(); return { queue: q, cached: [], missing: q }; } catch (e2) { return { queue: [], cached: [], missing: [] }; }
+    L('precheck', 'кэш недоступен', ['await initDB()', 'buildQueue()'], e, 'error');
+    try { const q = await buildQueue(); return { queue: q, cached: [], missing: q }; }
+    catch (e2) { return { queue: [], cached: [], missing: [], fatal: e2 }; }
   }
 })();
 
-async function applyCached(items) {
-  window.GameAssets = window.GameAssets || {};
-  for (const it of items) {
-    const b = await getAsset(it.url);
-    if (!b) continue;
-    if (it.type === 'Текстуры') window.GameAssets[it.id] = URL.createObjectURL(b);
-    else if (window.SoundsEngine) await window.SoundsEngine.loadSound(it.id, b, { kind: it.kind });
-  }
+// ============================================================================
+// ★ ОШИБКИ: русские, одна строка, МОМЕНТАЛЬНО при любом сбое ★
+// ============================================================================
+const ERR_RU = {
+  offline:      'Разорвано соединение',
+  net:          'Разорвано соединение',
+  abort:        'Разорвано соединение',
+  timeout:      'Разорвано соединение',
+  http:         'Сервер недоступен',
+  memory:       'Ошибка памяти',
+  quota:        'Ошибка памяти',
+  decode:       'Ошибка декодирования',
+  storage:      'Ошибка памяти',
+  unknown:      'Неизвестная ошибка'
+};
+
+function classifyError(e) {
+  if (!e) return 'unknown';
+  if (navigator.onLine === false) return 'offline';
+  const name = (e.name || '').toLowerCase();
+  const msg = (e.message || String(e)).toLowerCase();
+  if (name === 'aborterror') return 'abort';
+  if (name === 'timeouterror' || msg.includes('timeout') || msg.includes('таймаут')) return 'timeout';
+  if (name === 'typeerror' && (msg.includes('fetch') || msg.includes('network') || msg.includes('failed'))) return 'net';
+  if (msg.includes('failed to fetch') || msg.includes('networkerror') || msg.includes('load failed')) return 'net';
+  if (name === 'quotaexceedederror' || msg.includes('quota') || msg.includes('storage full')) return 'quota';
+  if (msg.includes('out of memory') || msg.includes('allocation') || name === 'rangeerror') return 'memory';
+  if (msg.includes('decode') || msg.includes('encodingerror') || msg.includes('unable to decode')) return 'decode';
+  if (msg.startsWith('http ')) return 'http';
+  if (msg.includes('idb') || msg.includes('indexeddb') || msg.includes('transaction')) return 'storage';
+  return 'unknown';
 }
 
-// таймаут бездействия
-const IDLE_TIMEOUT_MS = 30000; // 30 секунд без прогресса = ошибка
-let lastProgressTime = 0;
-let idleCheckInterval = null;
+let LOAD_FAILED = false;
+let currentAbort = null;
 
-function startIdleCheck(onTimeout) {
-  lastProgressTime = performance.now();
-  idleCheckInterval = setInterval(() => {
-    if (performance.now() - lastProgressTime > IDLE_TIMEOUT_MS) {
-      clearInterval(idleCheckInterval);
-      onTimeout();
-    }
-  }, 2000);
-}
-function touchProgress() { lastProgressTime = performance.now(); }
-function stopIdleCheck() { if (idleCheckInterval) { clearInterval(idleCheckInterval); idleCheckInterval = null; } }
+function showLoadError(kind, detailUrl) {
+  if (LOAD_FAILED) return;
+  LOAD_FAILED = true;
 
-function showError(msg) {
+  const text = ERR_RU[kind] || ERR_RU.unknown;
+
+  // прерываем текущую загрузку
+  if (currentAbort) { try { currentAbort.abort(); } catch (e) {} currentAbort = null; }
+
+  // останавливаем музыку плавно
+  stopLoadMusic(800);
+
+  // красная вуаль + покраснение шейдера (1.5с)
   const ls = $('loading-screen');
-  if (ls) ls.classList.add('error-state');
-  const errEl = $('load-error');
-  if (errEl) { errEl.style.display = 'block'; errEl.textContent = msg; }
-  const retryEl = $('load-retry');
-  if (retryEl) retryEl.style.display = 'block';
-  if (window._load3DSetError) window._load3DSetError(1);
-  stopLoadMusic();
-  L('load-error', msg, ['showError(msg)', 'loading-screen.error-state'], null, 'error');
+  if (ls) ls.classList.add('err');
+  if (tunnel) tunnel.setError(true);
+
+  const l3 = $('load-line3');
+  if (l3) l3.textContent = text;
+
+  L('load-error', text + (detailUrl ? ' | файл: ' + detailUrl : ''),
+    ['showLoadError(kind)', 'loading-screen.classList.add(err)', 'tunnel.setError(true)'], null, 'error', { kind, url: detailUrl });
 }
 
-async function loadAssets(pre) {
-  const textEl = $('load-text');
-  const mbEl = $('load-mb');
-  window.GameAssets = window.GameAssets || {};
-
-  // применяем кэш
-  if (textEl) textEl.textContent = 'Проверка кэша...';
-  await applyCached(pre.cached);
-
-  if (!pre.missing.length) {
-    if (textEl) textEl.textContent = 'Все файлы в кэше';
-    if (mbEl) mbEl.textContent = '';
-    L('load-assets', 'всё в кэше — загрузка пропущена', ['applyCached(pre.cached)', 'pre.missing.length === 0']);
-    return;
-  }
-
-  if (textEl) textEl.textContent = 'Скачивание...';
-  const totalBytes = pre.queue.reduce((s, i) => s + (i.size || 0), 0);
-  let loadedBytes = pre.cached.reduce((s, i) => s + (i.size || 0), 0);
-
-  function updateMB() {
-    if (mbEl) mbEl.textContent = (loadedBytes / 1048576).toFixed(1) + ' / ' + (totalBytes / 1048576).toFixed(1) + ' МБ';
-  }
-  updateMB();
-
-  // таймаут бездействия
-  startIdleCheck(() => {
-    showError('Таймаут: нет прогресса загрузки более ' + (IDLE_TIMEOUT_MS / 1000) + 'с');
-  });
-
-  for (let i = 0; i < pre.missing.length; i++) {
-    const it = pre.missing[i];
-    if (textEl) textEl.textContent = 'Загрузка: ' + it.type + ' [' + (i + 1) + '/' + pre.missing.length + ']';
-    touchProgress();
-
-    try {
-      const ctrl = new AbortController();
-      const timeout = setTimeout(() => ctrl.abort(), 20000); // 20с на файл
-      const res = await fetch(it.url, { signal: ctrl.signal });
-      clearTimeout(timeout);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const blob = await res.blob();
-      await putAsset(it.url, blob);
-      loadedBytes += (it.size || blob.size);
-      if (it.type === 'Текстуры') window.GameAssets[it.id] = URL.createObjectURL(blob);
-      else if (window.SoundsEngine) await window.SoundsEngine.loadSound(it.id, blob, { kind: it.kind });
-      touchProgress();
-      updateMB();
-    } catch (e) {
-      loadedBytes += (it.size || 0);
-      updateMB();
-      L('load-asset-skip', it.url + ': ' + (e.message || e), ['fetch(it.url)', 'putAsset(it.url, blob)'], e, 'warn');
-      // не фатально — пропускаем файл, но если их много — ошибка
-      if (i > pre.missing.length * 0.5) {
-        stopIdleCheck();
-        showError('Слишком много ошибок загрузки (' + Math.round(i / pre.missing.length * 100) + '% файлов не загружены)');
-        return;
-      }
-    }
-  }
-
-  stopIdleCheck();
-  if (textEl) textEl.textContent = 'Готово!';
-  updateMB();
-  L('load-assets-done', (loadedBytes / 1048576).toFixed(1) + ' МБ загружено', ['for (item of pre.missing)', 'updateMB()']);
-}
-
-// кнопка перезагрузки
-$('load-retry-btn').addEventListener('click', () => {
-  L('load-retry', 'пользователь нажал перезагрузку', ["$('#load-retry-btn').click", 'location.reload()']);
+$('load-retry').addEventListener('click', () => {
+  L('load-retry', 'пользователь нажал «Перезагрузить»', ["$('#load-retry').click", 'location.reload()']);
   location.reload();
 });
 
-// ==================== ПИКСЕЛЬНЫЙ ПЕРЕХОД ====================
+// мгновенная реакция на потерю сети
+window.addEventListener('offline', () => {
+  L('net-offline', 'соединение потеряно', ['navigator.onLine === false'], null, 'warn');
+  if ($('loading-screen').classList.contains('active') && !LOAD_FAILED) showLoadError('offline');
+});
+window.addEventListener('online', () => L('net-online', 'соединение восстановлено', ['navigator.onLine === true']));
+
+// ============================================================================
+// ★ ЗАГРУЗКА АССЕТОВ: без пропусков, моментальная ошибка ★
+// ============================================================================
+async function applyCached(items) {
+  window.GameAssets = window.GameAssets || {};
+  for (const it of items) {
+    if (LOAD_FAILED) return;
+    const blob = await getAsset(it.url);
+    if (!blob) continue;
+    if (it.type === 'Текстуры') {
+      window.GameAssets[it.id] = URL.createObjectURL(blob);
+    } else if (window.SoundsEngine) {
+      try { await window.SoundsEngine.loadSound(it.id, blob, { kind: it.kind }); }
+      catch (e) { showLoadError('decode', it.url); return; }
+    }
+  }
+}
+
+async function loadAssets(pre) {
+  const line1 = $('load-line1'), line2 = $('load-line2');
+  window.GameAssets = window.GameAssets || {};
+
+  if (pre.fatal) { showLoadError(classifyError(pre.fatal)); return; }
+
+  if (line1) line1.textContent = 'Проверка...';
+  await applyCached(pre.cached);
+  if (LOAD_FAILED) return;
+
+  const totalBytes = pre.queue.reduce((s, i) => s + (i.size || 0), 0);
+  let loadedBytes = pre.cached.reduce((s, i) => s + (i.size || 0), 0);
+
+  const mb = () => {
+    if (line2) line2.textContent = (loadedBytes / 1048576).toFixed(1) + ' / ' + (totalBytes / 1048576).toFixed(1) + ' МБ';
+  };
+  mb();
+
+  if (!pre.missing.length) {
+    if (line1) line1.textContent = 'Все файлы в кэше';
+    L('load-assets', 'всё в кэше — скачивание не требуется', ['applyCached(pre.cached)', 'pre.missing.length === 0']);
+    return;
+  }
+
+  if (line1) line1.textContent = 'Скачивание...';
+
+  // счётчик идёт по ВСЕМУ списку (как в оригинале: [X/147])
+  const totalCount = pre.queue.length;
+  let doneCount = pre.cached.length;
+
+  for (let i = 0; i < pre.missing.length; i++) {
+    if (LOAD_FAILED) return;
+    const it = pre.missing[i];
+
+    // уже закэширован? пропускаем скачивание (но не считаем ошибкой)
+    const existing = await getAsset(it.url);
+    if (existing) {
+      if (it.type === 'Текстуры') window.GameAssets[it.id] = URL.createObjectURL(existing);
+      else if (window.SoundsEngine) {
+        try { await window.SoundsEngine.loadSound(it.id, existing, { kind: it.kind }); }
+        catch (e) { showLoadError('decode', it.url); return; }
+      }
+      loadedBytes += (it.size || existing.size || 0);
+      doneCount++;
+      if (line1) line1.textContent = 'Загрузка: ' + it.type + ' [' + doneCount + '/' + totalCount + ']';
+      mb();
+      continue;
+    }
+
+    if (line1) line1.textContent = 'Загрузка: ' + it.type + ' [' + (doneCount + 1) + '/' + totalCount + ']';
+
+    // проверка сети перед каждым файлом
+    if (navigator.onLine === false) { showLoadError('offline', it.url); return; }
+
+    let partialKey = it.url;
+    try {
+      currentAbort = new AbortController();
+      const ctrl = currentAbort;
+      // таймаут на файл: 25с
+      const to = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 25000);
+
+      const res = await fetch(it.url, { signal: ctrl.signal, cache: 'no-store' });
+      clearTimeout(to);
+
+      if (!res.ok) { showLoadError('http', it.url); return; }
+
+      // читаем поток с отслеживанием обрыва
+      let blob;
+      if (res.body && res.body.getReader) {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          received += value.length;
+          // живой прогресс в МБ
+          if (line2) line2.textContent = ((loadedBytes + received) / 1048576).toFixed(1) + ' / ' + (totalBytes / 1048576).toFixed(1) + ' МБ';
+        }
+        blob = new Blob(chunks, { type: res.headers.get('content-type') || 'application/octet-stream' });
+        // проверка целостности по content-length
+        const cl = parseInt(res.headers.get('content-length') || '0', 10);
+        if (cl > 0 && received < cl) {
+          await deleteAsset(partialKey);
+          showLoadError('net', it.url);
+          return;
+        }
+      } else {
+        blob = await res.blob();
+      }
+
+      currentAbort = null;
+
+      // запись в кэш
+      try { await putAsset(it.url, blob); }
+      catch (e) { await deleteAsset(partialKey); showLoadError(classifyError(e) === 'unknown' ? 'memory' : classifyError(e), it.url); return; }
+
+      loadedBytes += (it.size || blob.size);
+      doneCount++;
+      mb();
+
+      // применяем
+      if (it.type === 'Текстуры') {
+        window.GameAssets[it.id] = URL.createObjectURL(blob);
+      } else if (window.SoundsEngine) {
+        try { await window.SoundsEngine.loadSound(it.id, blob, { kind: it.kind }); }
+        catch (e) { await deleteAsset(partialKey); showLoadError('decode', it.url); return; }
+        if (!window.SoundsEngine.loadedBuffers[it.id]) { await deleteAsset(partialKey); showLoadError('decode', it.url); return; }
+      }
+
+      L('asset-ok', it.id + ' (' + (blob.size / 1024).toFixed(0) + ' КБ)', ['fetch(it.url)', 'putAsset(it.url, blob)'], null, 'debug');
+
+    } catch (e) {
+      currentAbort = null;
+      // стираем недокачанный файл
+      await deleteAsset(partialKey);
+      const kind = classifyError(e);
+      L('asset-fail', it.url + ': ' + kind, ['fetch(it.url)', 'deleteAsset(partialKey)'], e, 'error');
+      showLoadError(kind, it.url);
+      return;
+    }
+  }
+
+  if (!LOAD_FAILED) {
+    if (line1) line1.textContent = 'Готово!';
+    mb();
+    L('load-assets-done', 'загружено ' + (loadedBytes / 1048576).toFixed(1) + ' МБ', ['for (item of pre.missing)', 'mb()']);
+  }
+}
+
+// ============================================================================
+// ★ ПИКСЕЛЬНЫЙ ПЕРЕХОД ★
+// ============================================================================
 function pixelTransition() {
   return new Promise(resolve => {
-    const cv = $('pixel-canvas'), cx = cv.getContext('2d'), ps = 30;
+    const cv = $('pixel-canvas'), ctx = cv.getContext('2d'), ps = 30;
     cv.width = innerWidth; cv.height = innerHeight;
-    cx.clearRect(0, 0, cv.width, cv.height);
+    ctx.clearRect(0, 0, cv.width, cv.height);
     const cols = Math.ceil(cv.width / ps), rows = Math.ceil(cv.height / ps);
-    const done = new Uint8Array(cols * rows);
+    const drawn = new Uint8Array(cols * rows);
     cv.style.display = 'block';
     const t0 = performance.now(), dur = 1500;
     const perDiag = dur / (cols + rows - 1), blur = 150;
-    function step(now) {
+    function animate(now) {
       const el = now - t0;
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-        const idx = r * cols + c; if (done[idx]) continue;
-        const s = el - (r + c) * perDiag; if (s < 0) continue;
-        const a = Math.min(1, s / blur);
-        cx.fillStyle = 'rgba(5,4,7,' + a + ')';
-        cx.fillRect(c * ps, r * ps, ps + 1, ps + 1);
-        if (a >= 1) done[idx] = 1;
+        const idx = r * cols + c;
+        if (drawn[idx]) continue;
+        const tss = el - (r + c) * perDiag;
+        if (tss < 0) continue;
+        const a = Math.min(1, tss / blur);
+        ctx.fillStyle = 'rgba(5,4,7,' + a + ')';
+        ctx.fillRect(c * ps, r * ps, ps + 1, ps + 1);
+        if (a >= 1) drawn[idx] = 1;
       }
-      if (el > dur + blur + 50) { cx.fillStyle = '#050407'; cx.fillRect(0, 0, cv.width, cv.height); resolve(); }
-      else requestAnimationFrame(step);
+      if (el > dur + blur + 50) { ctx.fillStyle = '#050407'; ctx.fillRect(0, 0, cv.width, cv.height); resolve(); }
+      else requestAnimationFrame(animate);
     }
-    requestAnimationFrame(step);
+    requestAnimationFrame(animate);
   });
 }
 
-// ==================== ДИСКЛЕЙМЕР: искажение через шейдер ====================
+// ============================================================================
+// ★ ИСКАЖЕНИЕ ДИСКЛЕЙМЕРА (шейдер поверх картинки) ★
+// ============================================================================
+let discTunnel = null;
 function startDisclaimerDistortion() {
-  const canvas = $('disclaimer-canvas');
-  if (!canvas || !window.WShaders) return;
-  // регистрируем пресет искажения
-  WShaders.registerPrefab({
-    name: 'horror-distort',
-    body: `vec4 effect(vec2 uv, float t, vec2 res, vec4 p){
-      vec2 d = uv - 0.5;
-      float dist = length(d);
-      float wave = sin(dist * 20.0 - t * 4.0) * 0.02 * exp(-dist * 3.0);
-      vec2 offset = normalize(d + 0.001) * wave;
-      float scan = step(0.98, fract(uv.y * res.y * 0.5 + t * 3.0));
-      float glitch = step(0.995, fract(sin(floor(t * 8.0) * 43.1) * 17.3)) * (fract(uv.y * 50.0) - 0.5) * 0.1;
-      vec2 finalUV = uv + offset + vec2(glitch, 0.0);
-      float vig = smoothstep(0.7, 0.3, dist);
-      float noise = fract(sin(dot(finalUV * t, vec2(12.9898, 78.233))) * 43758.5453);
-      float grain = (noise - 0.5) * 0.08 * (1.0 - vig);
-      return vec4(vec3(scan * 0.15 + grain), (scan * 0.3 + abs(grain)) * vig * p.x);
-    }`,
-    params: [0.8, 0, 0, 0]
-  });
-  let running = true;
-  const loop = () => {
-    if (!running) return;
-    WShaders.apply(canvas, 'horror-distort', { time: performance.now() / 1000 });
-    requestAnimationFrame(loop);
-  };
-  loop();
-  window._stopDisclaimerDistortion = () => { running = false; };
-  L('disclaimer-distort', 'шейдер искажения дисклеймера запущен', ['WShaders.registerPrefab(horror-distort)', 'WShaders.apply(canvas, ...)']);
+  const cv = $('disclaimer-gl');
+  if (!cv || !window.WShaders) return;
+  try {
+    WShaders.registerPrefab({
+      name: 'disc-horror',
+      body: `vec4 effect(vec2 uv, float t, vec2 res, vec4 p){
+        vec2 d = uv - 0.5;
+        float dist = length(d);
+        float wave = sin(dist * 26.0 - t * 5.0) * 0.012 * exp(-dist * 2.5);
+        float glitchRow = step(0.992, fract(sin(floor(t * 9.0) * 41.7) * 91.3));
+        float glitch = glitchRow * (fract(uv.y * 60.0) - 0.5) * 0.06;
+        float scan = step(0.97, fract(uv.y * res.y * 0.45 + t * 2.5));
+        float n = fract(sin(dot(uv * (1.0 + t * 0.1), vec2(12.9898, 78.233))) * 43758.5453);
+        float grain = (n - 0.5) * 0.10;
+        float vig = smoothstep(0.85, 0.25, dist);
+        float chroma = glitchRow * 0.5;
+        vec3 c = vec3(scan * 0.10 + grain + chroma * 0.15, scan * 0.10 + grain, scan * 0.10 + grain);
+        float a = (scan * 0.22 + abs(grain) * 0.9 + abs(glitch) * 2.0) * vig * p.x;
+        return vec4(c, clamp(a, 0.0, 0.6));
+      }`,
+      params: [0.85, 0, 0, 0],
+      blend: 'alpha'
+    });
+    WShaders.bake('disc-horror').then(() => {
+      if (window.WDisplay) {
+        WDisplay.subscribe('disc-horror', () => {
+          WShaders.apply(cv, 'disc-horror', { time: performance.now() / 1000 });
+        });
+      }
+      L('disc-distort', 'искажение дисклеймера запущено', ['WShaders.registerPrefab(disc-horror)', 'WDisplay.subscribe']);
+    });
+  } catch (e) {
+    L('disc-distort', 'не удалось запустить искажение', ['WShaders.registerPrefab'], e, 'warn');
+  }
+}
+function stopDisclaimerDistortion() {
+  if (window.WDisplay) WDisplay.unsubscribe('disc-horror');
+  L('disc-distort-stop', 'искажение дисклеймера остановлено', ['WDisplay.unsubscribe(disc-horror)']);
 }
 
-// ==================== ОСНОВНАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ ====================
+// ============================================================================
+// ★ ОСНОВНАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ (с заморозкой) ★
+// ============================================================================
 async function startApp() {
   L('start-app', 'старт последовательности', ['startApp()', 'isMobile() && !isPWA()']);
   if (isMobile() && !isPWA()) { activateScreen('install-screen'); setLanguage('ru', true); return; }
 
   const imgL1 = $('img-l1'), imgL2 = $('img-l2'), fade = $('fade-overlay');
 
-  // жест восстановления
+  // жест восстановления — запоминаем текущий экран
   if (imgL1) {
     imgL1.style.pointerEvents = 'auto';
     imgL1.addEventListener('pointerdown', () => {
@@ -684,40 +1108,46 @@ async function startApp() {
       L('dev-tap', 'тап по L1: ' + devTapCount + '/' + DEV_TAPS, ['imgL1 pointerdown', 'devTapCount++']);
       clearTimeout(devTapTimer);
       devTapTimer = setTimeout(() => { devTapCount = 0; }, 1200);
-      if (devTapCount >= DEV_TAPS) { devTapCount = 0; openRecovery(); }
+      if (devTapCount >= DEV_TAPS) {
+        devTapCount = 0;
+        const cur = document.querySelector('.screen.active');
+        recoveryReturnScreen = cur ? cur.id : 'screen-l1';
+        openRecovery();
+      }
     });
   }
 
-  // L1
+  recoveryReturnScreen = 'screen-l1';
   activateScreen('screen-l1');
   fade.style.transition = 'none'; fade.style.opacity = '0';
   if (imgL1) imgL1.classList.add('visible');
-  await new Promise(r => setTimeout(r, 5000));
+  await pause(5000);
+  if (FROZEN) await wait(0);
 
-  // затемнение
   fade.style.transition = 'opacity 1.5s cubic-bezier(.4,0,.2,1)';
   fade.style.opacity = '1';
-  await new Promise(r => setTimeout(r, 1500));
+  await pause(1500);
 
-  // L2
+  recoveryReturnScreen = 'screen-l2';
   activateScreen('screen-l2');
   if (imgL2) imgL2.classList.add('visible');
   fade.style.opacity = '0';
-  await new Promise(r => setTimeout(r, 2500));
+  await pause(2500);
   if (imgL2) imgL2.classList.remove('visible');
-  await new Promise(r => setTimeout(r, 1500));
+  await pause(1500);
 
-  // дисклеймер
+  recoveryReturnScreen = 'disclaimer-screen';
   activateScreen('disclaimer-screen');
   startDisclaimerDistortion();
-  L('disclaimer-show', 'дисклеймер показан (искажение активно)', ['activateScreen(disclaimer-screen)', 'startDisclaimerDistortion()']);
+  L('disclaimer-show', 'дисклеймер показан', ['activateScreen(disclaimer-screen)', 'startDisclaimerDistortion()']);
 }
 
-// клик по дисклеймеру → переход
+// клик по дисклеймеру
 $('disclaimer-screen').addEventListener('click', async () => {
-  L('disclaimer-click', 'клик по дисклеймеру — переход', ["addEventListener('click')", 'enterImmersive()', 'pixelTransition()']);
+  if (FROZEN) return;
+  L('disclaimer-click', 'клик по дисклеймеру', ["addEventListener('click')", 'enterImmersive()']);
   enterImmersive();
-  if (window._stopDisclaimerDistortion) window._stopDisclaimerDistortion();
+  stopDisclaimerDistortion();
   $('disclaimer-screen').classList.add('out');
   await pixelTransition();
   $('disclaimer-screen').classList.remove('active');
@@ -728,45 +1158,47 @@ $('disclaimer-screen').addEventListener('click', async () => {
     if (SettingsModule) SettingsModule.apply();
     if (window.SoundsEngine) window.SoundsEngine.init();
 
-    const pre = await precheck;
+    const pre = await precheckPromise;
 
-    // показываем 3D загрузку только если есть что качать
-    if (pre.missing.length > 0) {
-      activateScreen('loading-screen');
-      startLoad3D();
-      startLoadMusic();
-      await new Promise(r => setTimeout(r, 800)); // даём 3D и музыке стартовать
-    }
+    // 3D-загрузка показывается ВСЕГДА (даже если всё в кэше — briefly)
+    recoveryReturnScreen = 'loading-screen';
+    activateScreen('loading-screen');
+    tunnel = createTunnel('load-gl');
+    if (tunnel) tunnel.start();
+    startLoadMusic();
+    await pause(700);
 
     await loadAssets(pre);
 
-    // останавливаем 3D и музыку
-    if (window._load3DStop) window._load3DStop();
-    stopLoadMusic();
-    stopIdleCheck();
+    if (LOAD_FAILED) {
+      L('boot-halted', 'загрузка остановлена из-за ошибки', ['LOAD_FAILED === true'], null, 'error');
+      return;   // остаёмся на красном экране с кнопкой
+    }
 
-    // запускаем меню
+    // плавно гасим 3D и музыку
+    stopLoadMusic(700);
+    await pause(500);
+    if (tunnel) tunnel.stop();
+
     const menuModule = await import('./Блоки/menu.js');
     if (menuModule && menuModule.Menu) await menuModule.Menu.start('title');
 
-    // фейд
     const fade = $('fade-overlay');
-    fade.style.transition = 'opacity 1.2s cubic-bezier(.4,0,.2,1)';
+    fade.style.transition = 'opacity 1.1s cubic-bezier(.4,0,.2,1)';
     fade.style.opacity = '1';
-    await new Promise(r => setTimeout(r, 1200));
+    await pause(1100);
     activateScreen(null);
     $('game-container').classList.add('active');
     fade.style.opacity = '0';
-
     L('menu-started', 'меню запущено', ["import('./Блоки/menu.js')", 'Menu.start(title)']);
+
   } catch (err) {
     L('boot-fatal', 'критическая ошибка запуска', ['await loadAssets(pre)', 'Menu.start(title)'], err, 'error');
-    showError('Критическая ошибка: ' + (err.message || err));
-    if (window.WError) WError.critical('Загрузка', 'Не удалось запустить игру', err);
+    showLoadError(classifyError(err));
   }
 }, { once: true });
 
-// ==================== СТАРТ ====================
+// ============================================================================
 startApp();
 </script>
 </body>

@@ -1,382 +1,862 @@
-// Фон/shaders.js
-// WebGL2-движок шейдеров: кэш программ в IndexedDB ('woland_shaders'), прогрев пресетов,
-// фоновый «экспериментатор» (сам генерирует и кэширует вариации без нашего участия).
-// Любой блок (даже 2D) может: WShaders.apply(canvas, preset, params) — GPU-отрисовка кадра;
-//                             WShaders.compile(vs, fs, name) — компиляция + кэш;
-//                             WShaders.warmup() / startExperiment(ms) / clearCache() / stats().
-(function () {
-  'use strict';
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0a0616">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Woland's Mansion</title>
 
-  const DB = 'woland_shaders';
-  const STORE = 'programs';
-  let db = null;
-  let gl = null;                 // offscreen-контекст для компиляции/кэша
-  const programs = {};           // hash -> { program, uniforms, attribs }
-  const pending = {};            // hash -> Promise (дедупликация)
-  const presetPrograms = {};     // name -> built
-  const canvasGL = new WeakMap();
-  let quadBuf = null;
-  let experimentTimer = null;
-  let warmedUp = false;
+<!-- ★ РАННИЕ БЛОКИ ★ -->
+<script src="./Фон/logs.js"></script>
+<script src="./Фон/error.js"></script>
+<script src="./Фон/display.js"></script>
+<script src="./Фон/shaders.js"></script>
 
-  function hash(str) {
-    let h = 2166136261 >>> 0;
-    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
-    return ('0000000' + (h >>> 0).toString(16)).slice(-8);
-  }
-  function log(action, msg, code, err, level) {
-    try {
-      if (!window.WLogs) return;
-      const fn = level === 'error' ? WLogs.error : level === 'warn' ? WLogs.warn : WLogs.info;
-      fn.call(WLogs, 'shaders', action, msg, code, err);
-    } catch (e) {}
-  }
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icon/icon.jpg" type="image/jpeg">
+<link rel="apple-touch-icon" href="./icon/icon.jpg">
 
-  // ---------- IndexedDB ----------
-  function openDB() {
-    return new Promise((resolve) => {
-      try {
-        const rq = indexedDB.open(DB, 1);
-        rq.onupgradeneeded = (e) => {
-          const d = e.target.result;
-          if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE, { keyPath: 'hash' });
-        };
-        rq.onsuccess = () => { db = rq.result; resolve(true); };
-        rq.onerror = () => { db = null; resolve(false); };
-        rq.onblocked = () => { db = null; resolve(false); };
-      } catch (e) { db = null; resolve(false); }
+<style>
+@font-face{font-family:'WolandFont';src:url('./supermario286rusbylyajka.otf') format('opentype');font-display:swap;}
+*{box-sizing:border-box;margin:0;padding:0;font-family:'WolandFont','Courier New',monospace;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;}
+html,body{width:100%;height:100%;overflow:hidden;background:#050407;color:#fff;touch-action:none;}
+img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
+
+/* ==================== ЭКРАНЫ ==================== */
+.screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .6s cubic-bezier(.4,0,.2,1),visibility .6s;padding:20px;text-align:center;}
+.screen.active{opacity:1;visibility:visible;pointer-events:auto;}
+
+/* ---------- L1 / L2 логотипы ---------- */
+#screen-l1,#screen-l2{background:#000;padding:0;z-index:200;}
+.l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:0;transition:opacity 1.5s cubic-bezier(.4,0,.2,1);}
+.l-image.visible{opacity:1;}
+
+/* ---------- Установка PWA ---------- */
+#install-screen{background:radial-gradient(ellipse at center,#201020,#050407 75%);overflow-y:auto;justify-content:flex-start;padding-top:5vh;z-index:110;}
+.install-content{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;max-width:600px;margin:auto 0;gap:15px;}
+#install-screen>.install-content>img{width:min(80vw,400px);max-height:20vh;object-fit:contain;filter:drop-shadow(0 0 15px rgba(255,0,0,.5));}
+#install-screen p{color:#aaa;font-size:clamp(12px,1.8vh,16px);line-height:1.5;}
+.install-card{width:100%;padding:15px;border:1px solid #562323;border-radius:8px;background:rgba(255,255,255,.05);font-size:clamp(11px,1.6vh,14px);text-align:left;}
+.install-card strong{color:#ff7777;display:block;margin-bottom:4px;}
+.lang-switch{display:flex;gap:10px;margin-top:20px;justify-content:center;flex-wrap:wrap;}
+.lang-btn{background:transparent;color:#888;border:1px solid #333;padding:5px 10px;cursor:pointer;border-radius:5px;transition:all .4s cubic-bezier(.4,0,.2,1);}
+.lang-btn.active{color:#fff;border-color:#f00;background:rgba(255,0,0,.2);}
+.btn{padding:12px 30px;font-size:16px;background:linear-gradient(135deg,#800000,#400000);color:#fff;border:2px solid #f00;border-radius:10px;cursor:pointer;box-shadow:0 0 15px rgba(255,0,0,.4);width:100%;max-width:300px;transition:transform .2s cubic-bezier(.34,1.56,.64,1);}
+.btn:active{transform:scale(.95);}
+#footer-credit{position:absolute;bottom:15px;width:100%;text-align:center;font-size:12px;color:#555;}
+#install-btn{display:none;}
+[data-i18n]{transition:opacity .25s ease;}
+
+/* ---------- Дисклеймер с хоррор-искажением ---------- */
+#disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;}
+#disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;position:relative;z-index:1;}
+/* canvas для WebGL-искажения поверх картинки */
+#disclaimer-fx{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;mix-blend-mode:normal;}
+/* сканлайны */
+.disc-scan{position:absolute;inset:0;pointer-events:none;opacity:.12;z-index:3;
+  background:repeating-linear-gradient(0deg,rgba(255,255,255,.1) 0 1px,transparent 1px 3px);}
+/* виньетка */
+.disc-vignette{position:absolute;inset:0;pointer-events:none;z-index:4;
+  background:radial-gradient(ellipse at center,transparent 40%,rgba(0,0,0,.7) 100%);}
+
+/* ---------- 3D туннель загрузки ---------- */
+#loading-screen{background:#000;z-index:90;padding:0;overflow:hidden;opacity:0;transition:opacity .8s cubic-bezier(.4,0,.2,1);}
+#loading-screen.active{opacity:1;}
+#tunnel-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:0;}
+.loading-ui{position:absolute;inset:0;z-index:1;pointer-events:none;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-end;padding:20px;}
+#loading-status{font-size:clamp(11px,1.4vh,14px);color:rgba(255,255,255,.7);text-align:right;max-width:320px;line-height:1.4;text-shadow:0 1px 4px rgba(0,0,0,.8);}
+#loading-size{font-size:clamp(12px,1.6vh,15px);color:rgba(255,255,255,.9);text-align:right;margin-top:4px;font-variant-numeric:tabular-nums;text-shadow:0 1px 4px rgba(0,0,0,.8);}
+#loading-error{font-size:clamp(11px,1.3vh,13px);color:#ff6666;text-align:right;margin-top:6px;max-width:320px;line-height:1.3;display:none;text-shadow:0 1px 4px rgba(0,0,0,.8);}
+#loading-retry{display:none;margin-top:10px;padding:8px 20px;font-size:13px;color:#fff;background:rgba(180,0,0,.6);border:1px solid rgba(255,100,100,.5);border-radius:6px;cursor:pointer;pointer-events:auto;transition:background .2s,transform .15s;}
+#loading-retry:hover{background:rgba(220,0,0,.7);}
+#loading-retry:active{transform:scale(.95);}
+
+/* красный тон при ошибке */
+#loading-screen.error-state #tunnel-canvas{filter:saturate(.5) hue-rotate(-30deg) brightness(.8);}
+#loading-screen.error-state::after{content:'';position:absolute;inset:0;background:rgba(180,0,0,.35);z-index:0;pointer-events:none;animation:error-pulse 2s ease-in-out infinite;}
+@keyframes error-pulse{0%,100%{opacity:.3}50%{opacity:.45}}
+
+/* ---------- Восстановление ---------- */
+#recovery-screen{background:rgba(5,4,7,.97);z-index:300;}
+.recovery-box{width:min(92vw,460px);display:flex;flex-direction:column;gap:12px;}
+.recovery-title{font-size:20px;color:#ff7777;letter-spacing:2px;text-shadow:0 0 12px rgba(255,0,0,.5);}
+.recovery-sub{font-size:12px;color:#888;margin-bottom:6px;}
+.recovery-btn{padding:13px 18px;font-size:14px;color:#fff;background:rgba(255,255,255,.05);border:1px solid #562323;border-radius:10px;cursor:pointer;text-align:left;transition:background .2s cubic-bezier(.4,0,.2,1),border-color .2s,transform .15s cubic-bezier(.34,1.56,.64,1);}
+.recovery-btn:hover{background:rgba(255,40,40,.12);border-color:#f00;}
+.recovery-btn:active{transform:scale(.97);}
+.recovery-btn.danger{border-color:#aa2222;color:#ffaaaa;}
+.recovery-close{margin-top:8px;align-self:center;color:#666;font-size:12px;background:none;border:none;cursor:pointer;text-decoration:underline;transition:color .2s;}
+.recovery-close:hover{color:#aaa;}
+
+/* ---------- Fade overlay ---------- */
+#fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.2s cubic-bezier(.4,0,.2,1);}
+
+/* ---------- Game container ---------- */
+#game-container{position:fixed;inset:0;z-index:10;display:none;}
+#game-container.active{display:block;}
+
+/* ---------- Reduced motion ---------- */
+@media(prefers-reduced-motion:reduce){
+  .screen,.l-image,.lang-btn,.btn,#loading-screen,#fade-overlay,.recovery-btn,.recovery-close{transition-duration:.01s!important;animation:none!important;}
+  #loading-screen.error-state::after{animation:none!important;}
+}
+</style>
+</head>
+<body>
+
+<!-- ==================== ЭКРАНЫ ==================== -->
+<section id="screen-l1" class="screen"><img id="img-l1" class="l-image" src="./Текстуры/Меню/L1.jpg" alt="L1" onerror="this.style.display='none'"></section>
+<section id="screen-l2" class="screen"><img id="img-l2" class="l-image" src="./Текстуры/Меню/l2.jpg" alt="L2" onerror="this.style.display='none'"></section>
+
+<section id="install-screen" class="screen">
+<div class="install-content">
+<img src="./Текстуры/Меню/Название.jpg" alt="Woland's Mansion" onerror="this.hidden=true">
+<p data-i18n="install_hint">Для комфортной игры на телефоне установите приложение.</p>
+<div class="install-card"><strong>iPhone / iPad (Safari)</strong><span data-i18n="ios_text">Поделиться → На экран "Домой"</span></div>
+<div class="install-card"><strong>Android (Chrome / Samsung)</strong><span data-i18n="android_text">Меню (⋮) → Установить приложение</span></div>
+<button id="install-btn" class="btn" data-i18n="install_btn">Установить приложение</button>
+<div class="lang-switch">
+<button class="lang-btn active" data-lang="ru">RU</button><button class="lang-btn" data-lang="en">EN</button><button class="lang-btn" data-lang="fr">FR</button><button class="lang-btn" data-lang="es">ES</button><button class="lang-btn" data-lang="it">IT</button>
+</div>
+</div>
+<div id="footer-credit">HTML Gaming 2026</div>
+</section>
+
+<!-- Дисклеймер: картинка + WebGL-искажение поверх -->
+<section id="disclaimer-screen" class="screen">
+<img id="disclaimer-img" src="./Текстуры/Меню/Дисклеймер.jpg" alt="Disclaimer" onerror="this.style.display='none'">
+<canvas id="disclaimer-fx"></canvas>
+<div class="disc-scan"></div>
+<div class="disc-vignette"></div>
+</section>
+
+<!-- 3D туннель загрузки -->
+<section id="loading-screen" class="screen">
+<canvas id="tunnel-canvas"></canvas>
+<div class="loading-ui">
+<div id="loading-status">Подготовка...</div>
+<div id="loading-size"></div>
+<div id="loading-error"></div>
+<button id="loading-retry" type="button">Перезагрузить</button>
+</div>
+</section>
+
+<!-- Восстановление -->
+<section id="recovery-screen" class="screen">
+<div class="recovery-box">
+<div class="recovery-title">ВОССТАНОВЛЕНИЕ</div>
+<div class="recovery-sub">Вызвано жестом (7 тапов по логотипу).</div>
+<button class="recovery-btn" data-act="save-logs">📥 Скачать логи сессии</button>
+<button class="recovery-btn" data-act="clear-shaders">🧹 Очистить кэш шейдеров</button>
+<button class="recovery-btn danger" data-act="clear-cache">⚠ Сбросить кэш медиа и кода</button>
+<button class="recovery-btn danger" data-act="reset-settings">⚠ Сбросить настройки</button>
+<button class="recovery-btn danger" data-act="full-reset">☢ Полный сброс и перезапуск</button>
+<button class="recovery-close" id="recovery-close">закрыть</button>
+</div>
+</section>
+
+<div id="game-container"></div>
+<div id="fade-overlay"></div>
+
+<!-- ==================== ОСНОВНОЙ СКРИПТ ==================== -->
+<script type="module">
+'use strict';
+
+// ---------------------------------------------------------------- лог-хелпер
+const L = (action, msg, code, err, lv) => {
+  try {
+    if (!window.WLogs) return;
+    const fn = lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : lv === 'debug' ? WLogs.debug : WLogs.info;
+    fn.call(WLogs, 'index', action, msg, code, err);
+  } catch (e) {}
+};
+L('boot', 'запуск приложения', ["'use strict'", 'L(boot, ...)']);
+
+// ---------------------------------------------------------------- защита
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('dragstart', e => e.preventDefault());
+document.addEventListener('selectstart', e => e.preventDefault());
+
+// ---------------------------------------------------------------- SW
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(e => {
+    L('sw-fail', 'service worker не зарегистрирован', ["navigator.serviceWorker.register('./sw.js')"], e, 'warn');
+  });
+  L('sw-register', 'service worker регистрируется', ["navigator.serviceWorker.register('./sw.js')"]);
+}
+
+// ---------------------------------------------------------------- утилиты
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const easeSmooth = t => t * t * (3 - 2 * t);
+
+// ---------------------------------------------------------------- переводы
+const TR = {
+  ru:{install_hint:"Для комфортной игры на телефоне установите приложение.",ios_text:"Поделиться → На экран 'Домой'",android_text:"Меню (⋮) → Установить приложение",install_btn:"Установить приложение"},
+  en:{install_hint:"For the best experience on mobile, install the app.",ios_text:"Share → Add to Home Screen",android_text:"Menu (⋮) → Install app",install_btn:"Install App"},
+  fr:{install_hint:"Pour une meilleure expérience, installez l'application.",ios_text:"Partager → Sur l'écran d'accueil",android_text:"Menu (⋮) → Installer l'application",install_btn:"Installer l'App"},
+  es:{install_hint:"Para una mejor experiencia, instala la aplicación.",ios_text:"Compartir → Añadir a pantalla de inicio",android_text:"Menú (⋮) → Instalar aplicación",install_btn:"Instalar App"},
+  it:{install_hint:"Per un'esperienza migliore, installa l'app.",ios_text:"Condividi → Aggiungi alla schermata Home",android_text:"Menu (⋮) → Installa app",install_btn:"Installa App"}
+};
+let lang = 'ru';
+async function setLanguage(l, force) {
+  if (lang === l && !force) return;
+  lang = l;
+  document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === l));
+  const els = document.querySelectorAll('[data-i18n]');
+  els.forEach(e => e.style.opacity = '0');
+  await new Promise(r => setTimeout(r, 250));
+  els.forEach(e => { const k = e.dataset.i18n; if (TR[l][k]) e.textContent = TR[l][k]; e.style.opacity = '1'; });
+  L('set-language', 'язык: ' + l, ['setLanguage(l)', 'el.textContent = TR[l][k]']);
+}
+document.querySelectorAll('.lang-btn').forEach(b => b.addEventListener('click', () => setLanguage(b.dataset.lang)));
+
+// ---------------------------------------------------------------- PWA
+function isPWA() { return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true; }
+function isMobile() { return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches); }
+let deferredPrompt = null;
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); deferredPrompt = e; $('install-btn').style.display = 'inline-block';
+  L('install-prompt', 'PWA установка доступна', ["addEventListener('beforeinstallprompt')"]);
+});
+$('install-btn').addEventListener('click', async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt(); await deferredPrompt.userChoice;
+  deferredPrompt = null; $('install-btn').style.display = 'none';
+  L('install-click', 'пользователь запустил установку', ['deferredPrompt.prompt()']);
+});
+
+// ---------------------------------------------------------------- экраны
+const activateScreen = id => {
+  document.querySelectorAll('.screen').forEach(el => el.classList.remove('active'));
+  if (id) $(id).classList.add('active');
+  L('activate-screen', 'экран: ' + (id || 'none'), ['activateScreen(id)', '$(id).classList.add(active)']);
+};
+
+// ---------------------------------------------------------------- восстановление (7 тапов)
+const DEV_TAPS = 7;
+let devTapCount = 0, devTapTimer = null;
+function openRecovery() {
+  activateScreen('recovery-screen');
+  L('recovery-open', 'меню восстановления (7 тапов)', ['openRecovery()', 'devTapCount >= DEV_TAPS']);
+}
+function recoveryAction(act) {
+  L('recovery-action', 'действие: ' + act, ['recoveryAction(act)']);
+  if (act === 'save-logs') { if (window.WLogs) WLogs.saveAs({}, 'wm.logs.txt'); }
+  else if (act === 'clear-shaders') {
+    if (window.WShaders) WShaders.clearCache().then(ok => {
+      L('recovery-shaders-cleared', 'шейдеры очищены: ' + ok, ['WShaders.clearCache()']);
+      alert('Кэш шейдеров очищен.');
     });
+    else alert('Движок шейдеров не загружен.');
   }
-  function dbGet(h) {
-    return new Promise((resolve) => {
-      if (!db) return resolve(null);
-      try {
-        const rq = db.transaction(STORE, 'readonly').objectStore(STORE).get(h);
-        rq.onsuccess = () => resolve(rq.result || null);
-        rq.onerror = () => resolve(null);
-      } catch (e) { resolve(null); }
-    });
-  }
-  function dbPut(rec) {
-    return new Promise((resolve) => {
-      if (!db) return resolve(false);
-      try {
-        const tx = db.transaction(STORE, 'readwrite');
-        tx.objectStore(STORE).put(rec);
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => resolve(false);
-        tx.onabort = () => resolve(false);
-      } catch (e) { resolve(false); }
-    });
-  }
-  function dbClear() {
-    return new Promise((resolve) => {
-      if (!db) return resolve(false);
-      try {
-        const tx = db.transaction(STORE, 'readwrite');
-        tx.objectStore(STORE).clear();
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => resolve(false);
-      } catch (e) { resolve(false); }
-    });
-  }
-  function dbCount() {
-    return new Promise((resolve) => {
-      if (!db) return resolve(0);
-      try {
-        const rq = db.transaction(STORE, 'readonly').objectStore(STORE).count();
-        rq.onsuccess = () => resolve(rq.result || 0);
-        rq.onerror = () => resolve(0);
-      } catch (e) { resolve(0); }
-    });
-  }
-
-  // ---------- WebGL ----------
-  function ensureGL() {
-    if (gl) return gl;
-    try {
-      const c = document.createElement('canvas');
-      c.width = c.height = 1;
-      gl = c.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: false }) ||
-           c.getContext('webgl', { antialias: false, alpha: true });
-      if (gl) log('gl-init', 'WebGL контекст: ' + (window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext ? 'webgl2' : 'webgl'), ["c.getContext('webgl2')"]);
-      else log('gl-init', 'WebGL недоступен — блоки работают без GPU', ["c.getContext('webgl2')"], null, 'warn');
-    } catch (e) {
-      gl = null;
-      log('gl-init', 'ошибка создания WebGL', ["c.getContext('webgl2')"], e, 'error');
-    }
-    return gl;
-  }
-  function isGL2() { return !!(gl && window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext); }
-
-  function compileShader(type, src) {
-    const g = ensureGL();
-    if (!g) return null;
-    const sh = g.createShader(type);
-    g.shaderSource(sh, src);
-    g.compileShader(sh);
-    if (!g.getShaderParameter(sh, g.COMPILE_STATUS)) {
-      const info = g.getShaderInfoLog(sh);
-      g.deleteShader(sh);
-      throw new Error(info || 'shader compile failed');
-    }
-    return sh;
-  }
-  function buildProgram(vsSrc, fsSrc) {
-    const g = ensureGL();
-    if (!g) return null;
-    const vs = compileShader(g.VERTEX_SHADER, vsSrc);
-    const fs = compileShader(g.FRAGMENT_SHADER, fsSrc);
-    const prog = g.createProgram();
-    g.attachShader(prog, vs); g.attachShader(prog, fs);
-    g.linkProgram(prog);
-    g.deleteShader(vs); g.deleteShader(fs);
-    if (!g.getProgramParameter(prog, g.LINK_STATUS)) {
-      const info = g.getProgramInfoLog(prog);
-      g.deleteProgram(prog);
-      throw new Error(info || 'program link failed');
-    }
-    const uniforms = {}, attribs = {};
-    const nu = g.getProgramParameter(prog, g.ACTIVE_UNIFORMS);
-    for (let i = 0; i < nu; i++) { const u = g.getActiveUniform(prog, i); if (u) uniforms[u.name] = g.getUniformLocation(prog, u.name); }
-    const na = g.getProgramParameter(prog, g.ACTIVE_ATTRIBUTES);
-    for (let i = 0; i < na; i++) { const a = g.getActiveAttrib(prog, i); if (a) attribs[a.name] = g.getAttribLocation(prog, a.name); }
-    return { program: prog, uniforms, attribs };
-  }
-
-  // ---------- компиляция с кэшем ----------
-  async function compile(vsSrc, fsSrc, name) {
-    const h = hash(vsSrc + '\u0000' + fsSrc);
-    if (programs[h]) return programs[h];
-    if (pending[h]) return pending[h];
-
-    const task = (async () => {
-      const cached = await dbGet(h);
-      if (cached && cached.vs === vsSrc && cached.fs === fsSrc) {
-        try {
-          const built = buildProgram(vsSrc, fsSrc);
-          if (built) {
-            programs[h] = built;
-            log('cache-hit', (name || h) + ' → программа из IndexedDB', ['dbGet(hash)', 'buildProgram(vs,fs)']);
-            return built;
-          }
-        } catch (e) { /* перекомпилируем ниже */ }
-      }
-      try {
-        const t0 = performance.now();
-        const built = buildProgram(vsSrc, fsSrc);
-        const dt = Math.round(performance.now() - t0);
-        if (!built) throw new Error('no gl');
-        programs[h] = built;
-        await dbPut({ hash: h, name: name || '', vs: vsSrc, fs: fsSrc, ts: Date.now(), compileMs: dt });
-        log('compiled', (name || h) + ' скомпилирован за ' + dt + 'мс → кэш', ['buildProgram(vs,fs)', 'dbPut({hash,vs,fs})']);
-        return built;
-      } catch (e) {
-        log('compile-fail', (name || h) + ': ошибка компиляции', ['buildProgram(vs,fs)'], e, 'error');
-        if (window.WError) window.WError.shader('Shader compile failed: ' + (name || h), e);
-        return null;
-      }
+  else if (act === 'clear-cache') {
+    (async () => {
+      try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); } } catch(e){}
+      try { indexedDB.deleteDatabase('woland_db'); } catch(e){}
+      localStorage.removeItem('woland_version'); location.reload();
     })();
-    pending[h] = task;
-    try { return await task; } finally { delete pending[h]; }
+  }
+  else if (act === 'reset-settings') { localStorage.removeItem('woland_settings'); location.reload(); }
+  else if (act === 'full-reset') {
+    (async () => {
+      try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); } } catch(e){}
+      try { indexedDB.deleteDatabase('woland_db'); indexedDB.deleteDatabase('woland_logs'); if (window.WShaders) await WShaders.clearCache(); } catch(e){}
+      localStorage.clear(); location.reload();
+    })();
+  }
+}
+document.querySelectorAll('#recovery-screen .recovery-btn').forEach(b => b.addEventListener('click', () => recoveryAction(b.dataset.act)));
+$('recovery-close').addEventListener('click', () => {
+  activateScreen('screen-l1');
+  const il = $('img-l1'); if (il) il.classList.add('visible');
+});
+
+// ---------------------------------------------------------------- immersive
+function enterImmersive() {
+  try { window.SoundsEngine?.init(); } catch(e){}
+  if (!isMobile() && !isPWA()) return;
+  try {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req && !document.fullscreenElement) req.call(el, { navigationUI: 'hide' }).catch(() => {});
+  } catch(e){}
+  try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch(e){}
+  L('enter-immersive', 'fullscreen + landscape', ['requestFullscreen()', 'orientation.lock(landscape)']);
+}
+
+// ============================================================================
+// 3D ТУННЕЛЬ ЗАГРУЗКИ (WebGL)
+// ============================================================================
+const TUNNEL_VS = `attribute vec2 a_pos; varying vec2 v_uv;
+void main(){ v_uv = a_pos; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+
+const TUNNEL_FS = `precision highp float;
+varying vec2 v_uv;
+uniform float u_time;
+uniform vec2 u_res;
+uniform float u_error; // 0..1 красный тон
+
+// простой hash
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+
+// летающий куб (AABB в screen space)
+float cube(vec2 uv, vec2 center, float size, float depth){
+  float s = size / (depth + 0.5);
+  vec2 d = abs(uv - center);
+  float box = max(d.x, d.y);
+  float edge = smoothstep(s, s - 0.005, box);
+  float fill = step(box, s);
+  return fill * 0.6 + edge * 0.4;
+}
+
+void main(){
+  vec2 uv = (gl_FragCoord.xy - u_res * 0.5) / min(u_res.x, u_res.y);
+  float t = u_time;
+
+  // координаты туннеля
+  float r = length(uv) + 0.001;
+  float a = atan(uv.y, uv.x);
+
+  // закручивание
+  a += 0.3 / r + t * 0.15;
+
+  // 8 граней
+  float seg = 6.2832 / 8.0;
+  float am = mod(a, seg) - seg * 0.5;
+  float edge = abs(am) / (seg * 0.5);
+
+  // глубина
+  float z = 1.0 / r - t * 0.8;
+  float pattern = sin(z * 3.0) * 0.5 + 0.5;
+
+  // свечение центра
+  float glow = exp(-r * 2.5) * 1.8;
+
+  // базовый цвет (зелёный как на видео)
+  vec3 colBase = vec3(0.08, 0.65, 0.08);
+  vec3 colGlow = vec3(0.35, 1.0, 0.35);
+  vec3 col = mix(colBase, colGlow, glow);
+
+  // грани туннеля
+  float wall = pattern * (1.0 - edge * 0.6);
+  col *= (0.4 + wall * 0.6 + glow);
+
+  // летающие кубы (12 штук)
+  for(int i = 0; i < 12; i++){
+    float fi = float(i);
+    float angle = fi * 0.524 + t * 0.3 * (0.5 + hash(vec2(fi, 0.0)) * 0.5);
+    float radius = 0.15 + 0.25 * sin(fi * 1.7 + t * 0.2);
+    float depth = mod(fi * 0.7 + t * 0.5, 4.0);
+    vec2 cpos = vec2(cos(angle), sin(angle)) * radius / (depth * 0.3 + 1.0);
+    float sz = 0.03 + 0.02 * sin(fi * 2.3);
+
+    // цвет куба
+    vec3 cc;
+    int ci = int(mod(fi, 5.0));
+    if(ci == 0) cc = vec3(0.8, 0.15, 0.1);       // красный
+    else if(ci == 1) cc = vec3(0.15, 0.3, 0.85);  // синий
+    else if(ci == 2) cc = vec3(0.15, 0.75, 0.15); // зелёный
+    else if(ci == 3) cc = vec3(0.85, 0.85, 0.85); // белый
+    else cc = vec3(0.8, 0.7, 0.15);                // жёлтый
+
+    float c = cube(uv, cpos, sz, depth);
+    col += cc * c * (1.0 / (depth + 1.0));
   }
 
-  // ---------- пресеты ----------
-  const quadVS2 = `#version 300 es
-in vec2 a_pos; out vec2 v_uv;
-void main(){ v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
-  const quadVS1 = `attribute vec2 a_pos; varying vec2 v_uv;
-void main(){ v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+  // центральный источник света
+  col += vec3(0.6, 0.9, 1.0) * glow * 0.5;
 
-  function fsWrap(body, gl2) {
-    if (gl2) return `#version 300 es
-precision highp float; in vec2 v_uv; out vec4 outColor;
-uniform float u_time; uniform vec2 u_res; uniform vec4 u_params;
-${body}
-void main(){ outColor = effect(v_uv, u_time, u_res, u_params); }`;
-    return `precision highp float; varying vec2 v_uv;
-uniform float u_time; uniform vec2 u_res; uniform vec4 u_params;
-${body}
-void main(){ gl_FragColor = effect(v_uv, u_time, u_res, u_params); }`;
+  // красный тон при ошибке
+  if(u_error > 0.0){
+    col.r = col.r * 1.0 + 0.3 * u_error;
+    col.g = col.g * (1.0 - 0.7 * u_error);
+    col.b = col.b * (1.0 - 0.8 * u_error);
   }
 
-  const PRESETS = {
-    glass: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
-  vec2 q=uv-0.5; float d=length(q);
-  float rim=smoothstep(0.5,0.32,d);
-  float spec=pow(max(0.0,0.5-dot(normalize(q+0.001),normalize(vec2(0.3,0.6)))),8.0);
-  vec3 col=mix(vec3(0.06,0.05,0.10),vec3(0.18,0.20,0.30),rim);
-  col+=spec*0.5*vec3(1.0,0.95,1.0);
-  col+=0.03*sin(t*0.6+uv.y*8.0);
-  return vec4(col,0.55+rim*0.3); }`,
-    fog: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
-  float n=sin(uv.x*3.0+t*0.2)*cos(uv.y*2.5-t*0.15);
-  n+=0.5*sin(uv.x*7.0-uv.y*5.0+t*0.3);
-  vec3 c1=vec3(0.12,0.25,0.66); vec3 c2=vec3(0.33,0.13,0.58); vec3 c3=vec3(0.05,0.07,0.25);
-  vec3 col=mix(c3,mix(c1,c2,n*0.5+0.5),0.6+0.4*sin(t*0.1));
-  return vec4(col,0.85); }`,
-    lava: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
-  float f=fract(uv.x*2.0-t*0.5);
-  vec3 col=mix(vec3(0.8,0.0,0.0),vec3(1.0,0.7,0.0),f);
-  col=mix(col,vec3(1.0,0.3,0.0),sin(uv.x*20.0+t*3.0)*0.5+0.5);
-  float bub=smoothstep(0.06,0.0,length(uv-vec2(fract(t*0.3),0.5)));
-  col+=bub*0.4;
-  return vec4(col,1.0); }`,
-    lightning: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
-  float b=pow(max(0.0,1.0-abs(uv.x-0.5-0.2*sin(t*6.0))*2.0),3.0);
-  b*=step(0.92,fract(t*1.7));
-  return vec4(vec3(0.7,0.8,1.0)*b,b); }`,
-    particles: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
-  float s=0.0;
-  for(int i=0;i<6;i++){
-    float fi=float(i);
-    vec2 pos=vec2(fract(sin(fi*12.9)*43758.5+t*0.05),fract(cos(fi*78.2)*12543.5+t*0.03));
-    s+=smoothstep(0.02,0.0,length(uv-pos));
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+
+let tunnelGL = null, tunnelProg = null, tunnelQuad = null;
+let tunnelUniforms = {};
+let tunnelRAF = null;
+let tunnelErrorIntensity = 0;
+
+function initTunnel() {
+  const cv = $('tunnel-canvas');
+  if (!cv) return false;
+  try {
+    tunnelGL = cv.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: false });
+    if (!tunnelGL) throw new Error('no webgl');
+
+    const vs = tunnelGL.createShader(tunnelGL.VERTEX_SHADER);
+    tunnelGL.shaderSource(vs, TUNNEL_VS); tunnelGL.compileShader(vs);
+    if (!tunnelGL.getShaderParameter(vs, tunnelGL.COMPILE_STATUS)) throw new Error(tunnelGL.getShaderInfoLog(vs));
+
+    const fs = tunnelGL.createShader(tunnelGL.FRAGMENT_SHADER);
+    tunnelGL.shaderSource(fs, TUNNEL_FS); tunnelGL.compileShader(fs);
+    if (!tunnelGL.getShaderParameter(fs, tunnelGL.COMPILE_STATUS)) throw new Error(tunnelGL.getShaderInfoLog(fs));
+
+    tunnelProg = tunnelGL.createProgram();
+    tunnelGL.attachShader(tunnelProg, vs); tunnelGL.attachShader(tunnelProg, fs);
+    tunnelGL.linkProgram(tunnelProg);
+    if (!tunnelGL.getProgramParameter(tunnelProg, tunnelGL.LINK_STATUS)) throw new Error(tunnelGL.getProgramInfoLog(tunnelProg));
+
+    tunnelUniforms.time = tunnelGL.getUniformLocation(tunnelProg, 'u_time');
+    tunnelUniforms.res = tunnelGL.getUniformLocation(tunnelProg, 'u_res');
+    tunnelUniforms.error = tunnelGL.getUniformLocation(tunnelProg, 'u_error');
+
+    tunnelQuad = tunnelGL.createBuffer();
+    tunnelGL.bindBuffer(tunnelGL.ARRAY_BUFFER, tunnelQuad);
+    tunnelGL.bufferData(tunnelGL.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), tunnelGL.STATIC_DRAW);
+
+    L('loading-3d-init', 'WebGL туннель инициализирован', ['getContext(webgl)', 'compileShader(VS/FS)', 'linkProgram']);
+    return true;
+  } catch (e) {
+    L('loading-3d-fail', 'WebGL туннель недоступен', ['getContext(webgl)', 'compileShader'], e, 'error');
+    tunnelGL = null;
+    return false;
   }
-  return vec4(vec3(0.8,0.85,1.0)*s,s*0.6); }`,
-    wave: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
-  vec2 c=uv-0.5; float d=length(c);
-  float w=sin(d*30.0-t*4.0)*0.5+0.5;
-  float ring=smoothstep(0.5,0.3,d)*smoothstep(0.0,0.2,d);
-  vec3 col=mix(vec3(0.9,0.95,1.0),vec3(0.6,0.7,1.0),w);
-  return vec4(col,ring*(0.4+w*0.4)); }`
+}
+
+function renderTunnel(time) {
+  if (!tunnelGL || !tunnelProg) return;
+  const cv = $('tunnel-canvas');
+  if (!cv) return;
+  const w = cv.clientWidth || innerWidth;
+  const h = cv.clientHeight || innerHeight;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+
+  tunnelGL.viewport(0, 0, w, h);
+  tunnelGL.useProgram(tunnelProg);
+  tunnelGL.bindBuffer(tunnelGL.ARRAY_BUFFER, tunnelQuad);
+  const loc = tunnelGL.getAttribLocation(tunnelProg, 'a_pos');
+  tunnelGL.enableVertexAttribArray(loc);
+  tunnelGL.vertexAttribPointer(loc, 2, tunnelGL.FLOAT, false, 0, 0);
+  tunnelGL.uniform1f(tunnelUniforms.time, time);
+  tunnelGL.uniform2f(tunnelUniforms.res, w, h);
+  tunnelGL.uniform1f(tunnelUniforms.error, tunnelErrorIntensity);
+  tunnelGL.drawArrays(tunnelGL.TRIANGLES, 0, 6);
+}
+
+function startTunnelLoop() {
+  const loop = () => {
+    tunnelRAF = requestAnimationFrame(loop);
+    renderTunnel(performance.now() / 1000);
   };
+  loop();
+}
 
-  async function getPreset(name) {
-    if (presetPrograms[name]) return presetPrograms[name];
-    const body = PRESETS[name];
-    if (!body) { log('preset-miss', 'нет пресета: ' + name, ['PRESETS[name]'], null, 'warn'); return null; }
-    ensureGL();
-    const gl2 = isGL2();
-    const prog = await compile(gl2 ? quadVS2 : quadVS1, fsWrap(body, gl2), 'preset:' + name);
-    if (prog) presetPrograms[name] = prog;
-    return prog;
-  }
+function stopTunnelLoop() {
+  if (tunnelRAF) { cancelAnimationFrame(tunnelRAF); tunnelRAF = null; }
+}
 
-  function getCanvasGL(canvas) {
-    let c = canvasGL.get(canvas);
-    if (c) return c;
-    try {
-      c = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false }) ||
-          canvas.getContext('webgl', { antialias: true, alpha: true });
-      if (c) canvasGL.set(canvas, c);
-    } catch (e) { c = null; }
-    return c;
-  }
-  function ensureQuad(g) {
-    if (quadBuf) return quadBuf;
-    quadBuf = g.createBuffer();
-    g.bindBuffer(g.ARRAY_BUFFER, quadBuf);
-    g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), g.STATIC_DRAW);
-    return quadBuf;
-  }
+function setTunnelError(intensity) {
+  tunnelErrorIntensity = clamp(intensity, 0, 1);
+}
 
-  async function apply(canvas, presetName, params) {
-    if (!canvas) return false;
-    const g = getCanvasGL(canvas);
-    if (!g) return false;
-    const prog = await getPreset(presetName);
-    if (!prog) return false;
-    try {
-      const w = canvas.clientWidth || canvas.width || 1;
-      const h = canvas.clientHeight || canvas.height || 1;
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-      g.viewport(0, 0, g.drawingBufferWidth, g.drawingBufferHeight);
-      g.useProgram(prog.program);
-      g.bindBuffer(g.ARRAY_BUFFER, ensureQuad(g));
-      const loc = prog.attribs['a_pos'];
-      if (loc !== undefined && loc >= 0) { g.enableVertexAttribArray(loc); g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0); }
-      const t = (params && params.time != null) ? params.time : performance.now() / 1000;
-      const p = (params && params.params) || [0, 0, 0, 0];
-      if (prog.uniforms['u_time']) g.uniform1f(prog.uniforms['u_time'], t);
-      if (prog.uniforms['u_res']) g.uniform2f(prog.uniforms['u_res'], g.drawingBufferWidth, g.drawingBufferHeight);
-      if (prog.uniforms['u_params']) g.uniform4f(prog.uniforms['u_params'], p[0] || 0, p[1] || 0, p[2] || 0, p[3] || 0);
-      g.enable(g.BLEND);
-      g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
-      g.drawArrays(g.TRIANGLES, 0, 6);
-      return true;
-    } catch (e) {
-      log('apply-fail', 'пресет ' + presetName + ': ошибка отрисовки', ['apply(canvas,preset)', 'g.drawArrays(...)'], e, 'error');
-      return false;
+// ============================================================================
+// ЗВУК ЗАГРУЗКИ: цикличный Загрузка.opus (8с → конец, кроссфейд 1с)
+// ============================================================================
+let loadSoundSource = null;
+let loadSoundGain = null;
+let loadSoundBuffer = null;
+let loadSoundLoopRAF = null;
+
+const LOAD_SOUND_PATH = './Звуки/Меню/Загрузка.opus';
+const LOOP_START = 8.0;       // секунда начала цикла
+const CROSSFADE = 1.0;        // длительность кроссфейда
+
+async function loadLoadingSound() {
+  const eng = window.SoundsEngine;
+  if (!eng) return false;
+  try {
+    if (!eng.loadedBuffers['menu_loading']) {
+      const res = await fetch(LOAD_SOUND_PATH, { cache: 'force-cache' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const buf = await eng.ctx.decodeAudioData(await res.arrayBuffer());
+      eng.loadedBuffers['menu_loading'] = buf;
+      L('loading-sound-start', 'Загрузка.opus декодирован (' + buf.duration.toFixed(1) + 'с)',
+        ['fetch(LOAD_SOUND_PATH)', 'ctx.decodeAudioData']);
     }
+    loadSoundBuffer = eng.loadedBuffers['menu_loading'];
+    return !!loadSoundBuffer;
+  } catch (e) {
+    L('loading-sound-fail', 'Загрузка.opus не загружен', ['fetch(LOAD_SOUND_PATH)'], e, 'warn');
+    return false;
+  }
+}
+
+function startLoadingSound() {
+  const eng = window.SoundsEngine;
+  if (!eng || !loadSoundBuffer) return;
+
+  const loopEnd = loadSoundBuffer.duration;
+  const crossStart = loopEnd - CROSSFADE;
+
+  function playSegment(offset, fadeIn) {
+    const src = eng.ctx.createBufferSource();
+    src.buffer = loadSoundBuffer;
+    const gain = eng.ctx.createGain();
+    gain.gain.value = fadeIn ? 0 : 0.6;
+    src.connect(gain);
+    gain.connect(eng.masterEffects || eng.ctx.destination);
+
+    if (fadeIn) {
+      gain.gain.setValueAtTime(0, eng.ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(0.6, eng.ctx.currentTime + CROSSFADE);
+    }
+
+    src.start(0, offset);
+    src.loop = false;
+
+    // планируем следующий сегмент
+    const segDuration = loopEnd - offset;
+    const nextCrossTime = segDuration - CROSSFADE;
+
+    setTimeout(() => {
+      if (nextCrossTime > 0) {
+        // кроссфейд: запускаем новый с LOOP_START, текущий затухает
+        gain.gain.setValueAtTime(0.6, eng.ctx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, eng.ctx.currentTime + CROSSFADE);
+        playSegment(LOOP_START, true);
+        L('loading-sound-loop', 'цикл звука: ' + offset.toFixed(1) + 'с → ' + LOOP_START + 'с (кроссфейд ' + CROSSFADE + 'с)',
+          ['playSegment(LOOP_START, true)', 'gain.linearRampToValueAtTime(0)']);
+      }
+      setTimeout(() => { try { src.stop(); gain.disconnect(); } catch(e){} }, CROSSFADE * 1000 + 200);
+    }, Math.max(0, nextCrossTime) * 1000);
+
+    loadSoundSource = src;
+    loadSoundGain = gain;
   }
 
-  // ---------- прогрев ----------
-  async function warmup() {
-    if (warmedUp) return;
-    warmedUp = true;
-    ensureGL();
-    if (!gl) { log('warmup', 'прогрев пропущен — нет WebGL', ['warmup()']); return; }
-    const names = Object.keys(PRESETS);
-    const t0 = performance.now();
-    let ok = 0;
-    for (const n of names) { try { if (await getPreset(n)) ok++; } catch (e) {} }
-    log('warmup', 'прогрев пресетов ' + ok + '/' + names.length + ' за ' + Math.round(performance.now() - t0) + 'мс', ['warmup()', 'getPreset(name)']);
-  }
+  playSegment(0, false);
+  L('loading-sound-start', 'звук загрузки запущен (цикл ' + LOOP_START + 'с → ' + loopEnd.toFixed(1) + 'с)',
+    ['playSegment(0, false)']);
+}
 
-  // ---------- фоновый экспериментатор ----------
-  const MUTATIONS = [
-    (b) => b.replace(/0\.5/g, (0.4 + Math.random() * 0.2).toFixed(2)),
-    (b) => b.replace(/t\*([0-9.]+)/g, (m, k) => 't*' + (parseFloat(k) * (0.7 + Math.random() * 0.6)).toFixed(2)),
-    (b) => b.replace(/vec3\(([0-9., ]+)\)/g, (m, nums) => {
-      const a = nums.split(',').map(x => Math.max(0, Math.min(1, parseFloat(x) + (Math.random() - 0.5) * 0.15))).map(x => x.toFixed(2));
-      return 'vec3(' + a.join(',') + ')';
-    })
+function stopLoadingSound() {
+  try { if (loadSoundSource) loadSoundSource.stop(); } catch(e){}
+  try { if (loadSoundGain) loadSoundGain.disconnect(); } catch(e){}
+  loadSoundSource = null;
+  loadSoundGain = null;
+}
+
+// ============================================================================
+// ИСКАЖЕНИЕ ДИСКЛЕЙМЕРА (WebGL хоррор-эффект)
+// ============================================================================
+const DISC_VS = `attribute vec2 a_pos; varying vec2 v_uv;
+void main(){ v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+
+const DISC_FS = `precision highp float;
+varying vec2 v_uv;
+uniform float u_time;
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+
+float hash(float n){ return fract(sin(n)*43758.5453); }
+
+void main(){
+  vec2 uv = v_uv;
+  float t = u_time;
+
+  // волновое искажение
+  float wave_x = sin(uv.y * 15.0 + t * 3.5) * 0.012;
+  float wave_y = cos(uv.x * 10.0 + t * 2.8) * 0.009;
+
+  // глитч-полосы
+  float glitch_line = step(0.94, fract(sin(floor(uv.y * 40.0) + t * 7.0) * 43758.5));
+  float glitch_shift = glitch_line * (hash(floor(t * 20.0)) - 0.5) * 0.08;
+
+  // хроматическая аберрация
+  float chroma = 0.006 + 0.004 * sin(t * 5.0);
+
+  vec2 distorted = uv + vec2(wave_x + glitch_shift, wave_y);
+
+  float r = texture2D(u_tex, distorted + vec2(chroma, 0.0)).r;
+  float g = texture2D(u_tex, distorted).g;
+  float b = texture2D(u_tex, distorted - vec2(chroma, 0.0)).b;
+
+  // виньетка
+  float vig = 1.0 - smoothstep(0.4, 1.4, length(distorted - 0.5) * 2.0);
+
+  // мерцание яркости
+  float flicker = 1.0 + sin(t * 12.0) * 0.03 + sin(t * 7.3) * 0.02;
+
+  vec3 col = vec3(r, g, b) * vig * flicker;
+
+  // случайные тёмные вспышки
+  float flash = step(0.97, hash(floor(t * 3.0)));
+  col *= (1.0 - flash * 0.4);
+
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+let discGL = null, discProg = null, discQuad = null, discTex = null;
+let discUniforms = {};
+let discRAF = null;
+
+function initDisclaimerFX() {
+  const cv = $('disclaimer-fx');
+  const img = $('disclaimer-img');
+  if (!cv || !img) return false;
+  try {
+    discGL = cv.getContext('webgl', { alpha: false, antialias: false });
+    if (!discGL) throw new Error('no webgl');
+
+    const vs = discGL.createShader(discGL.VERTEX_SHADER);
+    discGL.shaderSource(vs, DISC_VS); discGL.compileShader(vs);
+    if (!discGL.getShaderParameter(vs, discGL.COMPILE_STATUS)) throw new Error(discGL.getShaderInfoLog(vs));
+
+    const fs = discGL.createShader(discGL.FRAGMENT_SHADER);
+    discGL.shaderSource(fs, DISC_FS); discGL.compileShader(fs);
+    if (!discGL.getShaderParameter(fs, discGL.COMPILE_STATUS)) throw new Error(discGL.getShaderInfoLog(fs));
+
+    discProg = discGL.createProgram();
+    discGL.attachShader(discProg, vs); discGL.attachShader(discProg, fs);
+    discGL.linkProgram(discProg);
+    if (!discGL.getProgramParameter(discProg, discGL.LINK_STATUS)) throw new Error(discGL.getProgramInfoLog(discProg));
+
+    discUniforms.time = discGL.getUniformLocation(discProg, 'u_time');
+    discUniforms.res = discGL.getUniformLocation(discProg, 'u_res');
+    discUniforms.tex = discGL.getUniformLocation(discProg, 'u_tex');
+
+    discQuad = discGL.createBuffer();
+    discGL.bindBuffer(discGL.ARRAY_BUFFER, discQuad);
+    discGL.bufferData(discGL.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), discGL.STATIC_DRAW);
+
+    // текстура из картинки
+    discTex = discGL.createTexture();
+    discGL.bindTexture(discGL.TEXTURE_2D, discTex);
+    discGL.texParameteri(discGL.TEXTURE_2D, discGL.TEXTURE_WRAP_S, discGL.CLAMP_TO_EDGE);
+    discGL.texParameteri(discGL.TEXTURE_2D, discGL.TEXTURE_WRAP_T, discGL.CLAMP_TO_EDGE);
+    discGL.texParameteri(discGL.TEXTURE_2D, discGL.TEXTURE_MIN_FILTER, discGL.LINEAR);
+    discGL.texParameteri(discGL.TEXTURE_2D, discGL.TEXTURE_MAG_FILTER, discGL.LINEAR);
+
+    const uploadTex = () => {
+      if (!discGL || !discTex) return;
+      discGL.bindTexture(discGL.TEXTURE_2D, discTex);
+      discGL.texImage2D(discGL.TEXTURE_2D, 0, discGL.RGBA, discGL.RGBA, discGL.UNSIGNED_BYTE, img);
+      L('disclaimer-distort', 'текстура дисклеймера загружена в GPU', ['texImage2D(TEXTURE_2D, img)']);
+    };
+
+    if (img.complete && img.naturalWidth > 0) uploadTex();
+    else img.addEventListener('load', uploadTex);
+
+    L('disclaimer-distort', 'WebGL искажение дисклеймера инициализировано', ['getContext(webgl)', 'compileShader(VS/FS)', 'createTexture']);
+    return true;
+  } catch (e) {
+    L('disclaimer-distort', 'WebGL искажение недоступно — fallback CSS', ['getContext(webgl)'], e, 'warn');
+    discGL = null;
+    return false;
+  }
+}
+
+function startDisclaimerFX() {
+  if (!discGL || !discProg) return;
+  const cv = $('disclaimer-fx');
+  const loop = () => {
+    discRAF = requestAnimationFrame(loop);
+    if (!discGL) return;
+    const w = cv.clientWidth || innerWidth;
+    const h = cv.clientHeight || innerHeight;
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    discGL.viewport(0, 0, w, h);
+    discGL.useProgram(discProg);
+    discGL.bindBuffer(discGL.ARRAY_BUFFER, discQuad);
+    const loc = discGL.getAttribLocation(discProg, 'a_pos');
+    discGL.enableVertexAttribArray(loc);
+    discGL.vertexAttribPointer(loc, 2, discGL.FLOAT, false, 0, 0);
+    discGL.uniform1f(discUniforms.time, performance.now() / 1000);
+    discGL.uniform2f(discUniforms.res, w, h);
+    discGL.activeTexture(discGL.TEXTURE0);
+    discGL.bindTexture(discGL.TEXTURE_2D, discTex);
+    discGL.uniform1i(discUniforms.tex, 0);
+    discGL.drawArrays(discGL.TRIANGLES, 0, 6);
+  };
+  loop();
+}
+
+function stopDisclaimerFX() {
+  if (discRAF) { cancelAnimationFrame(discRAF); discRAF = null; }
+}
+
+// ============================================================================
+// ПИКСЕЛЬНЫЙ ПЕРЕХОД
+// ============================================================================
+function pixelTransition() {
+  return new Promise(resolve => {
+    const cv = $('pixel-canvas');
+    if (!cv) { resolve(); return; }
+    const ctx = cv.getContext('2d');
+    const ps = 30;
+    cv.width = innerWidth; cv.height = innerHeight;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    const cols = Math.ceil(cv.width / ps), rows = Math.ceil(cv.height / ps);
+    const drawn = new Uint8Array(cols * rows);
+    cv.style.display = 'block';
+    const t0 = performance.now(), dur = 1200;
+    const perDiag = dur / (cols + rows - 1), blur = 120;
+    L('pixel-transition', 'пиксельный переход запущен (' + cols + '×' + rows + ')', ['pixelTransition()', 'requestAnimationFrame(animate)']);
+    function animate(now) {
+      const el = now - t0;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c; if (drawn[idx]) continue;
+        const s = el - (r + c) * perDiag; if (s < 0) continue;
+        const a = Math.min(1, s / blur);
+        ctx.fillStyle = 'rgba(5,4,7,' + a + ')';
+        ctx.fillRect(c * ps, r * ps, ps + 1, ps + 1);
+        if (a >= 1) drawn[idx] = 1;
+      }
+      if (el > dur + blur + 50) { ctx.fillStyle = '#050407'; ctx.fillRect(0, 0, cv.width, cv.height); resolve(); }
+      else requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+  });
+}
+
+// ============================================================================
+// ЗАГРУЗКА АССЕТОВ
+// ============================================================================
+const DB_NAME = 'woland_db';
+let STORE_NAME = 'assets', idb = null;
+
+const TIMEOUT_SINGLE = 30000;
+const TIMEOUT_TOTAL = 300000;
+const TIMEOUT_IDLE = 20000;
+
+function initDB() {
+  return new Promise((resolve, reject) => {
+    try {
+      const rq = indexedDB.open(DB_NAME);
+      rq.onupgradeneeded = e => { const d = e.target.result; if (!d.objectStoreNames.contains(STORE_NAME)) d.createObjectStore(STORE_NAME); };
+      rq.onsuccess = () => {
+        idb = rq.result;
+        const names = [...idb.objectStoreNames];
+        if (names.length) STORE_NAME = names.includes('assets') ? 'assets' : names[0];
+        idb.onversionchange = () => { try { idb.close(); } catch(e){} idb = null; };
+        resolve();
+      };
+      rq.onerror = () => reject(rq.error);
+      rq.onblocked = () => reject(new Error('IDB blocked'));
+    } catch(e) { reject(e); }
+  });
+}
+
+function getAsset(key) {
+  return new Promise(res => {
+    if (!idb) return res(null);
+    try {
+      const rq = idb.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key);
+      rq.onsuccess = () => res(rq.result || null);
+      rq.onerror = () => res(null);
+    } catch(e) { res(null); }
+  });
+}
+
+function putAsset(key, blob) {
+  return new Promise(res => {
+    if (!idb) return res();
+    try {
+      const tx = idb.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(blob, key);
+      tx.oncomplete = () => res();
+      tx.onerror = () => res();
+      tx.onabort = () => res();
+    } catch(e) { res(); }
+  });
+}
+
+function allKeys() {
+  return new Promise(res => {
+    if (!idb) return res([]);
+    try {
+      const rq = idb.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys();
+      rq.onsuccess = () => res(rq.result || []);
+      rq.onerror = () => res([]);
+    } catch(e) { res([]); }
+  });
+}
+
+async function buildQueue() {
+  const resp = await fetch('./load.json?t=' + Date.now(), { cache: 'no-store' });
+  if (!resp.ok) throw new Error('load.json HTTP ' + resp.status);
+  const m = await resp.json();
+  return [
+    ...Object.entries(m.sounds || {}).map(([id, d]) => ({ id, url: d.url, size: d.size, type: 'Звуки', kind: d.music ? 'music' : 'effects' })),
+    ...Object.entries(m.textures || {}).map(([id, d]) => ({ id, url: d.url, size: d.size, type: 'Текстуры' }))
   ];
-  async function experimentOnce() {
-    if (!ensureGL()) return;
-    const names = Object.keys(PRESETS);
-    const base = PRESETS[names[Math.floor(Math.random() * names.length)]];
-    const mut = MUTATIONS[Math.floor(Math.random() * MUTATIONS.length)];
-    let body;
-    try { body = mut(base); } catch (e) { return; }
-    if (body === base) return;
-    const gl2 = isGL2();
-    const name = 'exp:' + hash(body).slice(0, 6);
-    const before = await dbCount();
-    const prog = await compile(gl2 ? quadVS2 : quadVS1, fsWrap(body, gl2), name);
-    if (prog) {
-      const after = await dbCount();
-      log('experiment', 'создан шейдер ' + name + ' (кэш ' + before + '→' + after + ')', ['experimentOnce()', 'mut(base)', 'compile(vs,fs,name)']);
+}
+
+let precheckPromise = null;
+
+function startPrecheck() {
+  precheckPromise = (async () => {
+    try {
+      await initDB();
+      const queue = await buildQueue();
+      const keys = new Set(await allKeys());
+      const cached = [], missing = [];
+      for (const it of queue) (keys.has(it.url) ? cached : missing).push(it);
+      L('precheck', 'кэш: всего ' + queue.length + ', есть ' + cached.length + ', нет ' + missing.length,
+        ['await initDB()', 'await buildQueue()', 'keys.has(item.url)']);
+      return { queue, cached, missing };
+    } catch (e) {
+      L('precheck-fail', 'кэш недоступен', ['await initDB()', 'buildQueue()'], e, 'error');
+      try { const q = await buildQueue(); return { queue: q, cached: [], missing: q }; }
+      catch(e2) { return { queue: [], cached: [], missing: [] }; }
+    }
+  })();
+}
+
+// статус загрузки
+let loadTotalBytes = 0, loadLoadedBytes = 0, loadMissingCount = 0, loadDoneCount = 0;
+let lastProgressTime = 0;
+let loadStartTime = 0;
+let loadAborted = false;
+
+function updateStatus(text, isError) {
+  const stEl = $('loading-status');
+  const szEl = $('loading-size');
+  const errEl = $('loading-error');
+  const retryBtn = $('loading-retry');
+  const ls = $('loading-screen');
+
+  if (stEl) stEl.textContent = text;
+  if (szEl) {
+    if (loadTotalBytes > 0) {
+      szEl.textContent = (loadLoadedBytes / 1048576).toFixed(1) + ' МБ / ' + (loadTotalBytes / 1048576).toFixed(1) + ' МБ';
+    } else {
+      szEl.textContent = '';
     }
   }
-  function startExperiment(intervalMs) {
-    stopExperiment();
-    if (!ensureGL()) return;
-    log('experiment-start', 'экспериментатор запущен, интервал ' + (intervalMs || 90000) + 'мс', ['startExperiment(intervalMs)']);
-    experimentTimer = setInterval(() => { experimentOnce().catch(() => {}); }, intervalMs || 90000);
-    setTimeout(() => { experimentOnce().catch(() => {}); }, 4000);
-  }
-  function stopExperiment() {
-    if (experimentTimer) { clearInterval(experimentTimer); experimentTimer = null; log('experiment-stop', 'экспериментатор остановлен', ['stopExperiment()']); }
-  }
 
-  // ---------- очистка / статистика ----------
-  async function clearCache() {
-    stopExperiment();
-    const before = await dbCount();
-    const ok = await dbClear();
-    for (const k in programs) { try { if (gl && programs[k].program) gl.deleteProgram(programs[k].program); } catch (e) {} delete programs[k]; }
-    for (const k in presetPrograms) delete presetPrograms[k];
-    warmedUp = false;
-    log('cache-clear', 'кэш шейдеров очищен: ' + before + ' программ', ['dbClear()', 'delete programs[*]']);
-    return ok;
+  if (isError) {
+    if (ls) ls.classList.add('error-state');
+    if (errEl) { errEl.style.display = 'block'; errEl.textContent = text; }
+    if (retryBtn) retryBtn.style.display = 'inline-block';
+    setTunnelError(1);
+  } else {
+    if (errEl) errEl.style.display = 'none';
+    if (retryBtn) retryBtn.style.display = 'none';
   }
-  async function stats() {
-    return { cached: await dbCount(), compiled: Object.keys(programs).length, presets: Object.keys(PRESETS).length, gl: !!gl, webgl2: isGL2() };
-  }
+}
 
-  window.WShaders = {
-    compile, apply, warmup, startExperiment, stopExperiment, clearCache, stats, PRESETS,
-    ready: (async () => {
-      const ok = await openDB();
-      ensureGL();
-      log('init', 'движок шейдеров запущен (IDB=' + (ok ? 'ok' : 'memory') + ', GL=' + (gl ? (isGL2() ? 'webgl2' : 'webgl') : 'none') + ')', ['openDB()', 'ensureGL()']);
-      setTimeout(() => { warmup().then(() => startExperiment(90000)).catch(() => {}); }, 1500);
-      return ok;
-    })()
-  };
+function showError(code, detail) {
+  const msg = code + (detail ? ' — ' + detail : '');
+  L('load-assets-error', msg, ['showError(code, detail)'], null, 'error');
+  updateStatus('Ошибка: ' + msg, true);
+  loadAborted = true;
+  stopLoadingSound();
+}
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { window.WShaders.ready.catch(() => {}); });
-  else window.WShaders.ready.catch(() => {});
-})();
+async function fetchWithTimeout(url, ms) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const res = await fetch(url, { signal: ctl.signal, cache: 'force-cache' });
+    clearTimeout(timer);
+    return res;
+  } catch (e) {

@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#121214">
+<meta name="theme-color" content="#0a0616">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Woland's Mansion</title>
 
 <script src="./Фон/logs.js"></script>
-<script src="./Фон/error.js"></script>
+<script src="./Фон/Error.js"></script>
 <script src="./Фон/display.js"></script>
 <script src="./Фон/shaders.js"></script>
 
@@ -23,26 +23,19 @@
 html,body{width:100%;height:100%;overflow:hidden;background:#050407;color:#fff;touch-action:none;}
 img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
-/* ==================== TITLEBAR ONE UI ==================== */
-#titlebar{
-  position:fixed;top:0;left:0;right:0;z-index:9000;
-  height:calc(44px + env(safe-area-inset-top));
-  padding-top:env(safe-area-inset-top);
-  display:flex;align-items:center;justify-content:space-between;
-  background:rgba(18,18,20,.92);
-  -webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);
-  border-bottom:1px solid rgba(255,255,255,.07);
-  transition:transform .3s cubic-bezier(.4,0,.2,1),opacity .3s;
-  pointer-events:auto;
+/* ★ ТОСТ ONE UI — снизу, как системный ★ */
+#toast{
+  position:fixed;left:50%;bottom:calc(52px + env(safe-area-inset-bottom));
+  transform:translateX(-50%) translateY(16px);
+  z-index:9999;max-width:min(86vw,480px);
+  background:rgba(42,42,46,.94);color:#f2f2f4;
+  padding:13px 24px;border-radius:26px;
+  font-size:14px;line-height:1.35;text-align:center;
+  box-shadow:0 6px 24px rgba(0,0,0,.5);
+  opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .25s cubic-bezier(.4,0,.2,1),transform .25s cubic-bezier(.4,0,.2,1),visibility .25s;
 }
-#titlebar.hidden{transform:translateY(-100%);opacity:0;pointer-events:none;}
-.tb-side{width:52px;height:44px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
-.tb-btn{background:none;border:none;color:#e8e8ea;font-size:20px;line-height:1;cursor:pointer;padding:8px;border-radius:50%;transition:background .15s;font-family:inherit;}
-.tb-btn:active{background:rgba(255,255,255,.12);}
-.tb-title{flex:1;text-align:center;font-size:15px;font-weight:600;color:#f2f2f4;letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px;}
-.tb-sub{font-size:11px;color:#9a9aa2;font-weight:400;display:block;margin-top:1px;}
-body.has-titlebar .screen{padding-top:calc(44px + env(safe-area-inset-top) + 12px);}
-body.has-titlebar #screen-l1,body.has-titlebar #screen-l2,body.has-titlebar #disclaimer-screen,body.has-titlebar #loading-screen{padding-top:0;}
+#toast.show{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0);}
 
 .screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .5s cubic-bezier(.4,0,.2,1),visibility .5s;padding:20px;text-align:center;}
 .screen.active{opacity:1;visibility:visible;pointer-events:auto;}
@@ -50,7 +43,7 @@ body.has-titlebar #screen-l1,body.has-titlebar #screen-l2,body.has-titlebar #dis
 .l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:0;transition:opacity 1.5s ease;}
 .l-image.visible{opacity:1;}
 
-#install-screen{background:radial-gradient(ellipse at center,#201020,#050407 75%);overflow-y:auto;justify-content:flex-start;padding-top:calc(44px + env(safe-area-inset-top) + 3vh);z-index:110;}
+#install-screen{background:radial-gradient(ellipse at center,#201020,#050407 75%);overflow-y:auto;justify-content:flex-start;padding-top:5vh;z-index:110;}
 .install-content{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;max-width:600px;margin:auto 0;gap:15px;}
 #install-screen>.install-content>img{width:min(80vw,400px);max-height:20vh;object-fit:contain;filter:drop-shadow(0 0 15px rgba(255,0,0,.5));}
 #install-screen p{color:#aaa;font-size:clamp(12px,1.8vh,16px);line-height:1.5;}
@@ -64,9 +57,10 @@ body.has-titlebar #screen-l1,body.has-titlebar #screen-l2,body.has-titlebar #dis
 #install-btn{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
 
-/* ==================== ДИСКЛЕЙМЕР (анимация 1:1 как было) ==================== */
+/* ДИСКЛЕЙМЕР — оригинальная анимация disc-in */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;}
+#disclaimer-gl{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;}
 #disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
 @keyframes disc-in{
   0%{opacity:0;transform:scale(1.10);filter:blur(16px) brightness(2.2);}
@@ -78,16 +72,14 @@ body.has-titlebar #screen-l1,body.has-titlebar #screen-l2,body.has-titlebar #dis
 .disc-scan{position:absolute;inset:0;pointer-events:none;opacity:.16;z-index:3;background:repeating-linear-gradient(0deg,rgba(255,255,255,.14) 0 1px,transparent 1px 3px);}
 #disclaimer-screen.active .disc-scan{animation:disc-scan 2.4s linear both;}
 @keyframes disc-scan{0%{transform:translateY(-3%);opacity:.3;}100%{transform:translateY(3%);opacity:.12;}}
-#disclaimer-gl{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;}
 #disclaimer-screen.out #disclaimer-img{transition:filter .3s ease,transform .3s ease;filter:blur(6px) brightness(1.5);transform:scale(1.04);}
 #disclaimer-screen.out .disc-scan{opacity:0!important;transition:opacity .2s ease;}
 
 #pixel-canvas{position:fixed;inset:0;z-index:150;display:none;width:100%;height:100%;background:transparent;}
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
-/* ★ БЕЛОЕ затухание после загрузки ★ */
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;transition:opacity 1s cubic-bezier(.4,0,.2,1);}
 
-/* ==================== 3D ЗАГРУЗКА ==================== */
+/* 3D ЗАГРУЗКА */
 #loading-screen{background:#000;z-index:90;padding:0;overflow:hidden;opacity:0;transition:opacity .9s cubic-bezier(.4,0,.2,1);}
 #loading-screen.active{opacity:1;}
 #load-gl{position:absolute;inset:0;width:100%;height:100%;z-index:0;display:block;}
@@ -104,7 +96,7 @@ body.has-titlebar #screen-l1,body.has-titlebar #screen-l2,body.has-titlebar #dis
 #loading-screen.err #load-line3{display:block;}
 #loading-screen.err #load-retry-wrap{display:block;}
 
-/* ==================== ВОССТАНОВЛЕНИЕ ==================== */
+/* ВОССТАНОВЛЕНИЕ */
 #recovery-screen{background:rgba(5,4,7,.985);z-index:9500;justify-content:flex-start;padding:0;overflow:hidden;}
 .rec-head{width:100%;padding:calc(16px + env(safe-area-inset-top)) 20px 12px;background:linear-gradient(180deg,rgba(60,0,0,.6),transparent);border-bottom:1px solid #4a1515;flex-shrink:0;}
 .rec-title{font-size:19px;color:#ff7777;letter-spacing:3px;text-shadow:0 0 14px rgba(255,0,0,.6);}
@@ -157,14 +149,9 @@ body.has-titlebar #screen-l1,body.has-titlebar #screen-l2,body.has-titlebar #dis
 }
 </style>
 </head>
-<body class="has-titlebar">
+<body>
 
-<!-- ★ СОБСТВЕННЫЙ TITLEBAR ONE UI ★ -->
-<div id="titlebar">
-  <div class="tb-side"><button class="tb-btn" id="tb-back" type="button" aria-label="Назад">‹</button></div>
-  <div class="tb-title" id="tb-title">Woland's Mansion<span class="tb-sub" id="tb-sub"></span></div>
-  <div class="tb-side"><button class="tb-btn" id="tb-menu" type="button" aria-label="Меню">⋮</button></div>
-</div>
+<div id="toast" role="status"></div>
 
 <section id="screen-l1" class="screen"><img id="img-l1" class="l-image" src="./Текстуры/Меню/L1.jpg" alt="L1" onerror="this.style.display='none';"></section>
 <section id="screen-l2" class="screen"><img id="img-l2" class="l-image" src="./Текстуры/Меню/l2.jpg" alt="L2" onerror="this.style.display='none';"></section>
@@ -256,25 +243,16 @@ L('boot','запуск приложения',["'use strict'",'WLogs.info(index, 
 
 const $=id=>document.getElementById(id);
 
-// ============================================================================
-// ★ TITLEBAR ONE UI ★
-// ============================================================================
-const TB={
-  el:$('titlebar'), title:$('tb-title'), sub:$('tb-sub'), back:$('tb-back'), menu:$('tb-menu'),
-  set(text,sub){
-    this.title.childNodes[0].nodeValue=text||"Woland's Mansion";
-    this.sub.textContent=sub||'';
-    try{document.title=text||"Woland's Mansion";}catch(e){}
-  },
-  show(){this.el.classList.remove('hidden');},
-  hide(){this.el.classList.add('hidden');},
-  setBack(fn){this.back.style.visibility=fn?'visible':'hidden';this.back.onclick=fn||null;},
-  setMenu(fn){this.menu.style.visibility=fn?'visible':'hidden';this.menu.onclick=fn||null;}
-};
-TB.set("Woland's Mansion",'');
-TB.setBack(null);
-TB.setMenu(()=>openRecovery());
-L('titlebar-init','собственный titlebar One UI создан',['TB.set()','TB.setMenu(openRecovery)']);
+// ==================== ТОСТ ONE UI (снизу) ====================
+let toastTimer=null;
+function showToast(text,ms=1600){
+  const t=$('toast');
+  t.textContent=text;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove('show'),ms);
+  L('toast',text,['showToast(text, ms)'],null,'debug');
+}
 
 document.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('dragstart',e=>e.preventDefault());
@@ -315,15 +293,10 @@ $('install-btn').addEventListener('click',async()=>{if(deferredPrompt){deferredP
 const activateScreen=id=>{
   document.querySelectorAll('.screen').forEach(el=>el.classList.remove('active'));
   if(id)$(id).classList.add('active');
-  // titlebar скрываем на весь экран (логотипы, дисклеймер, загрузка, игра)
-  if(!id||id==='screen-l1'||id==='screen-l2'||id==='disclaimer-screen'||id==='loading-screen')TB.hide();
-  else TB.show();
-  L('activate-screen','экран: '+(id||'none'),['activateScreen(id)','TB.hide/show()']);
+  L('activate-screen','экран: '+(id||'none'),['activateScreen(id)','$(id).classList.add(active)']);
 };
 
-// ============================================================================
-// ЗАМОРОЗКА + ЖЕСТ 7 ТАПОВ
-// ============================================================================
+// ==================== ЗАМОРОЗКА + 7 ТАПОВ ====================
 const DEV_TAPS=7;
 let devTapCount=0,devTapTimer=null,FROZEN=false,recoveryReturnScreen='screen-l1';
 
@@ -342,8 +315,7 @@ function openRecovery(){
   recoveryReturnScreen=cur?cur.id:'screen-l1';
   activateScreen('recovery-screen');
   closeAllPanels();
-  TB.set('Восстановление','системное меню');
-  TB.setBack(()=>closeRecovery());
+  showToast('Меню восстановления открыт!',2000);
   L('recovery-open','меню восстановления открыто (7 тапов)',['openRecovery()']);
 }
 function closeRecovery(){
@@ -353,23 +325,19 @@ function closeRecovery(){
   if(back==='screen-l1'){const il=$('img-l1');if(il)il.classList.add('visible');}
   if(back==='screen-l2'){const il=$('img-l2');if(il)il.classList.add('visible');}
   unfreezeApp();
-  TB.set("Woland's Mansion",'');
-  TB.setBack(null);
   L('recovery-close','возврат на экран: '+back,['activateScreen(back)','unfreezeApp()']);
 }
 function registerDevTap(){
   devTapCount++;
   clearTimeout(devTapTimer);
-  devTapTimer=setTimeout(()=>{devTapCount=0;TB.set("Woland's Mansion",'');},1000);
+  devTapTimer=setTimeout(()=>{devTapCount=0;},1000);
   const left=DEV_TAPS-devTapCount;
-  if(devTapCount>=3&&left>0){TB.show();TB.set("Woland's Mansion",'Осталось нажатий: '+left);}
-  L('dev-tap','тап по L1: '+devTapCount+'/'+DEV_TAPS,['imgL1 pointerdown','devTapCount++','TB.set(sub)']);
+  if(devTapCount>=3&&left>0)showToast('Осталось нажатий: '+left,1100);
+  L('dev-tap','тап по L1: '+devTapCount+'/'+DEV_TAPS,['imgL1 pointerdown','devTapCount++','showToast()']);
   if(devTapCount>=DEV_TAPS){devTapCount=0;clearTimeout(devTapTimer);openRecovery();}
 }
 
-// ============================================================================
-// SETTINGS / SOUNDS
-// ============================================================================
+// ==================== SETTINGS / SOUNDS ====================
 let SettingsModule=null;
 try{
   const mod=await import('./Фон/settings-manager.js');
@@ -383,7 +351,7 @@ try{
 }
 await import('./Фон/sounds.js').catch(e=>L('sounds-import','звуковой движок не загружен',["import('./Фон/sounds.js')"],e,'error'));
 
-// ★ ПРЕДЗАГРУЗКА Загрузка.opus — сразу, вне load.json ★
+// ★ ПРЕДЗАГРУЗКА Загрузка.opus — сразу, вне очереди load.json ★
 const LOAD_MUSIC_ID='menu_loading';
 const LOAD_MUSIC_PATH='./Звуки/Меню/Загрузка.opus';
 (async()=>{
@@ -393,7 +361,7 @@ const LOAD_MUSIC_PATH='./Звуки/Меню/Загрузка.opus';
     if(!eng.ctx){try{eng.init();if(eng.ctx&&eng.ctx.state==='running')eng.ctx.suspend();}catch(e){}}
     if(eng.ctx&&!eng.loadedBuffers[LOAD_MUSIC_ID]){
       await eng.loadSound(LOAD_MUSIC_ID,LOAD_MUSIC_PATH,{kind:'music'});
-      L('load-music-preload','Загрузка.opus предзагружена до первого клика (вне load.json)',["eng.loadSound('menu_loading','./Звуки/Меню/Загрузка.opus')"]);
+      L('load-music-preload','Загрузка.opus предзагружена до первого клика',["eng.loadSound('menu_loading','./Звуки/Меню/Загрузка.opus')"]);
     }
   }catch(e){L('load-music-preload','предзагрузка не удалась (не критично)',['eng.loadSound(...)'],e,'debug');}
 })();
@@ -407,18 +375,23 @@ function enterImmersive(){
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ С НАСТОЯЩИМИ 3D КУБАМИ (3 грани + Lambert) ★
+// ★ 3D ТУННЕЛЬ — БЕЗ МАССИВОВ (компилируется на любом мобильном GPU) ★
 // ============================================================================
 const TUNNEL_VS=`attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
 
-const TUNNEL_FS=`precision highp float;
+const TUNNEL_FS=`
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
 varying vec2 v_uv;
 uniform float u_time;
 uniform vec2  u_res;
 uniform float u_err;
 
-float h11(float p){return fract(sin(p*127.1)*43758.5453123);}
+float h11(float p){return fract(sin(p*127.1)*43758.5453);}
 
 vec3 bloodify(vec3 c,float e){
   float lum=dot(c,vec3(0.299,0.587,0.114));
@@ -426,58 +399,47 @@ vec3 bloodify(vec3 c,float e){
   return mix(c,red,e);
 }
 
-vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
+vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}
 
-// signed distance до выпуклого квада (через полуплоскости)
-float sdQuad(vec2 p,vec2 a,vec2 b,vec2 c,vec2 d){
-  float s=1e9;
-  vec2 v[4];v[0]=a;v[1]=b;v[2]=c;v[3]=d;
-  for(int i=0;i<4;i++){
-    vec2 p0=v[i];
-    vec2 p1=v[(i+1)%4];
-    vec2 e=p1-p0;
-    vec2 n=normalize(vec2(e.y,-e.x));
-    s=min(s,dot(p-p0,n));
-  }
-  return s;   // >0 внутри
+// расстояние до ребра (внутрь CCW-квада положительно) — БЕЗ массивов
+float edgeD(vec2 p,vec2 a,vec2 b){
+  vec2 e=b-a;
+  vec2 n=vec2(-e.y,e.x)/max(length(e),0.0001);
+  return dot(p-a,n);
+}
+float quadD(vec2 p,vec2 a,vec2 b,vec2 c,vec2 d){
+  float s=edgeD(p,a,b);
+  s=min(s,edgeD(p,b,c));
+  s=min(s,edgeD(p,c,d));
+  s=min(s,edgeD(p,d,a));
+  return s;
 }
 
-// НАСТОЯЩИЙ 3D КУБ: верхний ромб + левая грань + правая грань, Lambert
+// 3D-куб: верхний ромб + левая и правая грани, Lambert
 vec3 drawCube(vec2 uv,vec2 ctr,float s,float rot,vec3 base,float fade){
   vec2 q=rot2(uv-ctr,-rot);
-  float w=s*0.866, h=s*0.5, d=s*1.0;
+  float w=s*0.866,h=s*0.5,d=s*1.0;
+  float aa=0.004;
+  // дешёвый отсев: вне габаритов куба — сразу выход
+  if(abs(q.x)>w+aa*2.0||q.y<-h-aa*2.0||q.y>h+d+aa*2.0)return vec3(0.0);
 
-  // вершины
-  vec2 t0=vec2(0.0,-h), t1=vec2(w,0.0), t2=vec2(0.0,h), t3=vec2(-w,0.0);
-  vec2 l0=t3, l1=t2, l2=vec2(0.0,h+d), l3=vec2(-w,d);
-  vec2 r0=t1, r1=t2, r2=vec2(0.0,h+d), r3=vec2(w,d);
-
-  // нормали граней (фиксированный свет сверху-слева-спереди)
-  vec3 Ldir=normalize(vec3(-0.40,-0.70,0.60));
-  vec3 nTop=normalize(vec3(0.0,-0.96,0.29));
-  vec3 nLeft=normalize(vec3(-0.91,0.34,0.23));
-  vec3 nRight=normalize(vec3(0.91,0.34,0.23));
-  float shTop=0.35+0.65*max(0.0,dot(nTop,Ldir));
-  float shLeft=0.35+0.65*max(0.0,dot(nLeft,Ldir));
-  float shRight=0.35+0.65*max(0.0,dot(nRight,Ldir));
+  vec3 Ldir=vec3(-0.447,-0.782,0.434);
+  float shTop=0.35+0.65*max(0.0,dot(vec3(0.0,-0.958,0.287),Ldir));
+  float shLeft=0.35+0.65*max(0.0,dot(vec3(-0.911,0.341,0.230),Ldir));
+  float shRight=0.35+0.65*max(0.0,dot(vec3(0.911,0.341,0.230),Ldir));
 
   vec3 col=vec3(0.0);
-  float aa=0.0035;
-
-  // правая (самая тёмная) — рисуем первой
-  float dr=sdQuad(q,r0,r1,r2,r3);
+  // правая грань (CCW: r0,r3,r2,r1)
+  float dr=quadD(q,vec2(w,0.0),vec2(w,d),vec2(0.0,h+d),vec2(0.0,h));
   col=mix(col,base*shRight,smoothstep(-aa,aa,dr));
-  // левая
-  float dl=sdQuad(q,l0,l1,l2,l3);
+  // левая грань
+  float dl=quadD(q,vec2(-w,0.0),vec2(0.0,h),vec2(0.0,h+d),vec2(-w,d));
   col=mix(col,base*shLeft,smoothstep(-aa,aa,dl));
-  // верхняя (самая светлая) — поверх
-  float dt=sdQuad(q,t0,t1,t2,t3);
+  // верхняя грань (ромб)
+  float dt=quadD(q,vec2(0.0,-h),vec2(w,0.0),vec2(0.0,h),vec2(-w,0.0));
   col=mix(col,base*shTop,smoothstep(-aa,aa,dt));
-
-  // контур рёбер (тонкая светлая линия по границам верхней грани)
-  float edge=abs(dt);
-  col+=vec3(0.10,0.12,0.10)*smoothstep(aa*2.0,0.0,edge)*0.5;
-
+  // светлый контур рёбер верхней грани
+  col+=vec3(0.10,0.12,0.10)*smoothstep(aa*2.0,0.0,abs(dt))*0.5;
   return col*fade;
 }
 
@@ -521,21 +483,23 @@ void main(){
   col=mix(col,gHot,pow(band,3.0)*0.9);
   col*=nearFade*coreHole;
 
-  // ядро
+  // ядро (бело-голубое свечение)
   col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
   col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
 
-  // ---- 12 НАСТОЯЩИХ 3D КУБОВ ----
-  for(int i=0;i<12;i++){
+  // 10 летящих 3D-кубов
+  for(int i=0;i<10;i++){
     float fi=float(i);
     float sd=fi*7.13+1.7;
     float sp=0.22+h11(sd)*0.18;
     float z=fract(t*sp+h11(sd+3.1));
-    float aa=h11(sd+5.5)*6.2831+t*(0.09+h11(sd+9.0)*0.14);
+    float aa2=h11(sd+5.5)*6.2831+t*(0.09+h11(sd+9.0)*0.14);
     float rad3=0.16+h11(sd+11.0)*0.34;
     float persp=z*z*1.45+0.06;
-    vec2 cp=vec2(cos(aa),sin(aa))*rad3*persp;
+    vec2 cp=vec2(cos(aa2),sin(aa2))*rad3*persp;
     float size=0.020+z*z*0.130;
+    // дешёвый отсев по расстоянию до центра куба
+    if(length(uv-cp)>size*2.6)continue;
     float rot=t*(0.45+h11(sd+13.0)*0.9)+fi;
 
     vec3 cc;
@@ -550,20 +514,20 @@ void main(){
 
     float fade=smoothstep(0.0,0.09,z)*smoothstep(1.0,0.88,z);
     vec3 cube=drawCube(uv,cp,size,rot,cc,fade);
-    // куб перекрывает фон там где он есть
     float lum=max(max(cube.r,cube.g),cube.b);
     col=mix(col,cube,clamp(lum*3.0,0.0,1.0));
   }
 
-  // ---- 7 БЕЛЫХ РАМОК ----
-  for(int j=0;j<7;j++){
+  // 6 белых квадратных рамок
+  for(int j=0;j<6;j++){
     float fj=float(j);
     float sd=fj*13.77+4.2;
     float z=fract(t*(0.19+h11(sd)*0.15)+h11(sd+2.0));
-    float aa=h11(sd+4.0)*6.2831+t*0.07;
+    float aa2=h11(sd+4.0)*6.2831+t*0.07;
     float persp=z*z*1.35+0.08;
-    vec2 cp=vec2(cos(aa),sin(aa))*(0.20+h11(sd+6.0)*0.30)*persp;
+    vec2 cp=vec2(cos(aa2),sin(aa2))*(0.20+h11(sd+6.0)*0.30)*persp;
     float s=0.022+z*z*0.105;
+    if(length(uv-cp)>s*1.8)continue;
     float f=frameBox(uv,cp,s,s*0.22,t*0.3+fj);
     float fade=smoothstep(0.0,0.11,z)*smoothstep(1.0,0.86,z);
     col+=vec3(0.96,1.0,0.98)*f*fade*0.95;
@@ -580,8 +544,8 @@ let tunnel=null;
 function createTunnel(canvasId){
   const canvas=$(canvasId);
   if(!canvas)return null;
-  const gl=canvas.getContext('webgl',{antialias:true,alpha:false,depth:false,stencil:false,powerPreference:'high-performance'})
-        ||canvas.getContext('experimental-webgl',{antialias:true,alpha:false});
+  const gl=canvas.getContext('webgl',{antialias:false,alpha:false,depth:false,stencil:false,powerPreference:'high-performance'})
+        ||canvas.getContext('experimental-webgl',{antialias:false,alpha:false});
   if(!gl){L('tunnel-gl-fail','WebGL недоступен',['canvas.getContext(webgl)'],null,'warn');return null;}
   function sh(type,src){
     const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
@@ -606,10 +570,10 @@ function createTunnel(canvasId){
     running:false,raf:null,t0:performance.now(),lastFrame:0,
     errTarget:0,errCurrent:0,errStart:0,errFrom:0,
     resize(){
-      const h=(window.WDisplay&&WDisplay.state)?Math.min(WDisplay.state.renderHeight||720,720):720;
+      // рендер 480p — мягкая картинка как в референсе + быстро на любом GPU
+      const hh=480;
       const rect=canvas.getBoundingClientRect();
       const ratio=(rect.width>0&&rect.height>0)?rect.width/rect.height:(innerWidth/Math.max(innerHeight,1));
-      const hh=Math.max(240,Math.round(h/2)*2);
       const ww=Math.max(320,Math.round(hh*ratio/2)*2);
       if(canvas.width!==ww||canvas.height!==hh){
         canvas.width=ww;canvas.height=hh;
@@ -636,14 +600,12 @@ function createTunnel(canvasId){
       gl.uniform1f(uErr,this.errCurrent);
       gl.drawArrays(gl.TRIANGLES,0,6);
     },
-    start(){if(this.running)return;this.running=true;this.t0=performance.now();this.lastFrame=0;this.resize();this.raf=requestAnimationFrame(this.frame.bind(this));L('tunnel-start','3D-туннель с 3D кубами запущен',['requestAnimationFrame(frame)','drawCube() × 12']);},
+    start(){if(this.running)return;this.running=true;this.t0=performance.now();this.lastFrame=0;this.resize();this.raf=requestAnimationFrame(this.frame.bind(this));L('tunnel-start','3D-туннель запущен (без массивов, 480p)',['requestAnimationFrame(frame)','gl.drawArrays(TRIANGLES)']);},
     stop(){this.running=false;if(this.raf)cancelAnimationFrame(this.raf);this.raf=null;L('tunnel-stop','туннель остановлен',['cancelAnimationFrame(raf)']);}
   };
 }
 
-// ============================================================================
-// ★ МУЗЫКА: 0→end, потом цикл последних 8с с кроссфейдом 1с ★
-// ============================================================================
+// ==================== МУЗЫКА ЗАГРУЗКИ ====================
 let loadMusicTimer=null,loadMusicSrc=null,loadMusicStopped=false;
 
 function fadeSrcGain(src,to,sec){
@@ -671,14 +633,10 @@ async function startLoadMusic(){
   }
   const buf=eng.loadedBuffers[LOAD_MUSIC_ID];
   if(!buf)return;
-  const dur=buf.duration;
-  const loopFrom=Math.max(0,dur-8.0);
-  const XF=1.0;
-  const VOL=0.7;
+  const dur=buf.duration,loopFrom=Math.max(0,dur-8.0),XF=1.0,VOL=0.7;
 
-  // первый проигрыш ЦЕЛИКОМ с начала
   loadMusicSrc=eng.play(LOAD_MUSIC_ID,{type:'music',loop:false,volume:VOL,offset:0});
-  L('load-music-start','первый проигрыш 0→'+dur.toFixed(2)+'с',['eng.play(offset:0, volume:0.7)']);
+  L('load-music-start','первый проигрыш 0→'+dur.toFixed(2)+'с',["eng.play(offset:0, volume:0.7)"]);
 
   const scheduleCycle=(fromOffset)=>{
     if(loadMusicStopped)return;
@@ -698,7 +656,6 @@ async function startLoadMusic(){
     },Math.max(60,(segLen-XF)*1000));
   };
 
-  // переход к циклу после первого полного проигрыша
   loadMusicTimer=setTimeout(()=>{
     if(loadMusicStopped)return;
     const e2=window.SoundsEngine;if(!e2)return;
@@ -712,7 +669,7 @@ async function startLoadMusic(){
     scheduleCycle(loopFrom);
   },Math.max(100,(dur-XF)*1000));
 
-  L('load-music-loop','цикл настроен: '+loopFrom.toFixed(2)+'→'+dur.toFixed(2)+'с, XF='+XF+'с',['loopFrom = duration - 8','scheduleCycle(loopFrom)']);
+  L('load-music-loop','цикл '+loopFrom.toFixed(2)+'→'+dur.toFixed(2)+'с, XF='+XF+'с',['loopFrom = duration - 8','scheduleCycle(loopFrom)']);
 }
 
 function stopLoadMusic(fadeMs=1000){
@@ -728,9 +685,7 @@ function stopLoadMusic(fadeMs=1000){
   L('load-music-stop','музыка затихает '+fadeMs+'мс',['fadeSrcGain(src,0,1s)','eng.stop(src)']);
 }
 
-// ============================================================================
-// IndexedDB
-// ============================================================================
+// ==================== IndexedDB ====================
 const DB_NAME='woland_db';
 let STORE_NAME='assets',db=null;
 
@@ -756,7 +711,6 @@ async function buildQueue(){
     ...Object.entries(m.sounds||{}).map(([id,d])=>({id,url:d.url,size:d.size||0,type:'Звуки',kind:d.music?'music':'effects'})),
     ...Object.entries(m.textures||{}).map(([id,d])=>({id,url:d.url,size:d.size||0,type:'Текстуры'}))
   ];
-  // ★ Загрузка.opus НЕ входит в список загрузки ★
   return list.filter(it=>it.url.indexOf('Загрузка.opus')<0&&it.id!==LOAD_MUSIC_ID);
 }
 
@@ -776,10 +730,13 @@ const precheckPromise=(async()=>{
   }
 })();
 
-// ============================================================================
-// ОШИБКИ
-// ============================================================================
-const ERR_RU={offline:'Разорвано соединение',net:'Разорвано соединение',abort:'Разорвано соединение',timeout:'Разорвано соединение',http:'Сервер недоступен',memory:'Ошибка памяти',quota:'Ошибка памяти',decode:'Ошибка декодирования',storage:'Ошибка памяти',unknown:'Неизвестная ошибка'};
+// ==================== ОШИБКИ ====================
+const ERR_RU={
+  offline:'Разорвано соединение',net:'Разорвано соединение',abort:'Разорвано соединение',timeout:'Разорвано соединение',
+  http:'Сервер недоступен',missing:'Файл не найден на сервере',
+  memory:'Ошибка памяти',quota:'Ошибка памяти',storage:'Ошибка памяти',
+  decode:'Ошибка декодирования',unknown:'Неизвестная ошибка'
+};
 
 function classifyError(e){
   if(!e)return 'unknown';
@@ -794,7 +751,7 @@ function classifyError(e){
   if(msg.includes('out of memory')||msg.includes('allocation')||name==='rangeerror')return 'memory';
   if(msg.includes('decode')||msg.includes('encodingerror'))return 'decode';
   const m=msg.match(/^http (\d{3})$/);
-  if(m){const code=parseInt(m[1],10);if(code>=500||code===404||code===403)return 'http';return 'net';}
+  if(m){const code=parseInt(m[1],10);if(code===404)return 'missing';if(code>=500||code===403)return 'http';return 'net';}
   if(msg.includes('idb')||msg.includes('indexeddb')||msg.includes('transaction'))return 'storage';
   return 'unknown';
 }
@@ -810,7 +767,7 @@ function showLoadError(kind,detailUrl){
   const ls=$('loading-screen');if(ls)ls.classList.add('err');
   if(tunnel)tunnel.setError(true);
   const l3=$('load-line3');if(l3)l3.textContent=text;
-  TB.show();TB.set('Ошибка загрузки',text);
+  showToast(text,2500);
   L('load-error',text+(detailUrl?' | файл: '+detailUrl:''),['showLoadError(kind)','loading-screen.classList.add(err)','tunnel.setError(true)'],null,'error',{kind,url:detailUrl});
 }
 
@@ -818,9 +775,7 @@ $('load-retry').addEventListener('click',()=>{L('load-retry','нажата кн�
 window.addEventListener('offline',()=>{L('net-offline','соединение потеряно',['navigator.onLine === false'],null,'warn');if($('loading-screen').classList.contains('active')&&!LOAD_FAILED)showLoadError('offline');});
 window.addEventListener('online',()=>L('net-online','соединение восстановлено',['navigator.onLine === true']));
 
-// ============================================================================
-// ЗАГРУЗКА: автоповтор 3 раза
-// ============================================================================
+// ==================== ЗАГРУЗКА: автоповтор 3 раза, без пропусков ====================
 const MAX_RETRY=3;
 
 async function applyCached(items){
@@ -846,7 +801,7 @@ async function fetchWithRetry(url,line2,loadedBytes,totalBytes){
       currentAbort=new AbortController();
       const ctrl=currentAbort;
       const to=setTimeout(()=>{try{ctrl.abort();}catch(e){}},25000);
-      const res=await fetch(url,{signal:ctrl.signal,cache:'no-store'});
+      const res=await fetch(url,{signal:ctrl.signal});
       clearTimeout(to);
       if(!res.ok)throw new Error('HTTP '+res.status);
       let blob;
@@ -870,7 +825,8 @@ async function fetchWithRetry(url,line2,loadedBytes,totalBytes){
       currentAbort=null;lastErr=e;
       const kind=classifyError(e);
       L('asset-retry',url+' попытка '+attempt+'/'+MAX_RETRY+': '+kind,['fetch(url)','classifyError(e)'],e,'warn');
-      if(kind==='quota'||kind==='memory'||kind==='offline')break;
+      // 404 и фатальные — не повторяем (файла нет, сколько ни пробуй)
+      if(kind==='missing'||kind==='quota'||kind==='memory'||kind==='offline')break;
       if(attempt<MAX_RETRY)await new Promise(r=>setTimeout(r,400*Math.pow(2,attempt-1)));
     }
   }
@@ -946,9 +902,7 @@ async function loadAssets(pre){
   }
 }
 
-// ============================================================================
-// ПИКСЕЛЬНЫЙ ПЕРЕХОД
-// ============================================================================
+// ==================== ПИКСЕЛЬНЫЙ ПЕРЕХОД ====================
 function pixelTransition(){
   return new Promise(resolve=>{
     const cv=$('pixel-canvas'),ctx=cv.getContext('2d'),ps=30;
@@ -975,9 +929,7 @@ function pixelTransition(){
   });
 }
 
-// ============================================================================
-// ИСКАЖЕНИЕ ДИСКЛЕЙМЕРА
-// ============================================================================
+// ==================== ИСКАЖЕНИЕ ДИСКЛЕЙМЕРА ====================
 function startDisclaimerDistortion(){
   const cv=$('disclaimer-gl');
   if(!cv||!window.WShaders)return;
@@ -1006,11 +958,9 @@ function startDisclaimerDistortion(){
 }
 function stopDisclaimerDistortion(){if(window.WDisplay)WDisplay.unsubscribe('disc-horror');L('disc-distort-stop','искажение остановлено',['WDisplay.unsubscribe(disc-horror)']);}
 
-// ============================================================================
-// ВОССТАНОВЛЕНИЕ: действия
-// ============================================================================
+// ==================== ВОССТАНОВЛЕНИЕ: действия ====================
 function closeAllPanels(){document.querySelectorAll('.rec-panel').forEach(p=>p.classList.remove('show'));}
-document.querySelectorAll('.rec-back').forEach(b=>b.addEventListener('click',()=>{closeAllPanels();TB.set('Восстановление','системное меню');L('rec-panel-back','возврат в меню восстановления',['closeAllPanels()']);}));
+document.querySelectorAll('.rec-back').forEach(b=>b.addEventListener('click',()=>{closeAllPanels();L('rec-panel-back','возврат в меню восстановления',['closeAllPanels()']);}));
 
 async function clearCaches(){try{if(window.caches){const k=await caches.keys();await Promise.all(k.map(x=>caches.delete(x)));}}catch(e){}}
 async function deleteDB(name){
@@ -1029,7 +979,7 @@ async function recAction(act){
     try{window.close();}catch(e){}
     setTimeout(()=>{document.body.innerHTML='<div style="position:fixed;inset:0;background:#000;display:flex;align-items:center;justify-content:center;color:#666;font-size:14px;text-align:center;padding:20px;">Приложение закрыто.<br>Можно закрыть вкладку.</div>';try{window.stop();}catch(e){}},300);
   }
-  else if(act==='check-media'){$('panel-media').classList.add('show');TB.set('Проверка медиа','список файлов');await renderMediaList();}
+  else if(act==='check-media'){$('panel-media').classList.add('show');await renderMediaList();}
   else if(act==='wipe-all'){
     if(!confirm('Очистить ВСЕ данные: кэш медиа, настройки и прогресс? Приложение перезапустится.'))return;
     await clearCaches();await deleteDB('woland_db');await deleteDB('woland_logs');await deleteDB('woland_shaders');
@@ -1095,7 +1045,6 @@ function openLogsPanel(errorsOnly){
   $('lg-from-time').value='00:00';$('lg-to-time').value='23:59';
   $('lg-all').checked=true;
   $('panel-logs').classList.add('show');
-  TB.set(errorsOnly?'Логи ошибок':'Сохранить логи','выбор периода');
   updateLogCount();
   L('rec-logs-open','панель логов открыта (errorsOnly='+errorsOnly+')',['openLogsPanel(errorsOnly)']);
 }
@@ -1115,9 +1064,7 @@ function updateLogCount(){try{$('lg-count').textContent='Записей: '+(wind
 $('lg-download').addEventListener('click',()=>{const o=logOpts();const name=o.errorsOnly?'wm.errors.txt':'wm.logs.txt';if(window.WLogs){WLogs.saveAs(o,name);L('rec-logs-download',name+' ('+WLogs.query(o).length+' записей)',['WLogs.saveAs(opts, name)']);}});
 $('lg-download-json').addEventListener('click',()=>{const o=logOpts();const name=o.errorsOnly?'wm.errors.json':'wm.logs.json';if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON(o,name);L('rec-logs-json',name,['WLogs.saveJSON(opts, name)']);}});
 
-// ============================================================================
-// ОСНОВНАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ
-// ============================================================================
+// ==================== ОСНОВНАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ ====================
 async function startApp(){
   L('start-app','старт последовательности',['startApp()','isMobile() && !isPWA()']);
 
@@ -1130,7 +1077,7 @@ async function startApp(){
     return;
   }
 
-  if(isMobile()&&!isPWA()){activateScreen('install-screen');TB.set('Установка','рекомендуется PWA');setLanguage('ru',true);return;}
+  if(isMobile()&&!isPWA()){activateScreen('install-screen');setLanguage('ru',true);return;}
 
   const imgL1=$('img-l1'),imgL2=$('img-l2'),fade=$('fade-overlay');
 
@@ -1194,16 +1141,15 @@ $('disclaimer-screen').addEventListener('click',async()=>{
 
     if(LOAD_FAILED){L('boot-halted','загрузка остановлена из-за ошибки',['LOAD_FAILED === true'],null,'error');return;}
 
-    // ★ ФИНАЛ: музыка затихает 1с + экран БЕЛЕЕТ 1с + пауза 0.5с → menu ★
     if(needDownload){
-      stopLoadMusic(1000);                       // музыка затихает 1 секунду
+      stopLoadMusic(1000);
       const white=$('white-overlay');
       white.style.transition='opacity 1s cubic-bezier(.4,0,.2,1)';
-      white.style.opacity='1';                   // экран белеет 1 секунду
+      white.style.opacity='1';
       L('finish-white','экран белеет 1с, музыка затихает 1с',['stopLoadMusic(1000)','white-overlay.opacity = 1']);
       await pause(1000);
       if(tunnel)tunnel.stop();
-      await pause(500);                          // ожидание 0.5 секунды
+      await pause(500);
       L('finish-wait','ожидание 0.5с завершено',['pause(500)']);
     }
 
@@ -1212,16 +1158,13 @@ $('disclaimer-screen').addEventListener('click',async()=>{
 
     activateScreen(null);
     $('game-container').classList.add('active');
-    TB.hide();
 
-    // убираем белизну плавно
     const white=$('white-overlay');
     white.style.transition='opacity .6s cubic-bezier(.4,0,.2,1)';
     white.style.opacity='0';
     const fade=$('fade-overlay');
     fade.style.opacity='0';
 
-    TB.set("Woland's Mansion",'');
     L('menu-started','меню запущено',["import('./Блоки/menu.js')",'Menu.start(title)','white-overlay.opacity = 0']);
   }catch(err){
     L('boot-fatal','критическая ошибка запуска',['await loadAssets(pre)','Menu.start(title)'],err,'error');

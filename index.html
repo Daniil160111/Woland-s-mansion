@@ -1,860 +1,382 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#0a0616">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Woland's Mansion</title>
+// Фон/shaders.js
+// WebGL2-движок шейдеров: кэш программ в IndexedDB ('woland_shaders'), прогрев пресетов,
+// фоновый «экспериментатор» (сам генерирует и кэширует вариации без нашего участия).
+// Любой блок (даже 2D) может: WShaders.apply(canvas, preset, params) — GPU-отрисовка кадра;
+//                             WShaders.compile(vs, fs, name) — компиляция + кэш;
+//                             WShaders.warmup() / startExperiment(ms) / clearCache() / stats().
+(function () {
+  'use strict';
 
-  <!-- ★ БЛОК ЛОГОВ — самый первый ★ -->
-  <script src="./Фон/logs.js"></script>
-  <!-- ★ ПЕРЕХВАТЧИК ОШИБОК — работает в фоне постоянно ★ -->
-  <script src="./Фон/error.js"></script>
+  const DB = 'woland_shaders';
+  const STORE = 'programs';
+  let db = null;
+  let gl = null;                 // offscreen-контекст для компиляции/кэша
+  const programs = {};           // hash -> { program, uniforms, attribs }
+  const pending = {};            // hash -> Promise (дедупликация)
+  const presetPrograms = {};     // name -> built
+  const canvasGL = new WeakMap();
+  let quadBuf = null;
+  let experimentTimer = null;
+  let warmedUp = false;
 
-  <link rel="manifest" href="./manifest.json">
-  <link rel="icon" href="./icon/icon.jpg" type="image/jpeg">
-  <link rel="apple-touch-icon" href="./icon/icon.jpg">
-
-  <style>
-    @font-face { font-family: 'WolandFont'; src: url('./supermario286rusbylyajka.otf') format('opentype'); font-display: swap; }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'WolandFont', 'Courier New', monospace; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: #050407; color: #fff; touch-action: none; }
-    img, canvas, video { pointer-events: none; -webkit-user-drag: none; }
-
-    .screen { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.5s, visibility 0.5s; padding: 20px; text-align: center; }
-    .screen.active { opacity: 1; visibility: visible; pointer-events: auto; }
-
-    #screen-l1, #screen-l2 { background: #000; padding: 0; z-index: 200; }
-    .l-image { width: 80vw; max-width: 800px; max-height: 80vh; object-fit: contain; opacity: 0; transition: opacity 1.5s ease; }
-    .l-image.visible { opacity: 1; }
-
-    /* subtitle bar для жеста разработчика */
-    #dev-subtitle {
-      position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
-      z-index: 250; font-size: 13px; letter-spacing: 1px; color: #ffcc33;
-      background: rgba(0,0,0,.55); padding: 6px 16px; border-radius: 999px;
-      border: 1px solid rgba(255,204,51,.4); opacity: 0; transition: opacity .25s ease;
-      pointer-events: none; white-space: nowrap; text-shadow: 0 1px 3px #000;
-    }
-    #dev-subtitle.show { opacity: 1; }
-
-    /* ===== МЕНЮ ВОССТАНОВЛЕНИЯ ===== */
-    #recovery-screen {
-      position: fixed; inset: 0; z-index: 300; display: none; flex-direction: column;
-      background: radial-gradient(ellipse at center, #15101f 0%, #050308 80%);
-      padding: calc(20px + env(safe-area-inset-top)) 16px 20px; overflow-y: auto;
-    }
-    #recovery-screen.show { display: flex; }
-    .rec-header { font-size: clamp(20px, 4vh, 28px); font-weight: 900; letter-spacing: 3px; text-transform: uppercase;
-      text-align: center; margin-bottom: 18px; color: #fff; text-shadow: 0 0 14px rgba(255,80,80,.5); }
-    .rec-list { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 520px; margin: 0 auto; }
-    .rec-btn {
-      font-family: inherit; font-size: 14px; color: #ffe; text-align: left; cursor: pointer;
-      padding: 14px 18px; border-radius: 12px;
-      background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.14);
-      -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-      transition: transform .12s cubic-bezier(.34,1.56,.64,1), background .15s ease, border-color .15s ease;
-    }
-    .rec-btn:active { transform: scale(.97); }
-    .rec-btn:hover { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.3); }
-    .rec-btn.danger { border-color: rgba(255,60,60,.5); background: rgba(120,0,0,.25); }
-    .rec-btn.danger:hover { background: rgba(160,0,0,.35); }
-    .rec-sub { display: block; font-size: 11px; color: #9a9aa6; margin-top: 3px; letter-spacing: .3px; }
-    .rec-back { margin-top: 18px; align-self: center; }
-
-    /* под-экраны восстановления (медиа / логи / ИИ) */
-    .rec-panel {
-      position: fixed; inset: 0; z-index: 320; display: none; flex-direction: column;
-      background: #050308; padding: calc(16px + env(safe-area-inset-top)) 14px 16px; overflow: hidden;
-    }
-    .rec-panel.show { display: flex; }
-    .rec-panel-title { font-size: 17px; font-weight: 700; margin-bottom: 12px; letter-spacing: 1px; }
-    .rec-panel-body { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; }
-    .rec-panel-body::-webkit-scrollbar { width: 6px; }
-    .rec-panel-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,.22); border-radius: 3px; }
-    .media-folder { margin-bottom: 14px; }
-    .media-folder h4 { font-size: 13px; color: #ff9a6a; margin-bottom: 6px; letter-spacing: .5px; }
-    .media-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 5px 8px; border-radius: 6px; background: rgba(255,255,255,.03); margin-bottom: 3px; }
-    .media-row .nm { color: #ddd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .media-row .st { flex-shrink: 0; font-weight: 700; }
-    .media-row .st.ok { color: #5fe08a; }
-    .media-row .st.miss { color: #ff6b6b; }
-    .media-row .sz { color: #888; flex-shrink: 0; font-variant-numeric: tabular-nums; }
-
-    .log-fields { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-    .log-fields label { font-size: 12px; color: #aaa; display: flex; flex-direction: column; gap: 3px; }
-    .log-fields input[type=date] { padding: 6px 8px; background: #1a1226; color: #fff; border: 1px solid #444; border-radius: 8px; font-family: inherit; }
-    .log-fields .chk { flex-direction: row; align-items: center; gap: 6px; }
-    .rec-actions { display: flex; gap: 10px; flex-wrap: wrap; }
-    .rec-actions .rec-btn { flex: 1; min-width: 140px; text-align: center; padding: 12px; }
-
-    /* мини-ИИ */
-    .ai-chat { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-    .ai-msg { font-size: 12.5px; line-height: 1.5; padding: 10px 12px; border-radius: 10px; max-width: 92%; white-space: pre-wrap; word-break: break-word; }
-    .ai-msg.bot { background: rgba(120,90,200,.18); border: 1px solid rgba(160,130,255,.3); align-self: flex-start; }
-    .ai-msg.user { background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14); align-self: flex-end; }
-    .ai-input-row { display: flex; gap: 8px; }
-    .ai-input-row input { flex: 1; padding: 11px 12px; background: #1a1226; color: #fff; border: 1px solid #444; border-radius: 10px; font-family: inherit; font-size: 13px; }
-    .ai-input-row button { padding: 11px 18px; }
-
-    #install-screen { background: radial-gradient(ellipse at center, #201020, #050407 75%); overflow-y: auto; justify-content: flex-start; padding-top: 5vh; z-index: 110; }
-    .install-content { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; max-width: 600px; margin: auto 0; gap: 15px; }
-    #install-screen > .install-content > img { width: min(80vw, 400px); max-height: 20vh; object-fit: contain; filter: drop-shadow(0 0 15px rgba(255,0,0,0.5)); }
-    #install-screen p { color: #aaa; font-size: clamp(12px, 1.8vh, 16px); line-height: 1.5; }
-    .install-card { width: 100%; padding: 15px; border: 1px solid #562323; border-radius: 8px; background: rgba(255,255,255,0.05); font-size: clamp(11px, 1.6vh, 14px); text-align: left; }
-    .install-card strong { color: #ff7777; display: block; margin-bottom: 4px; }
-    .lang-switch { display: flex; gap: 10px; margin-top: 20px; justify-content: center; flex-wrap: wrap; }
-    .lang-btn { background: transparent; color: #888; border: 1px solid #333; padding: 5px 10px; cursor: pointer; border-radius: 5px; transition: all 0.4s ease; }
-    .lang-btn.active { color: #fff; border-color: #f00; background: rgba(255,0,0,0.2); }
-    .btn { padding: 12px 30px; font-size: 16px; background: linear-gradient(135deg, #800000, #400000); color: #fff; border: 2px solid #f00; border-radius: 10px; cursor: pointer; box-shadow: 0 0 15px rgba(255,0,0,0.4); width: 100%; max-width: 300px; }
-    #footer-credit { position: absolute; bottom: 15px; width: 100%; text-align: center; font-size: 12px; color: #555; }
-    #install-btn { display: none; }
-    [data-i18n] { transition: opacity 0.25s ease; }
-
-    #disclaimer-screen { background: #000; cursor: pointer; z-index: 100; padding: 0; }
-    #disclaimer-img { width: 100vw; height: 100vh; object-fit: cover; display: block; }
-    #disclaimer-screen.active #disclaimer-img { animation: disc-in 2.4s cubic-bezier(.2,.7,.2,1) both; }
-    @keyframes disc-in {
-      0%   { opacity: 0; transform: scale(1.10); filter: blur(16px) brightness(2.2); }
-      6%   { opacity: .55; } 8% { opacity: .12; } 11% { opacity: .85; } 13% { opacity: .3; }
-      17%  { opacity: 1; transform: scale(1.03); filter: blur(0) brightness(1.15); }
-      60%  { transform: scale(1.008); filter: blur(0) brightness(1); }
-      100% { opacity: 1; transform: scale(1); filter: blur(0) brightness(1); }
-    }
-    #disclaimer-screen .disc-scan { position: absolute; inset: 0; pointer-events: none; opacity: .16;
-      background: repeating-linear-gradient(0deg, rgba(255,255,255,.14) 0 1px, transparent 1px 3px); }
-    #disclaimer-screen.active .disc-scan { animation: disc-scan 2.4s linear both; }
-    @keyframes disc-scan { 0% { transform: translateY(-3%); opacity: .3; } 100% { transform: translateY(3%); opacity: .12; } }
-    #disclaimer-screen .disc-grain { position: absolute; inset: -4%; pointer-events: none; opacity: .06;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
-      animation: disc-grain 1.1s steps(4) infinite; }
-    @keyframes disc-grain { 0%{transform:translate(0,0)}25%{transform:translate(-2%,1%)}50%{transform:translate(1%,-2%)}75%{transform:translate(-1%,2%)}100%{transform:translate(0,0)} }
-    #disclaimer-screen .disc-hint { position: absolute; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-      font-size: 12px; letter-spacing: 2px; color: #9a9aa6; white-space: nowrap; opacity: 0; pointer-events: none; text-shadow: 0 1px 4px #000; }
-    #disclaimer-screen.active .disc-hint { animation: disc-hint 2.2s ease-in-out 2.2s infinite; }
-    @keyframes disc-hint { 0%,100% { opacity: .3; } 50% { opacity: .95; } }
-    #disclaimer-screen.out #disclaimer-img { transition: filter .3s ease, transform .3s ease; filter: blur(6px) brightness(1.5); transform: scale(1.04); }
-    #disclaimer-screen.out .disc-hint, #disclaimer-screen.out .disc-scan { opacity: 0 !important; transition: opacity .2s ease; }
-
-    #pixel-canvas { position: fixed; inset: 0; z-index: 150; display: none; width: 100%; height: 100%; background: transparent; }
-    #fade-overlay { position: fixed; inset: 0; background: #000; z-index: 50; pointer-events: none; opacity: 0; transition: opacity 1.5s ease-in-out; }
-
-    #loading-screen { background: #050407; z-index: 90; padding: 0; overflow: hidden; opacity: 0; transition: opacity 0.9s linear; }
-    .loading-center { display: flex; flex-direction: column; align-items: center; gap: 15px; width: 90%; max-width: 600px; margin-top: -10vh; }
-    #loading-logo { width: min(80vw, 500px); max-height: 25vh; object-fit: contain; }
-    .loader-title { display: flex; gap: 3px; font-size: clamp(20px, 4vh, 32px); text-shadow: 0 0 10px #f00; }
-    .loader-title span { display: inline-block; animation: wave-sequence 1.5s infinite linear; }
-    @keyframes wave-sequence { 0%, 60%, 100% { transform: translateY(0); opacity: 0.5; } 20% { transform: translateY(-10px); opacity: 1; color: #f00; } }
-    .progress { width: 80%; max-width: 400px; height: 10px; background: #222; border-radius: 10px; overflow: hidden; position: relative; box-shadow: inset 0 2px 5px rgba(0,0,0,0.8); display: none; }
-    #progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #ff0000, #ff5500, #ffaa00, #ff5500, #ff0000); background-size: 200% 100%; animation: lava-flow 2s linear infinite; transition: width 0.2s ease; border-radius: 10px; box-shadow: 0 0 15px rgba(255, 50, 0, 0.8); position: relative; overflow: hidden; }
-    #progress-fill::after { content: ''; position: absolute; inset: 0; background-image: radial-gradient(circle at 20% 50%, rgba(255,255,255,0.6) 2px, transparent 3px), radial-gradient(circle at 60% 30%, rgba(255,255,255,0.4) 3px, transparent 4px); background-size: 50px 50px; animation: bubbles-move 3s linear infinite; }
-    @keyframes lava-flow { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
-    @keyframes bubbles-move { 0% { background-position: 0 0; } 100% { background-position: 100px 0; } }
-    #loading-size { font-size: 14px; color: #aaa; display: none; }
-    #loading-status { position: absolute; bottom: 25px; right: 25px; font-size: 14px; color: #666; text-align: right; max-width: 200px; }
-
-    #game-container { position: fixed; inset: 0; z-index: 10; display: none; }
-    #game-container.active { display: block; }
-
-    @media (prefers-reduced-motion: reduce) {
-      #disclaimer-screen.active #disclaimer-img, #disclaimer-screen .disc-scan, #disclaimer-screen .disc-grain, #disclaimer-screen .disc-hint { animation: none !important; }
-      #disclaimer-screen.active #disclaimer-img { opacity: 1; transform: none; filter: none; }
-      #disclaimer-screen.active .disc-hint { opacity: .8; }
-    }
-  </style>
-</head>
-<body>
-
-  <section id="screen-l1" class="screen"><img id="img-l1" class="l-image" src="./Текстуры/Меню/L1.jpg" alt="L1" onerror="this.style.display='none';"></section>
-  <section id="screen-l2" class="screen"><img id="img-l2" class="l-image" src="./Текстуры/Меню/l2.jpg" alt="L2" onerror="this.style.display='none';"></section>
-
-  <!-- subtitle bar жеста разработчика -->
-  <div id="dev-subtitle"></div>
-
-  <!-- ===== МЕНЮ ВОССТАНОВЛЕНИЯ ===== -->
-  <div id="recovery-screen">
-    <div class="rec-header">Восстановление</div>
-    <div class="rec-list">
-      <button class="rec-btn" data-act="reboot-launch">Перезагрузиться на экран запуска<span class="rec-sub">Полный перезапуск игры с самого начала</span></button>
-      <button class="rec-btn" data-act="reboot-recovery">Перезагрузиться в «Восстановительный режим»<span class="rec-sub">Перезапуск сразу в это меню</span></button>
-      <button class="rec-btn danger" data-act="close-app">Закрыть приложение<span class="rec-sub">Попытка закрыть окно / вкладку</span></button>
-      <button class="rec-btn" data-act="check-media">Проверить медиа-данные<span class="rec-sub">Список всех файлов: название, вес, загружен ли</span></button>
-      <button class="rec-btn danger" data-act="wipe-all">Очистить все данные<span class="rec-sub">Кэш + настройки + прогресс (полный сброс)</span></button>
-      <button class="rec-btn" data-act="wipe-media">Очистить кэш медиа<span class="rec-sub">Только медиа-файлы, настройки сохраняются</span></button>
-      <button class="rec-btn" data-act="wipe-saves">Очистить сохранения<span class="rec-sub">Только настройки и прогресс, медиа остаются</span></button>
-      <button class="rec-btn" data-act="save-logs">Сохранить логи<span class="rec-sub">Все логи или только ошибки, за период или всё время</span></button>
-      <button class="rec-btn" data-act="ai-fix">Менеджер устранения ошибок<span class="rec-sub">Мини-ИИ: анализ логов и подсказки по исправлению</span></button>
-      <button class="rec-btn rec-back" data-act="back">‹ Закрыть меню</button>
-    </div>
-  </div>
-
-  <!-- под-экран: проверка медиа -->
-  <div class="rec-panel" id="panel-media">
-    <div class="rec-panel-title">Проверка медиа-данных</div>
-    <div class="rec-panel-body" id="media-body"></div>
-    <button class="rec-btn rec-back" data-close="panel-media" style="margin-top:12px;">‹ Назад</button>
-  </div>
-
-  <!-- под-экран: сохранение логов -->
-  <div class="rec-panel" id="panel-logs">
-    <div class="rec-panel-title">Сохранить логи</div>
-    <div class="log-fields">
-      <label>От <input type="date" id="lf-from"></label>
-      <label>До <input type="date" id="lf-to"></label>
-      <label class="chk"><input type="checkbox" id="lf-errors"> Только ошибки</label>
-    </div>
-    <div class="rec-actions">
-      <button class="rec-btn" id="lf-save-all">Скачать все логи</button>
-      <button class="rec-btn" id="lf-save-err">Скачать только ошибки</button>
-    </div>
-    <button class="rec-btn rec-back" data-close="panel-logs" style="margin-top:14px;">‹ Назад</button>
-  </div>
-
-  <!-- под-экран: мини-ИИ -->
-  <div class="rec-panel" id="panel-ai">
-    <div class="rec-panel-title">Менеджер устранения ошибок</div>
-    <div class="rec-panel-body">
-      <div class="ai-chat" id="ai-chat"></div>
-    </div>
-    <div class="ai-input-row">
-      <input type="text" id="ai-input" placeholder="Опишите проблему или нажмите «Анализировать логи»…">
-      <button class="rec-btn" id="ai-analyze" style="padding:11px 14px;">Анализ</button>
-      <button class="rec-btn" id="ai-send" style="padding:11px 14px;">›</button>
-    </div>
-    <button class="rec-btn rec-back" data-close="panel-ai" style="margin-top:10px;">‹ Назад</button>
-  </div>
-
-  <section id="install-screen" class="screen">
-    <div class="install-content">
-      <img src="./Текстуры/Меню/Название.jpg" alt="Woland's Mansion" onerror="this.hidden=true">
-      <p data-i18n="install_hint">Для комфортной игры на телефоне установите приложение.</p>
-      <div class="install-card"><strong>iPhone / iPad (Safari)</strong><span data-i18n="ios_text">Поделиться → На экран "Домой"</span></div>
-      <div class="install-card"><strong>Android (Chrome / Samsung)</strong><span data-i18n="android_text">Меню (⋮) → Установить приложение</span></div>
-      <button id="install-btn" class="btn" data-i18n="install_btn">Установить приложение</button>
-      <div class="lang-switch">
-        <button class="lang-btn active" data-lang="ru">RU</button><button class="lang-btn" data-lang="en">EN</button><button class="lang-btn" data-lang="fr">FR</button><button class="lang-btn" data-lang="es">ES</button><button class="lang-btn" data-lang="it">IT</button>
-      </div>
-    </div>
-    <div id="footer-credit">HTML Gaming 2026</div>
-  </section>
-
-  <section id="disclaimer-screen" class="screen">
-    <img id="disclaimer-img" src="./Текстуры/Меню/Дисклеймер.jpg" alt="Disclaimer" onerror="this.style.display='none';">
-    <div class="disc-scan"></div>
-    <div class="disc-grain"></div>
-    <div class="disc-hint">НАЖМИТЕ, ЧТОБЫ ПРОДОЛЖИТЬ</div>
-  </section>
-
-  <canvas id="pixel-canvas"></canvas>
-
-  <section id="loading-screen" class="screen">
-    <div class="loading-center">
-      <img id="loading-logo" src="./Текстуры/Меню/Название.jpg" alt="Woland's Mansion" onerror="this.hidden=true">
-      <div class="loader-title" id="loader-title"></div>
-      <div class="progress" id="progress-bar"><div id="progress-fill"></div></div>
-      <div id="loading-size">0.0 МБ / 0.0 МБ</div>
-    </div>
-    <div id="loading-status">Подготовка...</div>
-  </section>
-
-  <div id="game-container"></div>
-  <div id="fade-overlay"></div>
-
-  <script type="module">
-    'use strict';
-
-    if (window.WLogs) window.WLogs.info('index', 'boot', 'запуск приложения', ["'use strict'", 'WLogs.info(index, boot, ...)']);
-
-    document.addEventListener('contextmenu', e => e.preventDefault());
-    document.addEventListener('dragstart', e => e.preventDefault());
-    document.addEventListener('selectstart', e => e.preventDefault());
-
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((e) => {
-        if (window.WLogs) window.WLogs.warn('index', 'sw-register', 'service worker не зарегистрирован', ["navigator.serviceWorker.register('./sw.js')"], e);
-      });
-    }
-
-    const $ = id => document.getElementById(id);
-    const textContainer = $('loader-title');
-    [..."Загрузка..."].forEach((char, index) => {
-      const span = document.createElement('span');
-      span.textContent = char;
-      span.style.animationDelay = `${index * 0.1}s`;
-      textContainer.appendChild(span);
-    });
-
-    const translations = {
-      ru: { install_hint: "Для комфортной игры на телефоне установите приложение.", ios_text: "Поделиться → На экран 'Домой'", android_text: "Меню (⋮) → Установить приложение", install_btn: "Установить приложение" },
-      en: { install_hint: "For the best experience on mobile, install the app.", ios_text: "Share → Add to Home Screen", android_text: "Menu (⋮) → Install app", install_btn: "Install App" },
-      fr: { install_hint: "Pour une meilleure expérience, installez l'application.", ios_text: "Partager → Sur l'écran d'accueil", android_text: "Menu (⋮) → Installer l'application", install_btn: "Installer l'App" },
-      es: { install_hint: "Para una mejor experiencia, instala la aplicación.", ios_text: "Compartir → Añadir a pantalla de inicio", android_text: "Menú (⋮) → Instalar aplicación", install_btn: "Instalar App" },
-      it: { install_hint: "Per un'esperienza migliore, installa l'app.", ios_text: "Condividi → Aggiungi alla schermata Home", android_text: "Menu (⋮) → Installa app", install_btn: "Installa App" }
-    };
-
-    let currentLang = 'ru';
-    async function setLanguage(lang, force = false) {
-      if (currentLang === lang && !force) return;
-      currentLang = lang;
-      document.querySelectorAll('.lang-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.lang === lang));
-      const elements = document.querySelectorAll('[data-i18n]');
-      elements.forEach(el => { el.style.opacity = '0'; });
-      await new Promise(r => setTimeout(r, 250));
-      elements.forEach(el => {
-        const key = el.dataset.i18n;
-        if (translations[lang][key]) el.innerHTML = translations[lang][key];
-        el.style.opacity = '1';
-      });
-      if (window.WLogs) window.WLogs.info('index', 'set-language', 'язык интерфейса: ' + lang, ['setLanguage(lang)', "el.innerHTML = translations[lang][key]"]);
-    }
-    document.querySelectorAll('.lang-btn').forEach(btn => btn.addEventListener('click', () => setLanguage(btn.dataset.lang)));
-
-    function isPWA() { return window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches || window.navigator.standalone === true; }
-    function isMobile() { return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches); }
-
-    let deferredPrompt = null;
-    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredPrompt = e; $('install-btn').style.display = 'inline-block';
-      if (window.WLogs) window.WLogs.info('index', 'install-prompt', 'доступна установка PWA', ["window.addEventListener('beforeinstallprompt', ...)"]); });
-    $('install-btn').addEventListener('click', async () => { if (deferredPrompt) { deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; $('install-btn').style.display = 'none'; if (window.WLogs) window.WLogs.info('index', 'install-click', 'пользователь запустил установку', ['deferredPrompt.prompt()']); } });
-
-    const activateScreen = (id) => {
-      document.querySelectorAll('.screen').forEach(el => el.classList.remove('active'));
-      if (id) $(id).classList.add('active');
-      if (window.WLogs) window.WLogs.info('index', 'activate-screen', 'экран: ' + (id || 'none'), ['activateScreen(id)', '$(id).classList.add(active)']);
-    };
-
-    let SettingsModule = null;
+  function hash(str) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return ('0000000' + (h >>> 0).toString(16)).slice(-8);
+  }
+  function log(action, msg, code, err, level) {
     try {
-      const mod = await import('./Фон/settings-manager.js');
-      SettingsModule = mod.Settings;
-      SettingsModule.init();
-      if (window.WLogs) window.WLogs.info('index', 'settings-init', 'менеджер настроек инициализирован', ["import('./Фон/settings-manager.js')", 'SettingsModule.init()']);
-    } catch (e) {
-      console.warn('settings-manager.js не найден.');
-      if (window.WLogs) window.WLogs.error('index', 'settings-init', 'менеджер настроек не загружен', ["import('./Фон/settings-manager.js')"], e);
-      if (window.WError) window.WError.blockLoad('settings-manager.js', e);
-    }
+      if (!window.WLogs) return;
+      const fn = level === 'error' ? WLogs.error : level === 'warn' ? WLogs.warn : WLogs.info;
+      fn.call(WLogs, 'shaders', action, msg, code, err);
+    } catch (e) {}
+  }
 
+  // ---------- IndexedDB ----------
+  function openDB() {
+    return new Promise((resolve) => {
+      try {
+        const rq = indexedDB.open(DB, 1);
+        rq.onupgradeneeded = (e) => {
+          const d = e.target.result;
+          if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE, { keyPath: 'hash' });
+        };
+        rq.onsuccess = () => { db = rq.result; resolve(true); };
+        rq.onerror = () => { db = null; resolve(false); };
+        rq.onblocked = () => { db = null; resolve(false); };
+      } catch (e) { db = null; resolve(false); }
+    });
+  }
+  function dbGet(h) {
+    return new Promise((resolve) => {
+      if (!db) return resolve(null);
+      try {
+        const rq = db.transaction(STORE, 'readonly').objectStore(STORE).get(h);
+        rq.onsuccess = () => resolve(rq.result || null);
+        rq.onerror = () => resolve(null);
+      } catch (e) { resolve(null); }
+    });
+  }
+  function dbPut(rec) {
+    return new Promise((resolve) => {
+      if (!db) return resolve(false);
+      try {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put(rec);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch (e) { resolve(false); }
+    });
+  }
+  function dbClear() {
+    return new Promise((resolve) => {
+      if (!db) return resolve(false);
+      try {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).clear();
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (e) { resolve(false); }
+    });
+  }
+  function dbCount() {
+    return new Promise((resolve) => {
+      if (!db) return resolve(0);
+      try {
+        const rq = db.transaction(STORE, 'readonly').objectStore(STORE).count();
+        rq.onsuccess = () => resolve(rq.result || 0);
+        rq.onerror = () => resolve(0);
+      } catch (e) { resolve(0); }
+    });
+  }
+
+  // ---------- WebGL ----------
+  function ensureGL() {
+    if (gl) return gl;
     try {
-      await import('./Фон/sounds.js');
+      const c = document.createElement('canvas');
+      c.width = c.height = 1;
+      gl = c.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: false }) ||
+           c.getContext('webgl', { antialias: false, alpha: true });
+      if (gl) log('gl-init', 'WebGL контекст: ' + (window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext ? 'webgl2' : 'webgl'), ["c.getContext('webgl2')"]);
+      else log('gl-init', 'WebGL недоступен — блоки работают без GPU', ["c.getContext('webgl2')"], null, 'warn');
     } catch (e) {
-      if (window.WLogs) window.WLogs.error('index', 'sounds-import', 'звуковой движок не загружен', ["import('./Фон/sounds.js')"], e);
-      if (window.WError) window.WError.blockLoad('sounds.js', e);
+      gl = null;
+      log('gl-init', 'ошибка создания WebGL', ["c.getContext('webgl2')"], e, 'error');
     }
+    return gl;
+  }
+  function isGL2() { return !!(gl && window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext); }
 
-    function enterImmersive() {
-      try { window.SoundsEngine?.init(); } catch (e) {}
-      if (!isMobile() && !isPWA()) return;
-      try {
-        const el = document.documentElement;
-        const req = el.requestFullscreen || el.webkitRequestFullscreen;
-        if (req && !document.fullscreenElement) req.call(el, { navigationUI: 'hide' }).catch(() => {});
-      } catch (e) {}
-      try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) {}
-      if (window.WLogs) window.WLogs.info('index', 'enter-immersive', 'полноэкранный режим + ландшафт', ['enterImmersive()', 'screen.orientation.lock(landscape)']);
+  function compileShader(type, src) {
+    const g = ensureGL();
+    if (!g) return null;
+    const sh = g.createShader(type);
+    g.shaderSource(sh, src);
+    g.compileShader(sh);
+    if (!g.getShaderParameter(sh, g.COMPILE_STATUS)) {
+      const info = g.getShaderInfoLog(sh);
+      g.deleteShader(sh);
+      throw new Error(info || 'shader compile failed');
     }
+    return sh;
+  }
+  function buildProgram(vsSrc, fsSrc) {
+    const g = ensureGL();
+    if (!g) return null;
+    const vs = compileShader(g.VERTEX_SHADER, vsSrc);
+    const fs = compileShader(g.FRAGMENT_SHADER, fsSrc);
+    const prog = g.createProgram();
+    g.attachShader(prog, vs); g.attachShader(prog, fs);
+    g.linkProgram(prog);
+    g.deleteShader(vs); g.deleteShader(fs);
+    if (!g.getProgramParameter(prog, g.LINK_STATUS)) {
+      const info = g.getProgramInfoLog(prog);
+      g.deleteProgram(prog);
+      throw new Error(info || 'program link failed');
+    }
+    const uniforms = {}, attribs = {};
+    const nu = g.getProgramParameter(prog, g.ACTIVE_UNIFORMS);
+    for (let i = 0; i < nu; i++) { const u = g.getActiveUniform(prog, i); if (u) uniforms[u.name] = g.getUniformLocation(prog, u.name); }
+    const na = g.getProgramParameter(prog, g.ACTIVE_ATTRIBUTES);
+    for (let i = 0; i < na; i++) { const a = g.getActiveAttrib(prog, i); if (a) attribs[a.name] = g.getAttribLocation(prog, a.name); }
+    return { program: prog, uniforms, attribs };
+  }
 
-    // ==================== ЖЕСТ РАЗРАБОТЧИКА (7 тапов по L1) ====================
-    const DEV_TAPS = 7;
-    let devTapCount = 0;
-    let devTapTimer = null;
-    const subtitle = $('dev-subtitle');
-    function showSubtitle(text) {
-      subtitle.textContent = text;
-      subtitle.classList.add('show');
-    }
-    function hideSubtitle() { subtitle.classList.remove('show'); }
-    function resetDevTaps() {
-      devTapCount = 0;
-      if (devTapTimer) { clearTimeout(devTapTimer); devTapTimer = null; }
-      hideSubtitle();
-    }
-    function openRecovery() {
-      if (window.WLogs) window.WLogs.info('index', 'recovery-open', 'меню восстановления открыто жестом (7 тапов)', ['openRecovery()', 'devTapCount >= DEV_TAPS']);
-      showSubtitle('Меню восстановления открыто!');
-      setTimeout(() => { hideSubtitle(); $('recovery-screen').classList.add('show'); }, 650);
-    }
-    // флаг: пропустить авто-запуск и сразу открыть восстановление (восстановительный режим)
-    const forceRecovery = new URLSearchParams(location.search).get('recovery') === '1';
+  // ---------- компиляция с кэшем ----------
+  async function compile(vsSrc, fsSrc, name) {
+    const h = hash(vsSrc + '\u0000' + fsSrc);
+    if (programs[h]) return programs[h];
+    if (pending[h]) return pending[h];
 
-    // ==================== МЕНЮ ВОССТАНОВЛЕНИЯ: ОБРАБОТЧИКИ ====================
-    const DB_NAME = 'woland_db';
-    let STORE_NAME = 'assets';
-    let db = null;
-
-    function initDB() {
-      return new Promise((resolve, reject) => {
+    const task = (async () => {
+      const cached = await dbGet(h);
+      if (cached && cached.vs === vsSrc && cached.fs === fsSrc) {
         try {
-          const req = indexedDB.open(DB_NAME);
-          req.onupgradeneeded = (e) => {
-            const d = e.target.result;
-            if (!d.objectStoreNames.contains(STORE_NAME)) d.createObjectStore(STORE_NAME);
-          };
-          req.onsuccess = () => {
-            db = req.result;
-            const names = [...db.objectStoreNames];
-            if (names.length) STORE_NAME = names.includes('assets') ? 'assets' : names[0];
-            db.onversionchange = () => { try { db.close(); } catch (e) {} };
-            resolve();
-          };
-          req.onerror = () => reject(req.error);
-          req.onblocked = () => reject(new Error('IDB blocked'));
-        } catch (e) { reject(e); }
-      });
-    }
-    function getAsset(key) {
-      return new Promise((resolve) => {
-        if (!db) return resolve(null);
-        try {
-          const tx = db.transaction(STORE_NAME, 'readonly');
-          const req = tx.objectStore(STORE_NAME).get(key);
-          req.onsuccess = () => resolve(req.result || null);
-          req.onerror = () => resolve(null);
-        } catch (e) { resolve(null); }
-      });
-    }
-    function allKeys() {
-      return new Promise((resolve) => {
-        if (!db) return resolve([]);
-        try {
-          const tx = db.transaction(STORE_NAME, 'readonly');
-          const req = tx.objectStore(STORE_NAME).getAllKeys();
-          req.onsuccess = () => resolve(req.result || []);
-          req.onerror = () => resolve([]);
-        } catch (e) { resolve([]); }
-      });
-    }
-    function clearStore() {
-      return new Promise((resolve) => {
-        if (!db) return resolve(false);
-        try {
-          const tx = db.transaction(STORE_NAME, 'readwrite');
-          tx.objectStore(STORE_NAME).clear();
-          tx.oncomplete = () => resolve(true);
-          tx.onerror = () => resolve(false);
-        } catch (e) { resolve(false); }
-      });
-    }
-    async function buildQueue() {
-      const resp = await fetch('./load.json?t=' + Date.now(), { cache: 'no-store' });
-      if (!resp.ok) throw new Error('load.json не найден');
-      const manifest = await resp.json();
-      return [
-        ...Object.entries(manifest.sounds || {}).map(([id, data]) => ({ id, url: data.url, size: data.size, type: 'Звуки' })),
-        ...Object.entries(manifest.textures || {}).map(([id, data]) => ({ id, url: data.url, size: data.size, type: 'Текстуры' }))
-      ];
-    }
-    function fmtBytes(b) {
-      if (!b) return '—';
-      if (b >= 1048576) return (b / 1048576).toFixed(2) + ' МБ';
-      if (b >= 1024) return (b / 1024).toFixed(1) + ' КБ';
-      return b + ' Б';
-    }
-    function folderOf(url) {
-      const m = String(url).match(/\.\/([^/]+(?:\/[^/]+)?)\//);
-      return m ? m[1] : 'Прочее';
-    }
-
-    async function actCheckMedia() {
-      const body = $('media-body');
-      body.innerHTML = '<div style="color:#888;font-size:13px;">Проверка…</div>';
-      try {
-        await initDB();
-        const queue = await buildQueue();
-        const keys = new Set(await allKeys());
-        const groups = {};
-        for (const item of queue) {
-          const f = folderOf(item.url);
-          if (!groups[f]) groups[f] = [];
-          const present = keys.has(item.url);
-          groups[f].push({ name: item.url.split('/').pop(), size: item.size, present });
-        }
-        let html = '';
-        for (const f of Object.keys(groups).sort()) {
-          html += `<div class="media-folder"><h4>📁 ${f}</h4>`;
-          for (const g of groups[f]) {
-            html += `<div class="media-row"><span class="nm">${g.name}</span><span class="sz">${fmtBytes(g.size)}</span><span class="st ${g.present ? 'ok' : 'miss'}">${g.present ? '✓ загружен' : '✗ отсутствует'}</span></div>`;
+          const built = buildProgram(vsSrc, fsSrc);
+          if (built) {
+            programs[h] = built;
+            log('cache-hit', (name || h) + ' → программа из IndexedDB', ['dbGet(hash)', 'buildProgram(vs,fs)']);
+            return built;
           }
-          html += '</div>';
-        }
-        const total = queue.length, ok = queue.filter((_, i) => false).length;
-        const okCount = Object.values(groups).flat().filter(g => g.present).length;
-        body.innerHTML = `<div style="font-size:12px;color:#aaa;margin-bottom:12px;">Всего: ${total} · загружено: ${okCount} · отсутствует: ${total - okCount}</div>` + html;
-        if (window.WLogs) window.WLogs.info('index', 'recovery-check-media', 'проверка медиа: ' + okCount + '/' + total, ['actCheckMedia()', 'keys.has(item.url)']);
+        } catch (e) { /* перекомпилируем ниже */ }
+      }
+      try {
+        const t0 = performance.now();
+        const built = buildProgram(vsSrc, fsSrc);
+        const dt = Math.round(performance.now() - t0);
+        if (!built) throw new Error('no gl');
+        programs[h] = built;
+        await dbPut({ hash: h, name: name || '', vs: vsSrc, fs: fsSrc, ts: Date.now(), compileMs: dt });
+        log('compiled', (name || h) + ' скомпилирован за ' + dt + 'мс → кэш', ['buildProgram(vs,fs)', 'dbPut({hash,vs,fs})']);
+        return built;
       } catch (e) {
-        body.innerHTML = '<div style="color:#ff6b6b;">Ошибка: ' + (e.message || e) + '</div>';
-        if (window.WLogs) window.WLogs.error('index', 'recovery-check-media', 'ошибка проверки медиа', ['actCheckMedia()'], e);
-      }
-    }
-
-    function actSaveLogs(errorsOnly) {
-      const from = $('lf-from').value, to = $('lf-to').value;
-      const opts = {};
-      if (from) opts.from = from + 'T00:00:00';
-      if (to) opts.to = to + 'T23:59:59';
-      if (errorsOnly) opts.errorsOnly = true;
-      const fname = errorsOnly ? 'wm.errors.txt' : 'wm.logs.txt';
-      const ok = window.WLogs ? window.WLogs.saveAs(opts, fname) : false;
-      if (window.WLogs) window.WLogs.info('index', 'recovery-save-logs', 'сохранение логов: ' + fname + ' (errs=' + !!errorsOnly + ')', ['WLogs.saveAs(opts, fname)']);
-      return ok;
-    }
-
-    // ---------- мини-ИИ анализа логов ----------
-    const AI_RULES = [
-      { re: /HTTP error! status: 404|не найден|Failed to fetch|net::ERR/i,
-        fix: 'Файл не найден или нет сети.\n• Проверь подключение к интернету.\n• Убедись, что файл существует на сервере по указанному пути.\n• Если игра офлайн — нажми «Очистить кэш медиа» и перезапусти при наличии сети.' },
-      { re: /IndexedDB|IDB blocked|woland_db|QuotaExceeded/i,
-        fix: 'Проблема с хранилищем IndexedDB.\n• Закрой другие вкладки с игрой (IDB blocked).\n• Нажми «Очистить все данные» — это пересоздаст базу.\n• Если QuotaExceeded — освободи место на устройстве.' },
-      { re: /AudioContext|decodeAudioData|NotAllowedError|звуков|sounds\.js/i,
-        fix: 'Проблема со звуком.\n• AudioContext требует первого касания экрана — коснись дисклеймера.\n• Файл звука повреждён — нажми «Очистить кэш медиа».\n• NotAllowedError — разреши звук в настройках браузера.' },
-      { re: /import|module|блок не загружен|block-load|menu\.js|settings\.js/i,
-        fix: 'Не удалось загрузить модуль игры.\n• Проверь целостность файлов (возможно, незавершённое обновление).\n• Нажми «Очистить кэш медиа» и «Перезагрузиться на экран запуска».\n• Отключи расширения/блокировщики, которые могут резать .js.' },
-      { re: /Service Worker|sw\.js|кэш|cache/i,
-        fix: 'Проблема с service worker / кэшем.\n• Нажми «Очистить все данные» — это сбросит SW и кэш.\n• После очистки перезапусти игру (Ctrl+F5 на ПК).' },
-      { re: /TypeError|Cannot read prop|null is not|undefined is not/i,
-        fix: 'Ошибка выполнения кода (обращение к пустому объекту).\n• Скорее всего, нужный ресурс не загрузился — см. правила выше (404/модуль).\n• Сохрани логи («Сохранить логи») и проверь стек ошибки.' },
-      { re: /яркость|brightness|settings-manager/i,
-        fix: 'Проблема с настройками.\n• Нажми «Очистить сохранения» — настройки сбросятся к заводским.' }
-    ];
-    function aiAnalyze(logsText) {
-      const findings = [];
-      for (const rule of AI_RULES) {
-        if (rule.re.test(logsText)) findings.push(rule.fix);
-      }
-      if (!findings.length) {
-        return 'Явных известных проблем в логах не обнаружено.\n\nПопробуй:\n• Перезагрузиться на экран запуска.\n• Очистить кэш медиа.\n• Описать проблему своими словами — я подберу похожий случай.';
-      }
-      return 'Найдено потенциальных причин: ' + findings.length + '\n\n' + findings.map((f, i) => '【' + (i + 1) + '】\n' + f).join('\n\n──────────\n\n');
-    }
-    function aiFindSimilar(query) {
-      const combined = query + '\n' + (window.WLogs ? window.WLogs.exportText({}) : '');
-      const hits = AI_RULES.filter(r => r.re.test(combined));
-      if (!hits.length) return 'Похожих известных случаев не найдено. Попробуй переформулировать или нажми «Анализировать логи» для полного разбора текущих логов.';
-      return 'Похожие случаи:\n\n' + hits.map((h, i) => '【' + (i + 1) + '】\n' + h.fix).join('\n\n──────────\n\n');
-    }
-    function aiAddMsg(text, who) {
-      const chat = $('ai-chat');
-      const d = document.createElement('div');
-      d.className = 'ai-msg ' + who;
-      d.textContent = text;
-      chat.appendChild(d);
-      chat.parentElement.scrollTop = chat.parentElement.scrollHeight;
-    }
-
-    // ---------- действия пунктов меню ----------
-    async function recoveryAction(act) {
-      if (window.WLogs) window.WLogs.info('index', 'recovery-action', 'действие восстановления: ' + act, ['recoveryAction(act)']);
-      switch (act) {
-        case 'reboot-launch':
-          location.href = location.pathname;
-          break;
-        case 'reboot-recovery':
-          location.href = location.pathname + '?recovery=1';
-          break;
-        case 'close-app':
-          try { window.close(); } catch (e) {}
-          setTimeout(() => {
-            document.body.innerHTML = '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000;color:#888;font-family:monospace;text-align:center;padding:20px;">Приложение нельзя закрыть программно.<br>Закройте вкладку вручную.</div>';
-          }, 300);
-          break;
-        case 'check-media':
-          $('panel-media').classList.add('show');
-          actCheckMedia();
-          break;
-        case 'wipe-all':
-          if (!confirm('Очистить ВСЕ данные (кэш + настройки + прогресс)?')) return;
-          try { await clearStore(); } catch (e) {}
-          try { localStorage.clear(); } catch (e) {}
-          try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } } catch (e) {}
-          try { indexedDB.deleteDatabase(DB_NAME); } catch (e) {}
-          if (window.WLogs) window.WLogs.info('index', 'recovery-wipe-all', 'полная очистка данных', ['clearStore()', 'localStorage.clear()', 'caches.delete()']);
-          location.href = location.pathname;
-          break;
-        case 'wipe-media':
-          if (!confirm('Очистить только кэш медиа?')) return;
-          try { await clearStore(); } catch (e) {}
-          try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } } catch (e) {}
-          try { indexedDB.deleteDatabase(DB_NAME); } catch (e) {}
-          if (window.WLogs) window.WLogs.info('index', 'recovery-wipe-media', 'очистка кэша медиа', ['clearStore()', 'caches.delete()']);
-          location.reload();
-          break;
-        case 'wipe-saves':
-          if (!confirm('Очистить только сохранения (настройки + прогресс)?')) return;
-          try { localStorage.removeItem('woland_settings'); localStorage.removeItem('woland_version'); } catch (e) {}
-          if (window.WLogs) window.WLogs.info('index', 'recovery-wipe-saves', 'очистка сохранений', ["localStorage.removeItem('woland_settings')"]);
-          location.reload();
-          break;
-        case 'save-logs': {
-          const today = new Date().toISOString().slice(0, 10);
-          $('lf-from').value = today; $('lf-to').value = today;
-          $('panel-logs').classList.add('show');
-          break;
-        }
-        case 'ai-fix':
-          $('ai-chat').innerHTML = '';
-          aiAddMsg('Привет! Я проанализирую логи текущей сессии и подскажу, как устранить проблему. Нажми «Анализ» или опиши проблему своими словами.', 'bot');
-          $('panel-ai').classList.add('show');
-          break;
-        case 'back':
-          $('recovery-screen').classList.remove('show');
-          break;
-      }
-    }
-
-    // привязка кнопок восстановления
-    document.querySelectorAll('#recovery-screen [data-act]').forEach(b => {
-      b.addEventListener('click', () => recoveryAction(b.dataset.act));
-    });
-    document.querySelectorAll('[data-close]').forEach(b => {
-      b.addEventListener('click', () => $(b.dataset.close).classList.remove('show'));
-    });
-    $('lf-save-all').addEventListener('click', () => actSaveLogs(false));
-    $('lf-save-err').addEventListener('click', () => actSaveLogs(true));
-    $('ai-analyze').addEventListener('click', () => {
-      const txt = window.WLogs ? window.WLogs.exportText({}) : '';
-      aiAddMsg('Анализирую логи сессии… (' + (window.WLogs ? window.WLogs.count() : 0) + ' записей)', 'user');
-      setTimeout(() => aiAddMsg(aiAnalyze(txt), 'bot'), 350);
-    });
-    $('ai-send').addEventListener('click', () => {
-      const inp = $('ai-input');
-      const q = inp.value.trim();
-      if (!q) return;
-      aiAddMsg(q, 'user');
-      inp.value = '';
-      setTimeout(() => aiAddMsg(aiFindSimilar(q), 'bot'), 300);
-    });
-    $('ai-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('ai-send').click(); });
-
-    // ==================== ЗАПУСК ====================
-    async function startApp() {
-      // восстановительный режим — сразу в меню, без лого/загрузки
-      if (forceRecovery) {
-        if (window.WLogs) window.WLogs.info('index', 'recovery-mode', 'запуск в восстановительном режиме (?recovery=1)', ['forceRecovery === true']);
-        $('recovery-screen').classList.add('show');
-        return;
-      }
-
-      if (isMobile() && !isPWA()) {
-        activateScreen('install-screen'); setLanguage('ru', true); return;
-      }
-
-      const imgL1 = $('img-l1'), imgL2 = $('img-l2'), fade = $('fade-overlay');
-
-      activateScreen('screen-l1');
-      fade.style.transition = 'none'; fade.style.opacity = '0';
-      if (imgL1) imgL1.classList.add('visible');
-
-      // ★ жест разработчика: тапы по первому логотипу ★
-      imgL1.style.pointerEvents = 'auto';
-      imgL1.addEventListener('pointerdown', (e) => {
-        e.stopPropagation();
-        devTapCount++;
-        if (devTapTimer) clearTimeout(devTapTimer);
-        devTapTimer = setTimeout(resetDevTaps, 1000); // сброс через 1 сек бездействия
-        const left = DEV_TAPS - devTapCount;
-        if (devTapCount >= 2 && left > 0) showSubtitle('До меню восстановления: ' + left + ' нажатий');
-        if (devTapCount >= DEV_TAPS) { resetDevTaps(); openRecovery(); }
-        if (window.WLogs) window.WLogs.info('index', 'dev-tap', 'тап по L1: ' + devTapCount + '/' + DEV_TAPS, ['imgL1 pointerdown', 'devTapCount++']);
-      });
-
-      await new Promise(r => setTimeout(r, 5000));
-      imgL1.style.pointerEvents = 'none';
-
-      fade.style.transition = 'opacity 1.5s ease'; fade.style.opacity = '1';
-      await new Promise(r => setTimeout(r, 1500));
-
-      activateScreen('screen-l2');
-      if (imgL2) imgL2.classList.add('visible');
-      fade.style.opacity = '0';
-      await new Promise(r => setTimeout(r, 2500));
-      if (imgL2) imgL2.classList.remove('visible');
-      await new Promise(r => setTimeout(r, 1500));
-
-      activateScreen('disclaimer-screen');
-    }
-
-    async function pixelTransition() {
-      return new Promise(resolve => {
-        const canvas = $('pixel-canvas');
-        const ctx = canvas.getContext('2d');
-        const pixelSize = 30;
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        const cols = Math.ceil(canvas.width / pixelSize);
-        const rows = Math.ceil(canvas.height / pixelSize);
-        const drawn = new Uint8Array(cols * rows);
-        canvas.style.display = 'block';
-        const startTime = performance.now();
-        const totalDuration = 1500;
-        const totalDiagonals = cols + rows - 1;
-        const timePerDiagonal = totalDuration / totalDiagonals;
-        const blurDuration = 150;
-        function animate(now) {
-          const elapsed = now - startTime;
-          for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; c++) {
-              const idx = r * cols + c;
-              if (drawn[idx]) continue;
-              const timeSinceStart = elapsed - (r + c) * timePerDiagonal;
-              if (timeSinceStart < 0) continue;
-              const alpha = Math.min(1, timeSinceStart / blurDuration);
-              ctx.fillStyle = `rgba(5, 4, 7, ${alpha})`;
-              ctx.fillRect(c * pixelSize, r * pixelSize, pixelSize + 1, pixelSize + 1);
-              if (alpha >= 1) drawn[idx] = 1;
-            }
-          }
-          if (elapsed > totalDuration + blurDuration + 50) {
-            ctx.fillStyle = '#050407';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            resolve();
-          } else {
-            requestAnimationFrame(animate);
-          }
-        }
-        requestAnimationFrame(animate);
-      });
-    }
-
-    $('disclaimer-screen').addEventListener('click', async () => {
-      if (window.WLogs) window.WLogs.info('index', 'disclaimer-click', 'клик по дисклеймеру — переход в игру', ["$('disclaimer-screen').addEventListener('click', ...)", 'enterImmersive()']);
-      enterImmersive();
-      $('disclaimer-screen').classList.add('out');
-      await pixelTransition();
-      $('disclaimer-screen').classList.remove('active');
-      $('disclaimer-screen').style.display = 'none';
-      $('pixel-canvas').style.display = 'none';
-
-      try {
-        if (SettingsModule) SettingsModule.apply();
-        if (window.SoundsEngine) window.SoundsEngine.init();
-
-        // ★ фоновая проверка кэша (уже шла во время лого) ★
-        const pre = await precheckPromise;
-
-        // ★ ЕСЛИ ВСЁ В КЭШЕ И ЦЕЛО — НИКАКОГО ОКНА ЗАГРУЗКИ, СРАЗУ В MENU ★
-        if (pre.missing.length === 0) {
-          await applyCached(pre.cached);
-          if (window.WLogs) window.WLogs.info('index', 'cache-hit', 'весь кэш цел — мгновенный переход в меню (без окна загрузки)', ['pre.missing.length === 0', 'applyCached(pre.cached)']);
-        } else {
-          const loadingScreen = $('loading-screen');
-          loadingScreen.classList.add('active');
-          requestAnimationFrame(() => { loadingScreen.style.opacity = '1'; });
-          await new Promise(r => setTimeout(r, 900));
-          await loadAssets(pre);
-        }
-
-        const menuModule = await import('./Блоки/menu.js');
-        if (menuModule && menuModule.Menu) {
-          await menuModule.Menu.start('title');
-        }
-
-        const fade = $('fade-overlay');
-        fade.style.transition = 'opacity 1s ease-in-out'; fade.style.opacity = '1';
-        await new Promise(r => setTimeout(r, 1000));
-
-        activateScreen(null);
-        $('game-container').classList.add('active');
-        fade.style.opacity = '0';
-        if (window.WLogs) window.WLogs.info('index', 'menu-started', 'меню запущено', ["import('./Блоки/menu.js')", 'menuModule.Menu.start(title)']);
-
-      } catch (err) {
-        console.error('Критическая ошибка:', err);
-        $('loading-status').textContent = 'Ошибка загрузки';
-        if (window.WLogs) window.WLogs.error('index', 'boot-fatal', 'критическая ошибка запуска', ['await loadAssets(pre)', 'menuModule.Menu.start(title)'], err);
-        if (window.WError) window.WError.critical('Загрузка блока', 'Не удалось запустить игру', err);
-      }
-    }, { once: true });
-
-    // ==================== КЭШ / ЗАГРУЗКА ====================
-    function putAsset(key, blob) {
-      return new Promise((resolve) => {
-        if (!db) return resolve();
-        try {
-          const tx = db.transaction(STORE_NAME, 'readwrite');
-          tx.objectStore(STORE_NAME).put(blob, key);
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-          tx.onabort = () => resolve();
-        } catch (e) { resolve(); }
-      });
-    }
-
-    // фоновая проверка — стартует сразу, параллельно логотипам
-    const precheckPromise = (async () => {
-      try {
-        await initDB();
-        const queue = await buildQueue();
-        const keys = new Set(await allKeys());
-        const cached = [], missing = [];
-        for (const item of queue) (keys.has(item.url) ? cached : missing).push(item);
-        if (window.WLogs) window.WLogs.info('index', 'precheck', 'проверка кэша: всего ' + queue.length + ', в кэше ' + cached.length + ', отсутствует ' + missing.length, ['await initDB()', 'const queue = await buildQueue()', 'keys.has(item.url)']);
-        return { queue, cached, missing };
-      } catch (e) {
-        console.warn('Кэш недоступен:', e);
-        if (window.WLogs) window.WLogs.error('index', 'precheck', 'кэш недоступен — загрузка с нуля', ['await initDB()', 'buildQueue()'], e);
-        try { const q = await buildQueue(); return { queue: q, cached: [], missing: q.slice() }; }
-        catch (e2) { return { queue: [], cached: [], missing: [] }; }
+        log('compile-fail', (name || h) + ': ошибка компиляции', ['buildProgram(vs,fs)'], e, 'error');
+        if (window.WError) window.WError.shader('Shader compile failed: ' + (name || h), e);
+        return null;
       }
     })();
+    pending[h] = task;
+    try { return await task; } finally { delete pending[h]; }
+  }
 
-    async function applyCached(items) {
-      window.GameAssets = window.GameAssets || {};
-      for (const item of items) {
-        const blob = await getAsset(item.url);
-        if (!blob) continue;
-        if (item.type === 'Текстуры') window.GameAssets[item.id] = URL.createObjectURL(blob);
-        else if (window.SoundsEngine) await window.SoundsEngine.loadSound(item.id, blob);
-      }
+  // ---------- пресеты ----------
+  const quadVS2 = `#version 300 es
+in vec2 a_pos; out vec2 v_uv;
+void main(){ v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+  const quadVS1 = `attribute vec2 a_pos; varying vec2 v_uv;
+void main(){ v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+
+  function fsWrap(body, gl2) {
+    if (gl2) return `#version 300 es
+precision highp float; in vec2 v_uv; out vec4 outColor;
+uniform float u_time; uniform vec2 u_res; uniform vec4 u_params;
+${body}
+void main(){ outColor = effect(v_uv, u_time, u_res, u_params); }`;
+    return `precision highp float; varying vec2 v_uv;
+uniform float u_time; uniform vec2 u_res; uniform vec4 u_params;
+${body}
+void main(){ gl_FragColor = effect(v_uv, u_time, u_res, u_params); }`;
+  }
+
+  const PRESETS = {
+    glass: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
+  vec2 q=uv-0.5; float d=length(q);
+  float rim=smoothstep(0.5,0.32,d);
+  float spec=pow(max(0.0,0.5-dot(normalize(q+0.001),normalize(vec2(0.3,0.6)))),8.0);
+  vec3 col=mix(vec3(0.06,0.05,0.10),vec3(0.18,0.20,0.30),rim);
+  col+=spec*0.5*vec3(1.0,0.95,1.0);
+  col+=0.03*sin(t*0.6+uv.y*8.0);
+  return vec4(col,0.55+rim*0.3); }`,
+    fog: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
+  float n=sin(uv.x*3.0+t*0.2)*cos(uv.y*2.5-t*0.15);
+  n+=0.5*sin(uv.x*7.0-uv.y*5.0+t*0.3);
+  vec3 c1=vec3(0.12,0.25,0.66); vec3 c2=vec3(0.33,0.13,0.58); vec3 c3=vec3(0.05,0.07,0.25);
+  vec3 col=mix(c3,mix(c1,c2,n*0.5+0.5),0.6+0.4*sin(t*0.1));
+  return vec4(col,0.85); }`,
+    lava: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
+  float f=fract(uv.x*2.0-t*0.5);
+  vec3 col=mix(vec3(0.8,0.0,0.0),vec3(1.0,0.7,0.0),f);
+  col=mix(col,vec3(1.0,0.3,0.0),sin(uv.x*20.0+t*3.0)*0.5+0.5);
+  float bub=smoothstep(0.06,0.0,length(uv-vec2(fract(t*0.3),0.5)));
+  col+=bub*0.4;
+  return vec4(col,1.0); }`,
+    lightning: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
+  float b=pow(max(0.0,1.0-abs(uv.x-0.5-0.2*sin(t*6.0))*2.0),3.0);
+  b*=step(0.92,fract(t*1.7));
+  return vec4(vec3(0.7,0.8,1.0)*b,b); }`,
+    particles: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
+  float s=0.0;
+  for(int i=0;i<6;i++){
+    float fi=float(i);
+    vec2 pos=vec2(fract(sin(fi*12.9)*43758.5+t*0.05),fract(cos(fi*78.2)*12543.5+t*0.03));
+    s+=smoothstep(0.02,0.0,length(uv-pos));
+  }
+  return vec4(vec3(0.8,0.85,1.0)*s,s*0.6); }`,
+    wave: `vec4 effect(vec2 uv,float t,vec2 res,vec4 p){
+  vec2 c=uv-0.5; float d=length(c);
+  float w=sin(d*30.0-t*4.0)*0.5+0.5;
+  float ring=smoothstep(0.5,0.3,d)*smoothstep(0.0,0.2,d);
+  vec3 col=mix(vec3(0.9,0.95,1.0),vec3(0.6,0.7,1.0),w);
+  return vec4(col,ring*(0.4+w*0.4)); }`
+  };
+
+  async function getPreset(name) {
+    if (presetPrograms[name]) return presetPrograms[name];
+    const body = PRESETS[name];
+    if (!body) { log('preset-miss', 'нет пресета: ' + name, ['PRESETS[name]'], null, 'warn'); return null; }
+    ensureGL();
+    const gl2 = isGL2();
+    const prog = await compile(gl2 ? quadVS2 : quadVS1, fsWrap(body, gl2), 'preset:' + name);
+    if (prog) presetPrograms[name] = prog;
+    return prog;
+  }
+
+  function getCanvasGL(canvas) {
+    let c = canvasGL.get(canvas);
+    if (c) return c;
+    try {
+      c = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false }) ||
+          canvas.getContext('webgl', { antialias: true, alpha: true });
+      if (c) canvasGL.set(canvas, c);
+    } catch (e) { c = null; }
+    return c;
+  }
+  function ensureQuad(g) {
+    if (quadBuf) return quadBuf;
+    quadBuf = g.createBuffer();
+    g.bindBuffer(g.ARRAY_BUFFER, quadBuf);
+    g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), g.STATIC_DRAW);
+    return quadBuf;
+  }
+
+  async function apply(canvas, presetName, params) {
+    if (!canvas) return false;
+    const g = getCanvasGL(canvas);
+    if (!g) return false;
+    const prog = await getPreset(presetName);
+    if (!prog) return false;
+    try {
+      const w = canvas.clientWidth || canvas.width || 1;
+      const h = canvas.clientHeight || canvas.height || 1;
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      g.viewport(0, 0, g.drawingBufferWidth, g.drawingBufferHeight);
+      g.useProgram(prog.program);
+      g.bindBuffer(g.ARRAY_BUFFER, ensureQuad(g));
+      const loc = prog.attribs['a_pos'];
+      if (loc !== undefined && loc >= 0) { g.enableVertexAttribArray(loc); g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0); }
+      const t = (params && params.time != null) ? params.time : performance.now() / 1000;
+      const p = (params && params.params) || [0, 0, 0, 0];
+      if (prog.uniforms['u_time']) g.uniform1f(prog.uniforms['u_time'], t);
+      if (prog.uniforms['u_res']) g.uniform2f(prog.uniforms['u_res'], g.drawingBufferWidth, g.drawingBufferHeight);
+      if (prog.uniforms['u_params']) g.uniform4f(prog.uniforms['u_params'], p[0] || 0, p[1] || 0, p[2] || 0, p[3] || 0);
+      g.enable(g.BLEND);
+      g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
+      g.drawArrays(g.TRIANGLES, 0, 6);
+      return true;
+    } catch (e) {
+      log('apply-fail', 'пресет ' + presetName + ': ошибка отрисовки', ['apply(canvas,preset)', 'g.drawArrays(...)'], e, 'error');
+      return false;
     }
+  }
 
-    async function loadAssets(pre) {
-      const status = $('loading-status');
-      const progressBar = $('progress-bar');
-      const progress = $('progress-fill');
-      const sizeText = $('loading-size');
+  // ---------- прогрев ----------
+  async function warmup() {
+    if (warmedUp) return;
+    warmedUp = true;
+    ensureGL();
+    if (!gl) { log('warmup', 'прогрев пропущен — нет WebGL', ['warmup()']); return; }
+    const names = Object.keys(PRESETS);
+    const t0 = performance.now();
+    let ok = 0;
+    for (const n of names) { try { if (await getPreset(n)) ok++; } catch (e) {} }
+    log('warmup', 'прогрев пресетов ' + ok + '/' + names.length + ' за ' + Math.round(performance.now() - t0) + 'мс', ['warmup()', 'getPreset(name)']);
+  }
 
-      window.GameAssets = window.GameAssets || {};
-      await applyCached(pre.cached);
-
-      status.textContent = 'Скачивание...';
-      progressBar.style.display = 'block';
-      sizeText.style.display = 'block';
-
-      const totalBytes = pre.queue.reduce((sum, item) => sum + (item.size || 0), 0);
-      let loadedBytes = pre.cached.reduce((sum, item) => sum + (item.size || 0), 0);
-      progress.style.width = `${totalBytes ? Math.min(100, Math.round(loadedBytes / totalBytes * 100)) : 0}%`;
-      sizeText.textContent = `${(loadedBytes / 1024 / 1024).toFixed(1)} МБ / ${(totalBytes / 1024 / 1024).toFixed(1)} МБ`;
-
-      for (let i = 0; i < pre.missing.length; i++) {
-        const item = pre.missing[i];
-        status.textContent = `Загрузка: ${item.type} [${i + 1}/${pre.missing.length}]`;
-        try {
-          const res = await fetch(item.url);
-          if (!res.ok) throw new Error('404');
-          const blob = await res.blob();
-          await putAsset(item.url, blob);
-          loadedBytes += (item.size || blob.size);
-          if (item.type === 'Текстуры') window.GameAssets[item.id] = URL.createObjectURL(blob);
-          else if (window.SoundsEngine) await window.SoundsEngine.loadSound(item.id, blob);
-        } catch (e) {
-          console.warn(`[Пропуск] ${item.url}`);
-          loadedBytes += (item.size || 0);
-          if (window.WLogs) window.WLogs.warn('index', 'load-asset-skip', 'файл пропущен: ' + item.url, ['await fetch(item.url)', 'await putAsset(item.url, blob)'], e);
-        }
-        const percent = totalBytes ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100)) : 100;
-        progress.style.width = `${percent}%`;
-        sizeText.textContent = `${(loadedBytes / 1024 / 1024).toFixed(1)} МБ / ${(totalBytes / 1024 / 1024).toFixed(1)} МБ`;
-      }
-
-      status.textContent = 'Готово!';
-      progress.style.width = '100%';
-      if (window.WLogs) window.WLogs.info('index', 'load-assets-done', 'загрузка завершена: ' + (loadedBytes / 1024 / 1024).toFixed(1) + ' МБ', ['for (item of pre.missing)', 'progress.style.width = 100%']);
+  // ---------- фоновый экспериментатор ----------
+  const MUTATIONS = [
+    (b) => b.replace(/0\.5/g, (0.4 + Math.random() * 0.2).toFixed(2)),
+    (b) => b.replace(/t\*([0-9.]+)/g, (m, k) => 't*' + (parseFloat(k) * (0.7 + Math.random() * 0.6)).toFixed(2)),
+    (b) => b.replace(/vec3\(([0-9., ]+)\)/g, (m, nums) => {
+      const a = nums.split(',').map(x => Math.max(0, Math.min(1, parseFloat(x) + (Math.random() - 0.5) * 0.15))).map(x => x.toFixed(2));
+      return 'vec3(' + a.join(',') + ')';
+    })
+  ];
+  async function experimentOnce() {
+    if (!ensureGL()) return;
+    const names = Object.keys(PRESETS);
+    const base = PRESETS[names[Math.floor(Math.random() * names.length)]];
+    const mut = MUTATIONS[Math.floor(Math.random() * MUTATIONS.length)];
+    let body;
+    try { body = mut(base); } catch (e) { return; }
+    if (body === base) return;
+    const gl2 = isGL2();
+    const name = 'exp:' + hash(body).slice(0, 6);
+    const before = await dbCount();
+    const prog = await compile(gl2 ? quadVS2 : quadVS1, fsWrap(body, gl2), name);
+    if (prog) {
+      const after = await dbCount();
+      log('experiment', 'создан шейдер ' + name + ' (кэш ' + before + '→' + after + ')', ['experimentOnce()', 'mut(base)', 'compile(vs,fs,name)']);
     }
+  }
+  function startExperiment(intervalMs) {
+    stopExperiment();
+    if (!ensureGL()) return;
+    log('experiment-start', 'экспериментатор запущен, интервал ' + (intervalMs || 90000) + 'мс', ['startExperiment(intervalMs)']);
+    experimentTimer = setInterval(() => { experimentOnce().catch(() => {}); }, intervalMs || 90000);
+    setTimeout(() => { experimentOnce().catch(() => {}); }, 4000);
+  }
+  function stopExperiment() {
+    if (experimentTimer) { clearInterval(experimentTimer); experimentTimer = null; log('experiment-stop', 'экспериментатор остановлен', ['stopExperiment()']); }
+  }
 
-    startApp();
-  </script>
-</body>
-</html>
+  // ---------- очистка / статистика ----------
+  async function clearCache() {
+    stopExperiment();
+    const before = await dbCount();
+    const ok = await dbClear();
+    for (const k in programs) { try { if (gl && programs[k].program) gl.deleteProgram(programs[k].program); } catch (e) {} delete programs[k]; }
+    for (const k in presetPrograms) delete presetPrograms[k];
+    warmedUp = false;
+    log('cache-clear', 'кэш шейдеров очищен: ' + before + ' программ', ['dbClear()', 'delete programs[*]']);
+    return ok;
+  }
+  async function stats() {
+    return { cached: await dbCount(), compiled: Object.keys(programs).length, presets: Object.keys(PRESETS).length, gl: !!gl, webgl2: isGL2() };
+  }
+
+  window.WShaders = {
+    compile, apply, warmup, startExperiment, stopExperiment, clearCache, stats, PRESETS,
+    ready: (async () => {
+      const ok = await openDB();
+      ensureGL();
+      log('init', 'движок шейдеров запущен (IDB=' + (ok ? 'ok' : 'memory') + ', GL=' + (gl ? (isGL2() ? 'webgl2' : 'webgl') : 'none') + ')', ['openDB()', 'ensureGL()']);
+      setTimeout(() => { warmup().then(() => startExperiment(90000)).catch(() => {}); }, 1500);
+      return ok;
+    })()
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { window.WShaders.ready.catch(() => {}); });
+  else window.WShaders.ready.catch(() => {});
+})();

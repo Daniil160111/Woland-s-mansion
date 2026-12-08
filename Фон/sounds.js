@@ -1,6 +1,7 @@
 // Фон/sounds.js
-// Realitic Atmosphere — звуковой движок (сервисный блок, не знает о других блоках).
-// НОВОЕ: нормализация громкости по RMS (dBFS) с допуском ±10% от целевой полосы.
+// Realitic Atmosphere — звуковой движок (сервисный блок).
+// Нормализация громкости по RMS (dBFS) с допуском ±10% от целевой полосы.
+// ★ ДОБАВЛЕНО: _chains WeakMap для поддержки кроссфейда из index.html ★
 class SoundEngine {
     constructor() {
         this.ctx = null;
@@ -16,14 +17,14 @@ class SoundEngine {
         this.reverbGain = null;
         this._verticalImpulse = null;
         this._dolbyGraphs = new Set();
+        this._chains = new WeakMap(); // ★ для fadeSrcGain в index.html
 
-        // ===== НОРМАЛИЗАЦИЯ =====
-        this.normGain = {};                 // id → множитель громкости
-        this.NORM_TARGET_DB = -14;          // целевой RMS, dBFS
-        this.NORM_BAND = 0.10;              // допуск ±10%
-        this.NORM_MAX_GAIN = 8;             // предел усиления ×8
-        this.NORM_MIN_GAIN = 0.2;           // предел ослабления ×0.2
-        this.NORM_SKIP = new Set([          // музыку меню не трогаем (калибрована шинами)
+        this.normGain = {};
+        this.NORM_TARGET_DB = -14;
+        this.NORM_BAND = 0.10;
+        this.NORM_MAX_GAIN = 8;
+        this.NORM_MIN_GAIN = 0.2;
+        this.NORM_SKIP = new Set([
             'menu_theme', 'menu_settings_theme', 'menu_game_settings_theme',
             'menu_titles', 'settings_music'
         ]);
@@ -54,7 +55,6 @@ class SoundEngine {
         this.setMasterVolume('effects', this.volumes.effects);
     }
 
-    // ===== ЗАМЕР ГРОМКОСТИ: RMS + пик по всем каналам =====
     _measure(buffer) {
         let sum = 0, count = 0, peak = 0;
         for (let c = 0; c < buffer.numberOfChannels; c++) {
@@ -71,20 +71,19 @@ class SoundEngine {
         return { rms, peak };
     }
 
-    // ===== НОРМАЛИЗАЦИЯ: подводим RMS к полосе target ±10% =====
     _normalize(id, buffer) {
         if (this.NORM_SKIP.has(id)) return 1;
         const { rms, peak } = this._measure(buffer);
-        if (rms < 1e-4 || peak < 1e-4) return 1;               // тишина — не трогаем
-        const target = Math.pow(10, this.NORM_TARGET_DB / 20); // линейный RMS цели
+        if (rms < 1e-4 || peak < 1e-4) return 1;
+        const target = Math.pow(10, this.NORM_TARGET_DB / 20);
         const lo = target * (1 - this.NORM_BAND);
         const hi = target * (1 + this.NORM_BAND);
         let gain = 1;
-        if (rms < lo) gain = lo / rms;        // тише полосы → тянем к нижней границе
-        else if (rms > hi) gain = hi / rms;   // громче полосы → прижимаем к верхней
+        if (rms < lo) gain = lo / rms;
+        else if (rms > hi) gain = hi / rms;
         gain = Math.min(gain, this.NORM_MAX_GAIN);
         gain = Math.max(gain, this.NORM_MIN_GAIN);
-        gain = Math.min(gain, 0.98 / peak);   // защита от клиппинга
+        gain = Math.min(gain, 0.98 / peak);
         const db = 20 * Math.log10(rms);
         console.info(`[Sounds] norm ${id}: ${db.toFixed(1)} dBFS → gain ×${gain.toFixed(2)}`);
         return gain;
@@ -196,6 +195,12 @@ class SoundEngine {
 
     play(id, options = {}) {
         if (!this.ctx || !this.loadedBuffers[id]) return null;
+        
+        // ★ Поднимаем контекст если suspended (после fullscreen/orientation lock) ★
+        if (this.ctx.state !== 'running') {
+            try { this.ctx.resume().catch(() => {}); } catch (e) {}
+        }
+        
         const {
             loop = false, type = 'effects', volume = 1.0, position = null, pan = 0,
             reverb = false, dolby = false, dolbyMode = 'none',
@@ -214,7 +219,6 @@ class SoundEngine {
         }
 
         const gainNode = this.ctx.createGain();
-        // ★ громкость звука × нормализационный множитель (по децибелам) ★
         gainNode.gain.value = volume * this.getNormGain(id);
         const targetBus = type === 'music' ? this.masterMusic : this.masterEffects;
         const chain = [gainNode];
@@ -298,11 +302,14 @@ class SoundEngine {
 
         source.start(0, offset);
         this.activeSounds.add(source);
+        // ★ Сохраняем цепочку для кроссфейда из index.html ★
+        this._chains.set(source, { chain: chain, graph: modeGraph, id: id, type: type });
         source.onended = () => {
             this.activeSounds.delete(source);
             try { source.disconnect(); } catch (e) {}
             chain.forEach(n => { try { n.disconnect(); } catch (e) {} });
             if (modeGraph) modeGraph.destroy();
+            this._chains.delete(source);
         };
         return source;
     }

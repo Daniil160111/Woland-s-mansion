@@ -2,19 +2,15 @@
 // ============================================================================
 // БЛОК ЛОГОВ Woland's Mansion
 // ----------------------------------------------------------------------------
-// Хранение: кольцевой буфер в памяти (MAX_MEM) + IndexedDB 'woland_logs'.
-// ★ История НЕ удаляется между сессиями: MAX_DB = 500000.
-// ★ console.log НЕ зеркалируется (MIRROR_CONSOLE = false) — в логи идут только
-//   явные WLogs.* вызовы. Это главная причина, почему раньше история «пропадала»:
-//   console.log забивал БД за одну сессию, pruneDB() удалял старые записи.
-// ★ Экспорт «вся история» работает через IndexedDB (dbQuery), а не через
-//   память — поэтому можно сохранить все сессии, а не только последние 3000.
+// ★ MAX_DB = 500000, MIRROR_CONSOLE = false — история не удаляется между сессиями
+//   (console.log больше не забивает БД, поэтому pruneDB() не срабатывает).
+// ★ Экспорт «вся история» идёт через IndexedDB (saveAsAsync / saveJSONAsync),
+//   а не через память — сохраняются все сессии, а не только последние 3000.
 // Публичный API: window.WLogs
 // ============================================================================
 (function () {
   'use strict';
 
-  // ---------------------------------------------------------------- константы
   const DB_NAME    = 'woland_logs';
   const DB_VERSION = 2;
   const STORE      = 'logs';
@@ -24,14 +20,13 @@
   const IDX_ACTION = 'action';
   const IDX_SESS   = 'session';
 
-  let MAX_MEM = 3000;        // записей в памяти (для UI/быстрого query)
+  let MAX_MEM = 3000;        // записей в памяти (для UI)
   let MAX_DB  = 500000;      // записей в IndexedDB (история навсегда)
   let PRUNE_EVERY = 5000;    // реже проверять переполнение
-  let MIRROR_CONSOLE = false; // НЕ зеркалировать console.log в логи
+  let MIRROR_CONSOLE = false; // НЕ зеркалировать console.log
 
   const LEVELS = ['debug', 'info', 'warn', 'error'];
 
-  // ---------------------------------------------------------------- состояние
   const mem = [];
   const subscribers = new Set();
   const groups = [];
@@ -54,18 +49,12 @@
     while (s.length < (w || 2)) s = '0' + s;
     return s;
   }
-
   function stamp(d) {
     d = d || new Date();
     return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() +
       ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
   }
-
-  function stampMs(d) {
-    d = d || new Date();
-    return stamp(d) + '.' + pad(d.getMilliseconds(), 3);
-  }
-
+  function stampMs(d) { d = d || new Date(); return stamp(d) + '.' + pad(d.getMilliseconds(), 3); }
   function tsMs(v) {
     if (v == null) return Date.now();
     if (v instanceof Date) return v.getTime();
@@ -73,38 +62,28 @@
     const t = new Date(v).getTime();
     return isNaN(t) ? Date.now() : t;
   }
-
   function safeStr(v, limit) {
     let s;
     if (v == null) s = '';
     else if (typeof v === 'string') s = v;
     else if (v instanceof Error) s = (v.message || String(v));
-    else {
-      try { s = JSON.stringify(v); } catch (e) { s = String(v); }
-    }
+    else { try { s = JSON.stringify(v); } catch (e) { s = String(v); } }
     if (limit && s.length > limit) s = s.slice(0, limit) + '…';
     return s;
   }
-
   function errToStr(e) {
     if (!e) return '';
     if (e instanceof Error) return safeStr(e.stack || (e.name + ': ' + e.message), 6000);
-    if (typeof e === 'object') {
-      try { return safeStr(e.stack || e.message || JSON.stringify(e), 6000); } catch (x) { return safeStr(e, 6000); }
-    }
+    if (typeof e === 'object') { try { return safeStr(e.stack || e.message || JSON.stringify(e), 6000); } catch (x) { return safeStr(e, 6000); } }
     return safeStr(e, 6000);
   }
-
   function codeLines(arr) {
     if (!arr) return '';
     if (typeof arr === 'string') return arr.trim().slice(0, 3000);
     if (!Array.isArray(arr)) return safeStr(arr, 3000);
     return arr.map(l => String(l == null ? '' : l).trim()).filter(Boolean).join(' \n ').slice(0, 3000);
   }
-
-  function normLevel(l) {
-    return LEVELS.indexOf(l) >= 0 ? l : 'info';
-  }
+  function normLevel(l) { return LEVELS.indexOf(l) >= 0 ? l : 'info'; }
 
   function deviceInfo() {
     let info = {
@@ -133,25 +112,19 @@
       let rq;
       try { rq = indexedDB.open(DB_NAME, DB_VERSION); }
       catch (e) { db = null; dbReady = false; resolve(false); return; }
-
       rq.onupgradeneeded = (ev) => {
         const d = ev.target.result;
         let os;
-        if (!d.objectStoreNames.contains(STORE)) {
-          os = d.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
-        } else {
-          os = ev.target.transaction.objectStore(STORE);
-        }
+        if (!d.objectStoreNames.contains(STORE)) os = d.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
+        else os = ev.target.transaction.objectStore(STORE);
         if (!os.indexNames.contains(IDX_TIME))   os.createIndex(IDX_TIME, 'time', { unique: false });
         if (!os.indexNames.contains(IDX_LEVEL))  os.createIndex(IDX_LEVEL, 'level', { unique: false });
         if (!os.indexNames.contains(IDX_NAME))   os.createIndex(IDX_NAME, 'name', { unique: false });
         if (!os.indexNames.contains(IDX_ACTION)) os.createIndex(IDX_ACTION, 'action', { unique: false });
         if (!os.indexNames.contains(IDX_SESS))   os.createIndex(IDX_SESS, 'session', { unique: false });
       };
-
       rq.onsuccess = () => {
-        db = rq.result;
-        dbReady = true;
+        db = rq.result; dbReady = true;
         db.onversionchange = () => { try { db.close(); } catch (e) {} db = null; dbReady = false; };
         db.onclose = () => { db = null; dbReady = false; };
         resolve(true);
@@ -160,24 +133,19 @@
       rq.onblocked = () => { db = null; dbReady = false; resolve(false); };
     });
   }
-
   function tx(mode) {
     if (!db) return null;
     try { return db.transaction(STORE, mode).objectStore(STORE); }
     catch (e) { return null; }
   }
-
   function persist(rec) {
     const st = tx('readwrite');
     if (!st) return;
-    try {
-      const q = st.add(rec);
-      q.onerror = () => { dropped++; };
-    } catch (e) { dropped++; }
+    try { const q = st.add(rec); q.onerror = () => { dropped++; }; }
+    catch (e) { dropped++; }
     writes++;
     if (writes % PRUNE_EVERY === 0) pruneDB();
   }
-
   function pruneDB() {
     const st = tx('readwrite');
     if (!st) return;
@@ -196,9 +164,6 @@
       };
     } catch (e) {}
   }
-
-  // ★ dbQuery теперь отдаёт ВСЕ записи (без limit по умолчанию), чтобы экспорт
-  //   «вся история» работал по IndexedDB, а не только по памяти.
   function dbQuery(opts) {
     return new Promise((resolve) => {
       const st = tx('readonly');
@@ -228,7 +193,6 @@
             if (ok && opts.search && (r.message || '').indexOf(opts.search) < 0) ok = false;
           }
           if (ok) out.push(r);
-          // limit только если явно задан (для «последние N»)
           if (opts && opts.limit && out.length >= opts.limit) { resolve(out); return; }
           c.continue();
         };
@@ -236,28 +200,20 @@
       } catch (e) { resolve(out); }
     });
   }
-
   function dbCount() {
     return new Promise((resolve) => {
       const st = tx('readonly');
       if (!st) return resolve(0);
-      try {
-        const q = st.count();
-        q.onsuccess = () => resolve(q.result || 0);
-        q.onerror = () => resolve(0);
-      } catch (e) { resolve(0); }
+      try { const q = st.count(); q.onsuccess = () => resolve(q.result || 0); q.onerror = () => resolve(0); }
+      catch (e) { resolve(0); }
     });
   }
-
   function clearDB() {
     return new Promise((resolve) => {
       const st = tx('readwrite');
       if (!st) return resolve(false);
-      try {
-        const q = st.clear();
-        q.onsuccess = () => resolve(true);
-        q.onerror = () => resolve(false);
-      } catch (e) { resolve(false); }
+      try { const q = st.clear(); q.onsuccess = () => resolve(true); q.onerror = () => resolve(false); }
+      catch (e) { resolve(false); }
     });
   }
 
@@ -271,7 +227,7 @@
       time: now.getTime(),
       date: stamp(now),
       datems: stampMs(now),
-      uptime: +( (now.getTime() - bootedAt) / 1000 ).toFixed(3),
+      uptime: +((now.getTime() - bootedAt) / 1000).toFixed(3),
       session: SESSION_ID,
       name: safeStr(o.name || 'system', 48),
       action: safeStr(o.action || 'event', 72),
@@ -287,44 +243,27 @@
     }
     return rec;
   }
-
   function emit(rec) {
     mem.push(rec);
     if (mem.length > MAX_MEM) mem.splice(0, mem.length - MAX_MEM);
     persist(rec);
-    if (subscribers.size) {
-      subscribers.forEach(fn => { try { fn(rec); } catch (e) {} });
-    }
+    if (subscribers.size) subscribers.forEach(fn => { try { fn(rec); } catch (e) {} });
     return rec;
   }
-
   function write(o) { return emit(buildRecord(o)); }
-
   function log(name, action, message, code, error, level, data) {
     if (name && typeof name === 'object') return write(name);
     return write({ name, action, message, code, error, level, data });
   }
-
   const debug = (n, a, m, c, d) => log(n, a, m, c, null, 'debug', d);
   const info  = (n, a, m, c, d) => log(n, a, m, c, null, 'info', d);
   const warn  = (n, a, m, c, e, d) => log(n, a, m, c, e, 'warn', d);
   const error = (n, a, m, c, e, d) => log(n, a, m, c, e, 'error', d);
-
   const event = (action, message, data) => write({ name: 'system', action, message, level: 'info', data });
-
-  function count(key) {
-    const n = (counters.get(key) || 0) + 1;
-    counters.set(key, n);
-    return n;
-  }
-
+  function count(key) { const n = (counters.get(key) || 0) + 1; counters.set(key, n); return n; }
   function group(label) { groups.push(safeStr(label, 60)); return label; }
   function groupEnd() { return groups.pop(); }
-  function groupRun(label, fn) {
-    group(label);
-    try { return fn(); } finally { groupEnd(); }
-  }
-
+  function groupRun(label, fn) { group(label); try { return fn(); } finally { groupEnd(); } }
   function mark(label) { marks.set(label, performance.now()); return label; }
   function measure(label, fromMark) {
     const a = marks.get(fromMark || label);
@@ -342,7 +281,6 @@
     info(name || 'perf', 'timer', label + ': ' + dt.toFixed(1) + ' мс', ["time('" + label + "')", "timeEnd('" + label + "')"]);
     return dt;
   }
-
   function breadcrumbs(n) {
     const k = n || 12;
     return mem.slice(-k).map(r => r.datems + ' ' + r.name + '.' + r.action + ' ' + r.message);
@@ -366,7 +304,6 @@
     if (o.limit) out = out.slice(-o.limit);
     return out;
   }
-
   const query      = (o) => queryMem(o);
   const queryAsync = (o) => dbQuery(o).then(rows => rows.length ? rows : queryMem(o));
   const byName     = (name, o) => queryMem(Object.assign({}, o, { name }));
@@ -379,22 +316,13 @@
   async function stats() {
     const byLevel = { debug: 0, info: 0, warn: 0, error: 0 };
     const byBlock = {};
-    mem.forEach(r => {
-      byLevel[r.level] = (byLevel[r.level] || 0) + 1;
-      byBlock[r.name] = (byBlock[r.name] || 0) + 1;
-    });
+    mem.forEach(r => { byLevel[r.level] = (byLevel[r.level] || 0) + 1; byBlock[r.name] = (byBlock[r.name] || 0) + 1; });
     return {
       session: SESSION_ID,
       uptimeSec: +((Date.now() - bootedAt) / 1000).toFixed(1),
-      memory: mem.length,
-      maxMemory: MAX_MEM,
-      db: await dbCount(),
-      maxDb: MAX_DB,
-      dbReady: dbReady,
-      dropped: dropped,
-      byLevel: byLevel,
-      byBlock: byBlock,
-      device: deviceInfo()
+      memory: mem.length, maxMemory: MAX_MEM,
+      db: await dbCount(), maxDb: MAX_DB, dbReady: dbReady, dropped: dropped,
+      byLevel, byBlock, device: deviceInfo()
     };
   }
 
@@ -407,7 +335,6 @@
     if (r.data != null) { try { s += ' | data: ' + JSON.stringify(r.data); } catch (e) {} }
     return s;
   }
-
   function header(rows, o) {
     const d = deviceInfo();
     return [
@@ -423,84 +350,62 @@
       ''
     ].join('\n');
   }
-
   function exportText(o) {
     const rows = queryMem(o);
     return header(rows, o) + '\n' + rows.map(formatLine).join('\n');
   }
-
-  // ★ Экспорт ЧЕРЕЗ IndexedDB — сохраняет всю историю, а не только память.
   async function exportTextAsync(o) {
     const rows = await dbQuery(o);
     return header(rows, o) + '\n' + rows.map(formatLine).join('\n');
   }
-
   function exportJSON(o) {
     const rows = queryMem(o);
-    return JSON.stringify({ session: SESSION_ID, generated: Date.now(), device: deviceInfo(), count: rows.length, rows: rows }, null, 2);
+    return JSON.stringify({ session: SESSION_ID, generated: Date.now(), device: deviceInfo(), count: rows.length, rows }, null, 2);
   }
-
-  // ★ JSON-экспорт всей истории через IndexedDB
   async function exportJSONAsync(o) {
     const rows = await dbQuery(o);
-    return JSON.stringify({ session: SESSION_ID, generated: Date.now(), device: deviceInfo(), count: rows.length, rows: rows }, null, 2);
+    return JSON.stringify({ session: SESSION_ID, generated: Date.now(), device: deviceInfo(), count: rows.length, rows }, null, 2);
   }
-
   function download(filename, text, mime) {
     try {
       const blob = new Blob([text], { type: (mime || 'text/plain') + ';charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      a.href = url; a.download = filename; a.style.display = 'none';
+      document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
       return true;
     } catch (e) { return false; }
   }
-
-  // Синхронный saveAs — только память (для «текущая сессия» достаточно)
   function saveAs(o, filename) {
     const ok = download(filename || 'wm.logs.txt', exportText(o));
-    info('logs', 'save-as', (filename || 'wm.logs.txt') + ': ' + (ok ? 'ok' : 'fail'), ['exportText(opts)', 'download(filename, text)']);
+    info('logs', 'save-as', (filename || 'wm.logs.txt') + ': ' + (ok ? 'ok' : 'fail'), ['exportText(opts)']);
     return ok;
   }
-
-  // Асинхронный saveAsAsync — через IndexedDB (вся история)
   async function saveAsAsync(o, filename) {
     const text = await exportTextAsync(o);
     const ok = download(filename || 'wm.logs.txt', text);
-    info('logs', 'save-as-async', (filename || 'wm.logs.txt') + ': ' + (ok ? 'ok' : 'fail'), ['exportTextAsync(opts)', 'download(...)']);
+    info('logs', 'save-as-async', (filename || 'wm.logs.txt') + ': ' + (ok ? 'ok' : 'fail'), ['exportTextAsync(opts)']);
     return ok;
   }
-
   function saveErrors(filename) { return saveAs({ errorsOnly: true }, filename || 'wm.errors.txt'); }
-
   function saveJSON(o, filename) {
     const ok = download(filename || 'wm.logs.json', exportJSON(o), 'application/json');
     info('logs', 'save-json', (filename || 'wm.logs.json') + ': ' + (ok ? 'ok' : 'fail'), ['exportJSON(opts)']);
     return ok;
   }
-
   async function saveJSONAsync(o, filename) {
     const text = await exportJSONAsync(o);
     const ok = download(filename || 'wm.logs.json', text, 'application/json');
     info('logs', 'save-json-async', (filename || 'wm.logs.json') + ': ' + (ok ? 'ok' : 'fail'), ['exportJSONAsync(opts)']);
     return ok;
   }
-
   async function copyToClipboard(o) {
     try {
       await navigator.clipboard.writeText(exportText(o));
       info('logs', 'clipboard', 'логи скопированы', ['navigator.clipboard.writeText(exportText(o))']);
       return true;
-    } catch (e) {
-      warn('logs', 'clipboard', 'не удалось скопировать', ['navigator.clipboard.writeText'], e);
-      return false;
-    }
+    } catch (e) { warn('logs', 'clipboard', 'не удалось скопировать', ['navigator.clipboard.writeText'], e); return false; }
   }
 
   // ---------------------------------------------------------------- очистка/лимиты
@@ -528,13 +433,10 @@
 
   // ---------------------------------------------------------------- перехват console
   const orig = {
-    log: console.log.bind(console),
-    info: console.info.bind(console),
+    log: console.log.bind(console), info: console.info.bind(console),
     debug: (console.debug || console.log).bind(console),
-    warn: console.warn.bind(console),
-    error: console.error.bind(console)
+    warn: console.warn.bind(console), error: console.error.bind(console)
   };
-
   function argsToText(args) {
     return Array.prototype.map.call(args, a => {
       if (a instanceof Error) return a.message;
@@ -542,7 +444,6 @@
       return String(a);
     }).join(' ');
   }
-
   function hookConsole() {
     console.log = function () {
       if (MIRROR_CONSOLE) orig.log.apply(null, arguments);
@@ -558,59 +459,27 @@
     };
     console.warn = function () {
       if (MIRROR_CONSOLE) orig.warn.apply(null, arguments);
-      try {
-        const a = Array.prototype.slice.call(arguments);
-        write({ name: 'console', action: 'warn', level: 'warn', message: argsToText(a), error: a.find(x => x instanceof Error) });
-      } catch (e) {}
+      try { const a = Array.prototype.slice.call(arguments); write({ name: 'console', action: 'warn', level: 'warn', message: argsToText(a), error: a.find(x => x instanceof Error) }); } catch (e) {}
     };
     console.error = function () {
       if (MIRROR_CONSOLE) orig.error.apply(null, arguments);
-      try {
-        const a = Array.prototype.slice.call(arguments);
-        write({ name: 'console', action: 'error', level: 'error', message: argsToText(a), error: a.find(x => x instanceof Error) });
-      } catch (e) {}
+      try { const a = Array.prototype.slice.call(arguments); write({ name: 'console', action: 'error', level: 'error', message: argsToText(a), error: a.find(x => x instanceof Error) }); } catch (e) {}
     };
   }
 
-  // ---------------------------------------------------------------- перехват ошибок webview
+  // ---------------------------------------------------------------- перехват ошибок
   function hookErrors() {
     window.addEventListener('error', (ev) => {
-      try {
-        write({
-          name: 'webview', action: 'error', level: 'error',
-          message: ev.message || 'runtime error',
-          code: [(ev.filename || '?') + ':' + (ev.lineno || 0) + ':' + (ev.colno || 0)],
-          error: ev.error,
-          data: { breadcrumbs: breadcrumbs(8) }
-        });
-      } catch (e) {}
+      try { write({ name: 'webview', action: 'error', level: 'error', message: ev.message || 'runtime error', code: [(ev.filename || '?') + ':' + (ev.lineno || 0) + ':' + (ev.colno || 0)], error: ev.error, data: { breadcrumbs: breadcrumbs(8) } }); } catch (e) {}
     }, true);
-
     window.addEventListener('unhandledrejection', (ev) => {
-      try {
-        const r = ev.reason;
-        write({
-          name: 'webview', action: 'unhandledrejection', level: 'error',
-          message: (r && (r.message || String(r))) || 'unhandled promise rejection',
-          error: r instanceof Error ? r : null,
-          data: { breadcrumbs: breadcrumbs(8) }
-        });
-      } catch (e) {}
+      try { const r = ev.reason; write({ name: 'webview', action: 'unhandledrejection', level: 'error', message: (r && (r.message || String(r))) || 'unhandled promise rejection', error: r instanceof Error ? r : null, data: { breadcrumbs: breadcrumbs(8) } }); } catch (e) {}
     });
-
-    window.addEventListener('rejectionhandled', (ev) => {
+    window.addEventListener('rejectionhandled', () => {
       try { write({ name: 'webview', action: 'rejectionhandled', level: 'warn', message: 'promise rejection обработан позже' }); } catch (e) {}
     });
-
     document.addEventListener('securitypolicyviolation', (ev) => {
-      try {
-        write({
-          name: 'webview', action: 'csp-violation', level: 'error',
-          message: ev.violatedDirective + ' заблокировал ' + ev.blockedURI,
-          code: [ev.sourceFile + ':' + ev.lineNumber],
-          data: { directive: ev.effectiveDirective, disposition: ev.disposition }
-        });
-      } catch (e) {}
+      try { write({ name: 'webview', action: 'csp-violation', level: 'error', message: ev.violatedDirective + ' заблокировал ' + ev.blockedURI, code: [ev.sourceFile + ':' + ev.lineNumber], data: { directive: ev.effectiveDirective, disposition: ev.disposition } }); } catch (e) {}
     });
   }
 
@@ -624,11 +493,8 @@
       const t0 = performance.now();
       return native.apply(this, arguments).then(res => {
         const dt = Math.round(performance.now() - t0);
-        if (!res.ok) {
-          write({ name: 'net', action: 'fetch-status', level: 'warn', message: method + ' ' + url + ' → ' + res.status, code: ['fetch(' + url + ')'], data: { ms: dt, status: res.status } });
-        } else if (dt > 3000) {
-          write({ name: 'net', action: 'fetch-slow', level: 'warn', message: method + ' ' + url + ' занял ' + dt + ' мс', data: { ms: dt } });
-        }
+        if (!res.ok) write({ name: 'net', action: 'fetch-status', level: 'warn', message: method + ' ' + url + ' → ' + res.status, code: ['fetch(' + url + ')'], data: { ms: dt, status: res.status } });
+        else if (dt > 3000) write({ name: 'net', action: 'fetch-slow', level: 'warn', message: method + ' ' + url + ' занял ' + dt + ' мс', data: { ms: dt } });
         return res;
       }).catch(err => {
         const dt = Math.round(performance.now() - t0);
@@ -639,24 +505,17 @@
     wrapped.__wlogged = true;
     window.fetch = wrapped;
   }
-
   function hookXHR() {
     if (!window.XMLHttpRequest || XMLHttpRequest.prototype.__wlogged) return;
-    const P = XMLHttpRequest.prototype;
-    const open = P.open, send = P.send;
-    P.open = function (method, url) {
-      this.__wm = { method: method, url: url, t0: 0 };
-      return open.apply(this, arguments);
-    };
+    const P = XMLHttpRequest.prototype, open = P.open, send = P.send;
+    P.open = function (method, url) { this.__wm = { method, url, t0: 0 }; return open.apply(this, arguments); };
     P.send = function () {
       const meta = this.__wm;
       if (meta) {
         meta.t0 = performance.now();
         this.addEventListener('loadend', () => {
           const dt = Math.round(performance.now() - meta.t0);
-          if (this.status === 0 || this.status >= 400) {
-            write({ name: 'net', action: 'xhr-status', level: this.status === 0 ? 'error' : 'warn', message: meta.method + ' ' + meta.url + ' → ' + this.status, code: ['XMLHttpRequest.send()'], data: { ms: dt, status: this.status } });
-          }
+          if (this.status === 0 || this.status >= 400) write({ name: 'net', action: 'xhr-status', level: this.status === 0 ? 'error' : 'warn', message: meta.method + ' ' + meta.url + ' → ' + this.status, code: ['XMLHttpRequest.send()'], data: { ms: dt, status: this.status } });
         });
       }
       return send.apply(this, arguments);
@@ -681,39 +540,26 @@
     })());
   }
 
-  // ---------------------------------------------------------------- публичный API
+  // ---------------------------------------------------------------- API
   const API = {
-    // запись
     log, write, debug, info, warn, error, event, count,
     group, groupEnd, groupRun, mark, measure, time, timeEnd, breadcrumbs,
-    // выборки
     query, queryAsync, byName, byAction, errors, last, all,
     count: countMem, stats,
-    // экспорт
     formatLine, exportText, exportTextAsync, exportJSON, exportJSONAsync, download,
     saveAs, saveAsAsync, saveErrors, saveJSON, saveJSONAsync, copyToClipboard,
-    // хранилище
     clearMem, clearDB, clearAll, setLimits, getLimits, flush, subscribe, unsubscribe,
-    // сервис
     sessionId: SESSION_ID,
     device: deviceInfo,
     stamp: stampMs,
     hooks: { console: hookConsole, errors: hookErrors, fetch: hookFetch, xhr: hookXHR, lifecycle: hookLifecycle }
   };
-
   API.counter = count;
   API.count = countMem;
-
   window.WLogs = API;
 
-  // ---------------------------------------------------------------- старт
   API.ready = openDB().then((ok) => {
-    hookConsole();
-    hookErrors();
-    hookFetch();
-    hookXHR();
-    hookLifecycle();
-
+    hookConsole(); hookErrors(); hookFetch(); hookXHR(); hookLifecycle();
     const d = deviceInfo();
     write({
       name: 'logs', action: 'init', level: 'info',
@@ -724,9 +570,6 @@
     return ok;
   });
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => { API.ready.catch(() => {}); });
-  } else {
-    API.ready.catch(() => {});
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => API.ready.catch(() => {}));
+  else API.ready.catch(() => {});
 })();

@@ -3,10 +3,12 @@
 // БЛОК ЛОГОВ Woland's Mansion
 // ----------------------------------------------------------------------------
 // Хранение: кольцевой буфер в памяти (MAX_MEM) + IndexedDB 'woland_logs'.
-// Формат записи: [DD.MM.YYYY HH:MM:SS.mmm][name][action][level] message
-//                | code: <строки действия> | err: <ошибка webview>
-// Каждая запись содержит: название блока, действие(причину), сообщение,
-// строки кода действия, ошибку webview (если есть), дату/время, сессию, устройство.
+// ★ История НЕ удаляется между сессиями: MAX_DB = 500000.
+// ★ console.log НЕ зеркалируется (MIRROR_CONSOLE = false) — в логи идут только
+//   явные WLogs.* вызовы. Это главная причина, почему раньше история «пропадала»:
+//   console.log забивал БД за одну сессию, pruneDB() удалял старые записи.
+// ★ Экспорт «вся история» работает через IndexedDB (dbQuery), а не через
+//   память — поэтому можно сохранить все сессии, а не только последние 3000.
 // Публичный API: window.WLogs
 // ============================================================================
 (function () {
@@ -22,10 +24,10 @@
   const IDX_ACTION = 'action';
   const IDX_SESS   = 'session';
 
-  let MAX_MEM = 3000;      // записей в памяти
-  let MAX_DB  = 40000;     // записей в IndexedDB
-  let PRUNE_EVERY = 250;   // как часто проверять переполнение БД
-  let MIRROR_CONSOLE = true;
+  let MAX_MEM = 3000;        // записей в памяти (для UI/быстрого query)
+  let MAX_DB  = 500000;      // записей в IndexedDB (история навсегда)
+  let PRUNE_EVERY = 5000;    // реже проверять переполнение
+  let MIRROR_CONSOLE = false; // НЕ зеркалировать console.log в логи
 
   const LEVELS = ['debug', 'info', 'warn', 'error'];
 
@@ -195,6 +197,8 @@
     } catch (e) {}
   }
 
+  // ★ dbQuery теперь отдаёт ВСЕ записи (без limit по умолчанию), чтобы экспорт
+  //   «вся история» работал по IndexedDB, а не только по памяти.
   function dbQuery(opts) {
     return new Promise((resolve) => {
       const st = tx('readonly');
@@ -224,6 +228,7 @@
             if (ok && opts.search && (r.message || '').indexOf(opts.search) < 0) ok = false;
           }
           if (ok) out.push(r);
+          // limit только если явно задан (для «последние N»)
           if (opts && opts.limit && out.length >= opts.limit) { resolve(out); return; }
           c.continue();
         };
@@ -305,17 +310,14 @@
   const warn  = (n, a, m, c, e, d) => log(n, a, m, c, e, 'warn', d);
   const error = (n, a, m, c, e, d) => log(n, a, m, c, e, 'error', d);
 
-  // событие без имени блока (системное)
   const event = (action, message, data) => write({ name: 'system', action, message, level: 'info', data });
 
-  // счётчик действий (для аналитики в логах)
   function count(key) {
     const n = (counters.get(key) || 0) + 1;
     counters.set(key, n);
     return n;
   }
 
-  // группы (вложенный контекст)
   function group(label) { groups.push(safeStr(label, 60)); return label; }
   function groupEnd() { return groups.pop(); }
   function groupRun(label, fn) {
@@ -323,7 +325,6 @@
     try { return fn(); } finally { groupEnd(); }
   }
 
-  // метки и замеры времени
   function mark(label) { marks.set(label, performance.now()); return label; }
   function measure(label, fromMark) {
     const a = marks.get(fromMark || label);
@@ -342,7 +343,6 @@
     return dt;
   }
 
-  // «хлебные крошки» — последние N действий для контекста ошибки
   function breadcrumbs(n) {
     const k = n || 12;
     return mem.slice(-k).map(r => r.datems + ' ' + r.name + '.' + r.action + ' ' + r.message);
@@ -429,13 +429,20 @@
     return header(rows, o) + '\n' + rows.map(formatLine).join('\n');
   }
 
+  // ★ Экспорт ЧЕРЕЗ IndexedDB — сохраняет всю историю, а не только память.
   async function exportTextAsync(o) {
-    const rows = await queryAsync(o);
+    const rows = await dbQuery(o);
     return header(rows, o) + '\n' + rows.map(formatLine).join('\n');
   }
 
   function exportJSON(o) {
     const rows = queryMem(o);
+    return JSON.stringify({ session: SESSION_ID, generated: Date.now(), device: deviceInfo(), count: rows.length, rows: rows }, null, 2);
+  }
+
+  // ★ JSON-экспорт всей истории через IndexedDB
+  async function exportJSONAsync(o) {
+    const rows = await dbQuery(o);
     return JSON.stringify({ session: SESSION_ID, generated: Date.now(), device: deviceInfo(), count: rows.length, rows: rows }, null, 2);
   }
 
@@ -455,12 +462,14 @@
     } catch (e) { return false; }
   }
 
+  // Синхронный saveAs — только память (для «текущая сессия» достаточно)
   function saveAs(o, filename) {
     const ok = download(filename || 'wm.logs.txt', exportText(o));
     info('logs', 'save-as', (filename || 'wm.logs.txt') + ': ' + (ok ? 'ok' : 'fail'), ['exportText(opts)', 'download(filename, text)']);
     return ok;
   }
 
+  // Асинхронный saveAsAsync — через IndexedDB (вся история)
   async function saveAsAsync(o, filename) {
     const text = await exportTextAsync(o);
     const ok = download(filename || 'wm.logs.txt', text);
@@ -469,9 +478,17 @@
   }
 
   function saveErrors(filename) { return saveAs({ errorsOnly: true }, filename || 'wm.errors.txt'); }
+
   function saveJSON(o, filename) {
     const ok = download(filename || 'wm.logs.json', exportJSON(o), 'application/json');
     info('logs', 'save-json', (filename || 'wm.logs.json') + ': ' + (ok ? 'ok' : 'fail'), ['exportJSON(opts)']);
+    return ok;
+  }
+
+  async function saveJSONAsync(o, filename) {
+    const text = await exportJSONAsync(o);
+    const ok = download(filename || 'wm.logs.json', text, 'application/json');
+    info('logs', 'save-json-async', (filename || 'wm.logs.json') + ': ' + (ok ? 'ok' : 'fail'), ['exportJSONAsync(opts)']);
     return ok;
   }
 
@@ -497,7 +514,7 @@
   function setLimits(o) {
     o = o || {};
     if (o.maxMem) MAX_MEM = Math.max(100, Math.min(50000, o.maxMem | 0));
-    if (o.maxDb)  MAX_DB  = Math.max(500, Math.min(500000, o.maxDb | 0));
+    if (o.maxDb)  MAX_DB  = Math.max(500, Math.min(2000000, o.maxDb | 0));
     if (o.pruneEvery) PRUNE_EVERY = Math.max(50, o.pruneEvery | 0);
     if (typeof o.mirrorConsole === 'boolean') MIRROR_CONSOLE = o.mirrorConsole;
     if (mem.length > MAX_MEM) mem.splice(0, mem.length - MAX_MEM);
@@ -673,8 +690,8 @@
     query, queryAsync, byName, byAction, errors, last, all,
     count: countMem, stats,
     // экспорт
-    formatLine, exportText, exportTextAsync, exportJSON, download,
-    saveAs, saveAsAsync, saveErrors, saveJSON, copyToClipboard,
+    formatLine, exportText, exportTextAsync, exportJSON, exportJSONAsync, download,
+    saveAs, saveAsAsync, saveErrors, saveJSON, saveJSONAsync, copyToClipboard,
     // хранилище
     clearMem, clearDB, clearAll, setLimits, getLimits, flush, subscribe, unsubscribe,
     // сервис
@@ -684,7 +701,6 @@
     hooks: { console: hookConsole, errors: hookErrors, fetch: hookFetch, xhr: hookXHR, lifecycle: hookLifecycle }
   };
 
-  // конфликт имён: count() как счётчик и count() как размер — разделяем
   API.counter = count;
   API.count = countMem;
 
@@ -701,7 +717,7 @@
     const d = deviceInfo();
     write({
       name: 'logs', action: 'init', level: 'info',
-      message: 'блок логов запущен (IndexedDB=' + (ok ? 'ok' : 'нет') + ', память=' + MAX_MEM + ')',
+      message: 'блок логов запущен (IndexedDB=' + (ok ? 'ok' : 'нет') + ', память=' + MAX_MEM + ', БД=' + MAX_DB + ')',
       code: ['openDB()', 'hookConsole()', 'hookErrors()', 'hookFetch()', 'hookXHR()', 'hookLifecycle()'],
       data: { session: SESSION_ID, device: d }
     });

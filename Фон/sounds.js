@@ -1,10 +1,10 @@
 // Фон/sounds.js
 // Realitic Atmosphere — звуковой движок.
-// • Шины подключены НАПРЯМУЮ к ctx.destination (без компрессора).
-// • play() поднимает ctx из suspended перед каждым source.start().
-// • Множитель ползунка живёт ТОЛЬКО в шине (settings-manager). Треки volume=1.0.
-// • Нормализация: эффекты → -14 dBFS ±5%, музыка → gain=1 (шина).
-// • Логи: только ошибки.
+// ★ Шины подключены НАПРЯМУЮ к ctx.destination (без DynamicsCompressor).
+// ★ play() поднимает ctx из suspended перед каждым source.start().
+// ★ Множитель ползунка живёт ТОЛЬКО в шине (settings-manager). Треки volume=1.0.
+// Нормализация: эффекты → -14 dBFS ±5%, музыка → gain=1 (шина).
+// Логи: только ошибки.
 class SoundEngine {
     constructor() {
         this.ctx = null;
@@ -51,7 +51,7 @@ class SoundEngine {
 
         this.masterMusic = this.ctx.createGain();
         this.masterEffects = this.ctx.createGain();
-        // ★ ПРЯМОЕ подключение — без DynamicsCompressor ★
+        // ★ ПРЯМОЕ подключение — без компрессора ★
         this.masterMusic.connect(this.ctx.destination);
         this.masterEffects.connect(this.ctx.destination);
 
@@ -174,7 +174,7 @@ class SoundEngine {
         if (!this.ctx) this._createContext();
         if (!this.ctx) { this._err('load-fail', id + ': нет AudioContext', ['!this.ctx']); return; }
         const kind = (meta && meta.kind) || 'effects';
-        const flag = kind !== 'music'; // музыка → normalize=false, gain=1
+        const flag = kind !== 'music';
         try {
             let arrayBuffer;
             if (source instanceof Blob) arrayBuffer = await source.arrayBuffer();
@@ -189,7 +189,6 @@ class SoundEngine {
             if (this.normGain[normKey] === undefined) {
                 this.normGain[normKey] = this._normalize(id, buffer, flag);
             }
-            // также кэшируем противоположный флаг, чтобы play() не нормализовал на лету
             const otherKey = id + '|' + (flag ? '0' : '1');
             if (this.normGain[otherKey] === undefined) this.normGain[otherKey] = flag ? 1 : this.normGain[normKey];
         } catch (e) {
@@ -200,15 +199,7 @@ class SoundEngine {
 
     getNormGain(id, normalize) {
         const key = id + '|' + (normalize ? '1' : '0');
-        if (this.normGain[key] !== undefined) return this.normGain[key];
-        const buf = this.loadedBuffers[id];
-        if (!buf) return 1;
-        this.normGain[key] = this._normalize(id, buf, normalize);
-        return this.normGain[key];
-    }
-
-    getNormInfo(id, normalize) {
-        return this.normMeta[id + '|' + (normalize ? '1' : '0')] || null;
+        return this.normGain[key] != null ? this.normGain[key] : 1;
     }
 
     _dolbyParams(intensity) {

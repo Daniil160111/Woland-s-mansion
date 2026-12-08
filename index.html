@@ -443,8 +443,7 @@ function enterImmersive() {
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ: настоящие 3D-кубы, летящие к камере, вращение по 3 осям,
-//   замедление при ошибке (-40%), ускорение при усветлении (+50%)
+// ★ 3D ТУННЕЛЬ: НАСТОЯЩИЕ 3D-КУБЫ, ЛЕТЯЩИЕ ОТ КАМЕРЫ В ЦЕНТР (ВГЛУБЬ) ★
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -471,15 +470,14 @@ vec3 bloodify(vec3 c,float e){
 
 vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}
 
-// ★ НАСТОЯЩИЙ 3D-КУБ: 6 граней, вращение по 3 осям, Lambert-затенение
+// ★ НАСТОЯЩИЙ 3D-КУБ (6 граней, вращение по 3 осям, Lambert)
 vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
   vec2 p = (uv - ctr) / size;
-  if (abs(p.x) > 1.4 || abs(p.y) > 1.4) return vec3(0.0);
+  if (abs(p.x) > 1.35 || abs(p.y) > 1.35) return vec3(0.0);
 
   float cx = cos(rot.x), sx = sin(rot.x);
   float cy = cos(rot.y), sy = sin(rot.y);
   float cz = cos(rot.z), sz = sin(rot.z);
-
   mat3 Rx = mat3(1.0, 0.0, 0.0,  0.0, cx, -sx,  0.0, sx, cx);
   mat3 Ry = mat3(cy, 0.0, sy,   0.0, 1.0, 0.0,  -sy, 0.0, cy);
   mat3 Rz = mat3(cz, -sz, 0.0,  sz, cz, 0.0,    0.0, 0.0, 1.0);
@@ -490,8 +488,7 @@ vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
   float found = 0.0;
 
   for (int i = 0; i < 6; i++) {
-    vec3 n;
-    vec3 v0, v1, v2, v3;
+    vec3 n; vec3 v0, v1, v2, v3;
     if (i == 0) { n=vec3( 1.0,0.0,0.0); v0=vec3( 1,-1,-1); v1=vec3( 1, 1,-1); v2=vec3( 1, 1, 1); v3=vec3( 1,-1, 1); }
     else if (i==1) { n=vec3(-1.0,0.0,0.0); v0=vec3(-1,-1,-1); v1=vec3(-1,-1, 1); v2=vec3(-1, 1, 1); v3=vec3(-1, 1,-1); }
     else if (i==2) { n=vec3(0.0, 1.0,0.0); v0=vec3(-1, 1,-1); v1=vec3(-1, 1, 1); v2=vec3( 1, 1, 1); v3=vec3( 1, 1,-1); }
@@ -501,7 +498,6 @@ vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
 
     vec3 rn = R * n;
     vec3 rv0 = R * v0, rv1 = R * v1, rv2 = R * v2, rv3 = R * v3;
-
     if (rn.z < -0.05) continue;
 
     vec2 s0 = rv0.xy, s1 = rv1.xy, s2 = rv2.xy, s3 = rv3.xy;
@@ -528,7 +524,6 @@ vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
       found = 1.0;
     }
   }
-
   return bestCol * found * fade;
 }
 
@@ -548,6 +543,7 @@ void main(){
   float rr=max(r,0.0009);
   float depth=0.26/rr;
 
+  // ==================== ФОН: ЗЕЛЁНЫЙ ТУННЕЛЬ ====================
   float star=1.0+0.22*sin((ang+depth*0.55)*6.0);
   float dmod=depth*star;
   float phase=fract(dmod*1.15-t*0.75);
@@ -567,28 +563,35 @@ void main(){
   col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
   col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
 
-  // ★ 10 КУБОВ, ЛЕТЯЩИХ К КАМЕРЕ (z=0 далеко → z=1 близко) ★
+  // ==================== 10 КУБОВ: ЛЕТЯТ ОТ КАМЕРЫ В ЦЕНТР ====================
+  // z=0 — только что появился (у краев)
+  // z=1 — долетел до центра (исчез)
   for(int i=0;i<10;i++){
     float fi=float(i);
     float sd=fi*7.13+1.7;
     float sp=0.22+h11(sd)*0.18;
     float z=fract(t*sp*u_speed+h11(sd+3.1));
 
-    // размер РАСТЁТ к камере
-    float size = 0.06 + z*z*0.55;
+    // Размер: у краев большой, к центру уменьшается
+    float size = 0.025 + (1.0 - z)*(1.0 - z)*0.10;
 
-    // позиция: круговое движение + перспектива
-    float aa2=h11(sd+5.5)*6.2831+t*(0.09+h11(sd+9.0)*0.14)*u_speed;
-    float rad3=0.16+h11(sd+11.0)*0.34;
-    vec2 cp = vec2(cos(aa2), sin(aa2)) * rad3 * (0.3 + z*1.5);
+    // Орбита: у каждого свой радиус (0.4..0.9) и своя фаза
+    float ang2=h11(sd+5.5)*6.2831 + t*(0.10+h11(sd+9.0)*0.12)*u_speed;
+    float rad2 = 0.40 + h11(sd+11.0)*0.50;
+    // Позиция: к центру (z=1) прижимается к 0, у краев (z=0) — на орбите
+    vec2 cp = vec2(cos(ang2), sin(ang2)) * rad2 * (1.0 - z*0.85);
 
-    if (length(uv-cp) > size*2.2) continue;
+    // Разная Z-глубина для каждого (визуально не слипаются)
+    float zPlane = 0.3 + h11(sd+27.0)*0.7;
+    float drawScale = size * (0.6 + zPlane*0.6);
 
-    // вращение по 3 осям
+    if (length(uv-cp) > drawScale*2.0) continue;
+
+    // Вращение по 3 осям (разные фазы)
     vec3 rot = vec3(
-      t*(0.4+h11(sd+13.0)*0.8)*u_speed,
-      t*(0.3+h11(sd+19.0)*0.6)*u_speed,
-      t*(0.2+h11(sd+23.0)*0.5)*u_speed
+      t*(0.4+h11(sd+13.0)*0.8)*u_speed + fi*1.7,
+      t*(0.3+h11(sd+19.0)*0.6)*u_speed + fi*2.3,
+      t*(0.2+h11(sd+23.0)*0.5)*u_speed + fi*0.9
     );
 
     vec3 cc;
@@ -601,25 +604,27 @@ void main(){
     else if(pk<0.94) cc=vec3(0.56,0.36,0.18);
     else             cc=vec3(0.30,0.70,0.86);
 
-    float fade = smoothstep(0.0, 0.08, z) * smoothstep(1.0, 0.92, z);
+    // Fade: появляется у края (z~0), исчезает в центре (z~0.95)
+    float fade = smoothstep(0.0, 0.08, z) * smoothstep(0.95, 0.88, z);
 
-    vec3 cube = drawCube3D(uv, cp, size, rot, cc, fade);
+    vec3 cube = drawCube3D(uv, cp, drawScale, rot, cc, fade);
     float lum = max(max(cube.r, cube.g), cube.b);
     col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
   }
 
-  // 6 белых рамок
+  // ==================== 6 БЕЛЫХ РАМОК ====================
   for(int j=0;j<6;j++){
     float fj=float(j);
     float sd=fj*13.77+4.2;
     float z=fract(t*(0.19+h11(sd)*0.15)*u_speed+h11(sd+2.0));
     float aa2=h11(sd+4.0)*6.2831+t*0.07*u_speed;
-    float persp=z*z*1.35+0.08;
-    vec2 cp=vec2(cos(aa2),sin(aa2))*(0.20+h11(sd+6.0)*0.30)*persp;
-    float s=0.022+z*z*0.105;
-    if(length(uv-cp)>s*1.8)continue;
-    float f=frameBox(uv,cp,s,s*0.22,t*0.3+fj);
-    float fade=smoothstep(0.0,0.11,z)*smoothstep(1.0,0.86,z);
+    // Размер: у края большая, в центре маленькая
+    float size = 0.018 + (1.0 - z)*(1.0 - z)*0.06;
+    // Позиция: от края к центру
+    vec2 cp=vec2(cos(aa2),sin(aa2))*(0.25+h11(sd+6.0)*0.30)*(1.0 - z*0.85);
+    if(length(uv-cp)>size*1.8)continue;
+    float f=frameBox(uv,cp,size,size*0.22,t*0.3+fj);
+    float fade=smoothstep(0.0,0.11,z)*smoothstep(0.95,0.88,z);
     col+=vec3(0.96,1.0,0.98)*f*fade*0.95;
   }
 
@@ -683,13 +688,11 @@ function createTunnel(canvasId) {
     },
     setError(on) {
       this.errFrom = this.errCurrent; this.errTarget = on ? 1 : 0; this.errStart = performance.now();
-      // ★ при ошибке анимации замедляются на 40% (speed → 0.6)
       this.speedFrom = this.speedCurrent;
       this.speedTarget = on ? 0.6 : 1.0;
       this.speedStart = performance.now();
       L('tunnel-error', 'покраснение → ' + this.errTarget + ', speed → ' + this.speedTarget + ' за 1.5с', ['errTarget', 'speedTarget']);
     },
-    // ★ ускорение на 50% (speed → 1.5) при «усветлении» экрана
     boost() {
       this.speedFrom = this.speedCurrent;
       this.speedTarget = 1.5;
@@ -703,14 +706,12 @@ function createTunnel(canvasId) {
       if (dt < 6) return;
       this.resize();
 
-      // покраснение (ошибка)
       if (this.errCurrent !== this.errTarget) {
         const k = Math.min(1, (now - this.errStart) / 1500), e = k * k * (3 - 2 * k);
         this.errCurrent = this.errFrom + (this.errTarget - this.errFrom) * e;
         if (k >= 1) this.errCurrent = this.errTarget;
       }
 
-      // скорость: плавный переход к speedTarget
       if (this.speedCurrent !== this.speedTarget) {
         const k = Math.min(1, (now - this.speedStart) / 1500), e = k * k * (3 - 2 * k);
         this.speedCurrent = this.speedFrom + (this.speedTarget - this.speedFrom) * e;

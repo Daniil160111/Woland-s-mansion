@@ -443,10 +443,7 @@ function enterImmersive() {
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ: ПУТЬ ОБЪЕКТОВ ОТ −20 м (ЗА КАМЕРОЙ) ДО +20 м (ГЛУБИНА ЦЕНТРА) ★
-// Объекты рождаются ЗА камерой → появление НЕ ВИДНО. Пролетают мимо камеры,
-// растут, уходят за края экрана и одновременно тянутся к центру, где тают.
-// Ошибка = только замедление + покраснение. Засветление = только ускорение.
+// ★ 3D ТУННЕЛЬ: КУБЫ ПОЯВЛЯЮТСЯ ВДАЛИ И ЛЕТЯТ К КАМЕРЕ (МИМО НЕЁ) ★
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -473,7 +470,7 @@ vec3 bloodify(vec3 c,float e){
 
 vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}
 
-// ★ НАСТОЯЩИЙ 3D-КУБ (6 граней, вращение по 3 осям, Lambert)
+// ★ ИДЕАЛЬНЫЙ 3D КУБ (6 граней)
 vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
   vec2 p = (uv - ctr) / size;
   if (abs(p.x) > 1.35 || abs(p.y) > 1.35) return vec3(0.0);
@@ -507,7 +504,7 @@ vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
 
     float d1 = sign((s1.x-s0.x)*(p.y-s0.y) - (s1.y-s0.y)*(p.x-s0.x));
     float d2 = sign((s2.x-s1.x)*(p.y-s1.y) - (s2.y-s1.y)*(p.x-s1.x));
-    float d3 = sign((s0.x-s2.x)*(p.y-s2.y) - (s0.y-s2.y)*(p.x-s0.x));
+    float d3 = sign((s0.x-s2.x)*(p.y-s2.y) - (s0.y-s2.y)*(p.x-s2.x));
     float inside1 = (d1 == d2 && d2 == d3) ? 1.0 : 0.0;
 
     float e1 = sign((s2.x-s0.x)*(p.y-s0.y) - (s2.y-s0.y)*(p.x-s0.x));
@@ -546,7 +543,7 @@ void main(){
   float rr=max(r,0.0009);
   float depth=0.26/rr;
 
-  // ==================== ФОН: ЗЕЛЁНЫЙ ТУННЕЛЬ ====================
+  // ЗЕЛЁНЫЙ ТУННЕЛЬ
   float star=1.0+0.22*sin((ang+depth*0.55)*6.0);
   float dmod=depth*star;
   float phase=fract(dmod*1.15-t*0.75);
@@ -566,46 +563,44 @@ void main(){
   col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
   col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
 
-  // ==================== 10 КУБОВ: ПУТЬ −20 м … +20 м ====================
-  // zM = −20 → рождение ЗА камерой (невидимо, появление не заметно)
-  // zM =   0 → пролёт мимо камеры (максимальный размер, уходит за края)
-  // zM = +20 → растворение в светящемся центре
+  // ==================== КУБЫ ====================
+  // Летят из глубины (z=1) к камере (z=0) и уходят за неё (z<0)
+  // Жизненный цикл: z от 1.0 до -0.2
   for(int i=0;i<10;i++){
     float fi=float(i);
     float sd=fi*7.13+1.7;
-    float sp=0.045+h11(sd)*0.035;                 // полный путь 40 м ≈ 13–22 с
-    float prog=fract(t*sp*u_speed+h11(sd+3.1));   // 0..1 по всему пути
-    float zM=-20.0+prog*40.0;                     // метры: −20 … +20
+    
+    // Скорость полёта (разная для каждого куба)
+    float sp = (0.15 + h11(sd)*0.10) * u_speed;
+    
+    // z: 1.0 (далеко) -> 0.0 (у камеры) -> -0.2 (за камерой)
+    // Используем 1.2 чтобы кубы успевали пролететь мимо
+    float z = fract(t * sp + h11(sd+3.1)) * 1.4 - 0.2;
+    
+    // Пропускаем кубы, которые уже за камерой
+    if (z < -0.05) continue;
 
-    // Перспектива: расстояние от камеры (объект за камерой тоже рисуется,
-    // пока он ещё не виден — так рождение полностью скрыто)
-    float dist=max(2.6-zM*0.11,0.55);             // 4.8 м (рождение) → 0.55 м (центр)
+    // ★ РАЗМЕР: куб растёт при приближении к камере
+    // При z=1 (далеко) — маленький, при z=0 (у камеры) — большой
+    // Формула: 1 / (z + 0.5) — гиперболическая перспектива
+    float persp = 1.0 / (z + 0.4);
+    float size = 0.02 * persp;
 
-    // Орбита вокруг оси туннеля, медленно вращается
-    float ang2=h11(sd+5.5)*6.2831+t*(0.10+h11(sd+9.0)*0.12)*u_speed;
-    float rad2=0.40+h11(sd+11.0)*0.50;            // радиус орбиты в метрах
-    vec2 orbit=vec2(cos(ang2),sin(ang2))*rad2;
+    // ★ ПОЗИЦИЯ: строго по радиусу от центра
+    // При z=1 (далеко) — близко к центру (маленький радиус)
+    // При z=0 (у камеры) — далеко от центра (большой радиус)
+    float curRad = 0.8 * (1.0 - z);  // при z=1 -> 0, при z=0 -> 0.8
+    float ang2 = h11(sd+5.5)*6.2831;  // фиксированный угол
+    vec2 cp = vec2(cos(ang2), sin(ang2)) * curRad;
 
-    // Проекция: близко к камере — огромные и за краями, далеко — мелкие у центра
-    vec2 cp=orbit/dist;
-    float size=(0.055+h11(sd+27.0)*0.035)/dist;
+    // Отсеиваем, если куб вне экрана (с запасом)
+    if (length(uv-cp) > size*2.5) continue;
 
-    // Рождение при zM=−20 происходит вне экрана (cp огромный) → не видно.
-    // additionally страхуем плавным входом на первых 10% пути.
-    float fadeIn=smoothstep(0.0,0.10,prog);
-    // Исчезновение ровно у центра на последних 12% пути (zM≈+15…+20)
-    float fadeOut=smoothstep(1.0,0.88,prog);
-    float fade=fadeIn*fadeOut;
-
-    // Отсечение: невидимые (далеко за кадром) кубы не считаем
-    if(length(uv-cp)>size*2.2+0.05)continue;
-    if(fade<0.004)continue;
-
-    // Вращение по 3 осям (разные фазы)
-    vec3 rot=vec3(
-      t*(0.4+h11(sd+13.0)*0.8)*u_speed+fi*1.7,
-      t*(0.3+h11(sd+19.0)*0.6)*u_speed+fi*2.3,
-      t*(0.2+h11(sd+23.0)*0.5)*u_speed+fi*0.9
+    // Вращение
+    vec3 rot = vec3(
+      t*(0.4+h11(sd+13.0)*0.8)*u_speed + fi*1.7,
+      t*(0.3+h11(sd+19.0)*0.6)*u_speed + fi*2.3,
+      t*(0.2+h11(sd+23.0)*0.5)*u_speed + fi*0.9
     );
 
     vec3 cc;
@@ -618,30 +613,38 @@ void main(){
     else if(pk<0.94) cc=vec3(0.56,0.36,0.18);
     else             cc=vec3(0.30,0.70,0.86);
 
-    vec3 cube=drawCube3D(uv,cp,size,rot,cc,fade);
-    float lum=max(max(cube.r,cube.g),cube.b);
-    col=mix(col,cube,clamp(lum*3.0,0.0,1.0));
+    // ★ FADE: появляется в дали (z~1) и исчезает за камерой (z~0)
+    // smoothstep(1.0, 0.9, z) — появляется на z=0.9..1.0
+    // smoothstep(-0.1, 0.05, z) — исчезает на z=0.0..-0.1
+    float fade = smoothstep(1.0, 0.92, z) * smoothstep(-0.05, 0.02, z);
+
+    // ★ КУБ ПРОПАДАЕТ, КОГДА ЕГО РАЗМЕР < 1 ПИКСЕЛЯ
+    // Если size*1.5 < (1.0 / u_res.y) — куб слишком мал
+    if (size * 1.5 < 1.0 / u_res.y) continue;
+
+    vec3 cube = drawCube3D(uv, cp, size, rot, cc, fade);
+    float lum = max(max(cube.r, cube.g), cube.b);
+    col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
   }
 
-  // ==================== 6 БЕЛЫХ РАМОК: ТОТ ЖЕ ПУТЬ −20 … +20 ====================
+  // 6 белых рамок
   for(int j=0;j<6;j++){
     float fj=float(j);
     float sd=fj*13.77+4.2;
-    float sp=0.040+h11(sd)*0.030;
-    float prog=fract(t*sp*u_speed+h11(sd+2.0));
-    float zM=-20.0+prog*40.0;
-    float dist=max(2.6-zM*0.11,0.55);
+    float sp = (0.12 + h11(sd)*0.08) * u_speed;
+    float z = fract(t * sp + h11(sd+2.0)) * 1.4 - 0.2;
+    if (z < -0.05) continue;
 
-    float aa2=h11(sd+4.0)*6.2831+t*0.07*u_speed;
-    float rad2=0.25+h11(sd+6.0)*0.30;
-    vec2 cp=vec2(cos(aa2),sin(aa2))*rad2/dist;
-    float size=0.030/dist;
-
-    float fade=smoothstep(0.0,0.10,prog)*smoothstep(1.0,0.88,prog);
-    if(length(uv-cp)>size*2.0+0.05)continue;
-    if(fade<0.004)continue;
+    float persp = 1.0 / (z + 0.4);
+    float size = 0.01 * persp;
+    float curRad = 0.8 * (1.0 - z);
+    float aa2 = h11(sd+4.0)*6.2831;
+    vec2 cp = vec2(cos(aa2), sin(aa2)) * curRad;
+    if (length(uv-cp) > size*2.0) continue;
+    if (size * 1.5 < 1.0 / u_res.y) continue;
 
     float f=frameBox(uv,cp,size,size*0.22,t*0.3+fj);
+    float fade = smoothstep(1.0, 0.92, z) * smoothstep(-0.05, 0.02, z);
     col+=vec3(0.96,1.0,0.98)*f*fade*0.95;
   }
 
@@ -690,9 +693,6 @@ function createTunnel(canvasId) {
 
   return {
     running: false, raf: null, t0: performance.now(), lastFrame: 0,
-    // ★ время анимации накапливается с учётом скорости — при смене speed
-    // ничего не прыгает, объекты просто плавно замедляются/ускоряются
-    animTime: 0,
     errTarget: 0, errCurrent: 0, errStart: 0, errFrom: 0,
     speedCurrent: 1.0, speedTarget: 1.0, speedStart: 0, speedFrom: 1.0,
     resize() {
@@ -738,11 +738,8 @@ function createTunnel(canvasId) {
         if (k >= 1) this.speedCurrent = this.speedTarget;
       }
 
-      // ★ интегрируем время: смена скорости НЕ телепортирует объекты
-      this.animTime += Math.min(dt, 100) / 1000;
-
       gl.useProgram(prog);
-      gl.uniform1f(uTime, this.animTime);
+      gl.uniform1f(uTime, (now - this.t0) / 1000);
       gl.uniform2f(uRes, canvas.width, canvas.height);
       gl.uniform1f(uErr, this.errCurrent);
       gl.uniform1f(uSpeed, this.speedCurrent);
@@ -750,9 +747,9 @@ function createTunnel(canvasId) {
     },
     start() {
       if (this.running) return;
-      this.running = true; this.t0 = performance.now(); this.lastFrame = 0; this.animTime = 0;
+      this.running = true; this.t0 = performance.now(); this.lastFrame = 0;
       this.resize(); this.raf = requestAnimationFrame(this.frame.bind(this));
-      L('tunnel-start', '3D-туннель запущен (путь −20…+20 м, 480p)', ['requestAnimationFrame(frame)', 'gl.drawArrays(TRIANGLES)']);
+      L('tunnel-start', '3D-туннель запущен (6-гранные кубы, 480p)', ['requestAnimationFrame(frame)', 'gl.drawArrays(TRIANGLES)']);
     },
     stop() {
       this.running = false; if (this.raf) cancelAnimationFrame(this.raf); this.raf = null;
@@ -1387,7 +1384,7 @@ $('disclaimer-screen').addEventListener('click', async () => {
     if (LOAD_FAILED) { L('boot-halted', 'загрузка остановлена из-за ошибки', ['LOAD_FAILED === true'], null, 'error'); return; }
 
     stopLoadMusic(1000);
-    // ★ при засветлении — ТОЛЬКО ускорение (+50%), больше ничего не меняется
+    // ★ ускоряем анимацию на 50% по мере усветления экрана
     if (tunnel) tunnel.boost();
     const white = $('white-overlay');
     white.style.transition = 'opacity 1s cubic-bezier(.4,0,.2,1)';

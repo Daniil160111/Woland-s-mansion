@@ -1,541 +1,427 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#0a0616">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Woland's Mansion</title>
-
-<script src="./Фон/logs.js"></script>
-<script src="./Фон/Error.js"></script>
-<script src="./Фон/display.js"></script>
-
-<link rel="manifest" href="./manifest.json">
-<link rel="icon" href="./icon/icon.jpg" type="image/jpeg">
-<link rel="apple-touch-icon" href="./icon/icon.jpg">
-
-<style>
-@font-face{font-family:'WolandFont';src:url('./supermario286rusbylyajka.otf') format('opentype');font-display:swap;}
-*{box-sizing:border-box;margin:0;padding:0;font-family:'WolandFont','Courier New',monospace;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;}
-html,body{width:100%;height:100%;overflow:hidden;background:#050407;color:#fff;touch-action:none;}
-img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
-
-#toast{position:fixed;left:50%;bottom:calc(52px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(16px);z-index:9999;max-width:min(86vw,480px);background:rgba(42,42,46,.94);color:#f2f2f4;padding:13px 24px;border-radius:26px;font-size:14px;line-height:1.35;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.5);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s cubic-bezier(.4,0,.2,1),transform .25s cubic-bezier(.4,0,.2,1),visibility .25s;}
-#toast.show{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0);}
-
-.screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .5s cubic-bezier(.4,0,.2,1),visibility .5s;padding:20px;text-align:center;}
-.screen.active{opacity:1;visibility:visible;pointer-events:auto;}
-#screen-l1,#screen-l2{background:#000;padding:0;z-index:200;}
-.l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:0;transition:opacity 1.5s ease;}
-.l-image.visible{opacity:1;}
-
-#install-screen{background:radial-gradient(ellipse at center,#201020,#050407 75%);overflow-y:auto;justify-content:flex-start;padding-top:5vh;z-index:110;}
-.install-content{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;max-width:600px;margin:auto 0;gap:15px;}
-#install-screen>.install-content>img{width:min(80vw,400px);max-height:20vh;object-fit:contain;filter:drop-shadow(0 0 15px rgba(255,0,0,.5));}
-#install-screen p{color:#aaa;font-size:clamp(12px,1.8vh,16px);line-height:1.5;}
-.install-card{width:100%;padding:15px;border:1px solid #562323;border-radius:8px;background:rgba(255,255,255,.05);font-size:clamp(11px,1.6vh,14px);text-align:left;}
-.install-card strong{color:#ff7777;display:block;margin-bottom:4px;}
-.lang-switch{display:flex;gap:10px;margin-top:20px;justify-content:center;flex-wrap:wrap;}
-.lang-btn{background:transparent;color:#888;border:1px solid #333;padding:5px 10px;cursor:pointer;border-radius:5px;transition:all .4s ease;}
-.lang-btn.active{color:#fff;border-color:#f00;background:rgba(255,0,0,.2);}
-.btn{padding:12px 30px;font-size:16px;background:linear-gradient(135deg,#800000,#400000);color:#fff;border:2px solid #f00;border-radius:10px;cursor:pointer;box-shadow:0 0 15px rgba(255,0,0,.4);width:100%;max-width:300px;}
-#footer-credit{position:absolute;bottom:15px;width:100%;text-align:center;font-size:12px;color:#555;}
-#install-btn{display:none;}
-[data-i18n]{transition:opacity .25s ease;}
-
-#disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;}
-#disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease,transform .3s ease;}
-#disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
-@keyframes disc-in{0%{opacity:0;transform:scale(1.10);filter:blur(16px) brightness(2.2);}6%{opacity:.55;}8%{opacity:.12;}11%{opacity:.85;}13%{opacity:.3;}17%{opacity:1;transform:scale(1.03);filter:blur(0) brightness(1.15);}60%{transform:scale(1.008);filter:blur(0) brightness(1);}100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1);}}
-#disclaimer-screen.glitch-on #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both,disc-glitch 0.4s steps(3) infinite;filter:contrast(1.1) saturate(1.2);}
-@keyframes disc-glitch{0%,100%{transform:translate(0,0);filter:contrast(1.1) saturate(1.2) hue-rotate(0deg);}25%{transform:translate(-2px,1px);filter:contrast(1.3) saturate(1.4) hue-rotate(-5deg);}50%{transform:translate(2px,-1px);filter:contrast(1.1) saturate(1.2) hue-rotate(5deg);}75%{transform:translate(-1px,-2px);filter:contrast(1.2) saturate(1.3) hue-rotate(-3deg);}}
-#disclaimer-screen.glitch-on::before{content:'';position:absolute;inset:0;z-index:2;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.08) 0 1px,transparent 1px 3px);opacity:.6;animation:disc-scanlines 0.15s steps(2) infinite;mix-blend-mode:overlay;}
-@keyframes disc-scanlines{0%{transform:translateY(0);}100%{transform:translateY(3px);}}
-#disclaimer-screen.glitch-on::after{content:'';position:absolute;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at center,transparent 30%,rgba(0,0,0,.6) 100%);animation:disc-vignette 2.4s ease both;}
-@keyframes disc-vignette{0%{opacity:0;}20%{opacity:.8;}100%{opacity:.6;}}
-.disc-scan{position:absolute;inset:0;pointer-events:none;opacity:.16;z-index:3;background:repeating-linear-gradient(0deg,rgba(255,255,255,.14) 0 1px,transparent 1px 3px);}
-#disclaimer-screen.active .disc-scan{animation:disc-scan 2.4s linear both;}
-@keyframes disc-scan{0%{transform:translateY(-3%);opacity:.3;}100%{transform:translateY(3%);opacity:.12;}}
-#disclaimer-screen.out #disclaimer-img{transition:filter .3s ease,transform .3s ease;filter:blur(6px) brightness(1.5);transform:scale(1.04);}
-#disclaimer-screen.out .disc-scan{opacity:0!important;transition:opacity .2s ease;}
-
-#pixel-canvas{position:fixed;inset:0;z-index:150;display:none;width:100%;height:100%;background:transparent;}
-#fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
-#white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;transition:opacity 1s cubic-bezier(.4,0,.2,1);}
-
-#loading-screen{background:#000;z-index:90;padding:0;overflow:hidden;opacity:0;transition:opacity .9s cubic-bezier(.4,0,.2,1);}
-#loading-screen.active{opacity:1;}
-#load-gl{position:absolute;inset:0;width:100%;height:100%;z-index:0;display:block;}
-#load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,.5) 0%,rgba(75,0,0,.72) 60%,rgba(28,0,0,.9) 100%);transition:opacity 1.5s cubic-bezier(.4,0,.2,1);}
-#loading-screen.err #load-redveil{opacity:1;}
-#load-status{position:absolute;bottom:22px;right:22px;z-index:3;text-align:right;font-size:13px;line-height:1.7;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.95);max-width:min(62vw,360px);}
-#load-line1,#load-line2{display:block;font-weight:bold;}
-#load-line3{display:none;color:#ff5555;font-weight:bold;}
-#load-retry-wrap{display:none;margin-top:10px;}
-#load-retry{background:rgba(120,0,0,.8);border:2px solid #ff3333;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:13px;font-weight:bold;letter-spacing:1px;transition:background .2s,transform .1s;pointer-events:auto;}
-#load-retry:hover{background:rgba(180,0,0,.9);}
-#load-retry:active{transform:scale(.96);}
-#loading-screen.err #load-line1,#loading-screen.err #load-line2{color:#ff6b6b;}
-#loading-screen.err #load-line3{display:block;}
-#loading-screen.err #load-retry-wrap{display:block;}
-
-#recovery-screen{background:rgba(5,4,7,.985);z-index:9500;justify-content:flex-start;padding:0;overflow:hidden;}
-.rec-head{width:100%;padding:calc(16px + env(safe-area-inset-top)) 20px 12px;background:linear-gradient(180deg,rgba(60,0,0,.6),transparent);border-bottom:1px solid #4a1515;flex-shrink:0;}
-.rec-title{font-size:19px;color:#ff7777;letter-spacing:3px;text-shadow:0 0 14px rgba(255,0,0,.6);}
-.rec-sub{font-size:11px;color:#8a7a7a;margin-top:4px;}
-.rec-body{flex:1;width:100%;overflow-y:auto;padding:14px 18px 24px;display:flex;flex-direction:column;gap:10px;align-items:center;scrollbar-width:thin;scrollbar-color:rgba(255,80,80,.35) transparent;}
-.rec-body::-webkit-scrollbar{width:6px;}
-.rec-body::-webkit-scrollbar-thumb{background:rgba(255,80,80,.35);border-radius:3px;}
-.rec-btn{width:min(94vw,520px);padding:13px 16px;font-size:13.5px;color:#fff;background:rgba(255,255,255,.045);border:1px solid #562323;border-radius:10px;cursor:pointer;text-align:left;transition:background .18s,border-color .18s,transform .1s;line-height:1.35;}
-.rec-btn:hover{background:rgba(255,40,40,.13);border-color:#f00;}
-.rec-btn:active{transform:scale(.985);}
-.rec-btn.danger{border-color:#8a2020;color:#ffb0b0;}
-.rec-btn.warn{border-color:#7a5a18;color:#ffd9a0;}
-.rec-btn.section{background:rgba(40,10,10,.55);border-color:#7a2a2a;color:#ffd0d0;font-size:12px;letter-spacing:1px;text-transform:uppercase;cursor:default;pointer-events:none;}
-.rec-panel{position:absolute;inset:0;background:rgba(5,4,7,.99);z-index:2;display:none;flex-direction:column;}
-.rec-panel.show{display:flex;}
-.rec-panel-head{padding:calc(14px + env(safe-area-inset-top)) 18px 14px;border-bottom:1px solid #4a1515;display:flex;align-items:center;gap:12px;flex-shrink:0;}
-.rec-back{background:none;border:1px solid #562323;color:#ffaaaa;padding:6px 14px;border-radius:8px;cursor:pointer;font-family:inherit;font-size:12px;}
-.rec-panel-title{font-size:15px;color:#ff9a9a;letter-spacing:1px;}
-.rec-panel-body{flex:1;overflow-y:auto;padding:12px 16px 24px;scrollbar-width:thin;scrollbar-color:rgba(255,80,80,.35) transparent;}
-.rec-panel-body::-webkit-scrollbar{width:6px;}
-.rec-panel-body::-webkit-scrollbar-thumb{background:rgba(255,80,80,.35);border-radius:3px;}
-.media-folder{margin-bottom:14px;}
-.media-folder-name{font-size:12px;color:#ff9a9a;letter-spacing:1px;padding:6px 0;border-bottom:1px solid #3a1414;margin-bottom:6px;}
-.media-row{display:flex;align-items:center;gap:8px;padding:5px 8px;font-size:11.5px;border-radius:6px;background:rgba(255,255,255,.02);margin-bottom:3px;}
-.media-row.ok{border-left:3px solid #2a8a3a;}
-.media-row.no{border-left:3px solid #8a2a2a;}
-.media-name{flex:1;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.media-size{color:#888;font-size:10.5px;min-width:62px;text-align:right;}
-.media-state{font-size:10px;min-width:52px;text-align:right;font-weight:bold;}
-.media-row.ok .media-state{color:#5ad06a;}
-.media-row.no .media-state{color:#ff6b6b;}
-.media-summary{font-size:12px;color:#aaa;padding:8px 0 12px;border-bottom:1px solid #3a1414;margin-bottom:10px;}
-.log-form{display:flex;flex-direction:column;gap:12px;max-width:520px;margin:0 auto;}
-.log-row{display:flex;gap:10px;flex-wrap:wrap;}
-.log-field{flex:1;min-width:140px;display:flex;flex-direction:column;gap:4px;}
-.log-field label{font-size:11px;color:#999;}
-.log-field input[type=date],.log-field input[type=time]{background:#150e18;border:1px solid #4a2020;color:#fff;padding:7px 9px;border-radius:7px;font-family:inherit;font-size:12px;}
-.log-info{font-size:11px;color:#888;text-align:center;padding:6px;}
-.log-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;}
-.log-actions button{flex:1;min-width:150px;padding:11px;background:rgba(255,40,40,.14);border:1px solid #a03030;color:#fff;border-radius:9px;cursor:pointer;font-family:inherit;font-size:12.5px;transition:background .18s;}
-.log-actions button:hover{background:rgba(255,40,40,.26);}
-.log-actions button:disabled{opacity:.5;cursor:wait;}
-
-#game-container{position:fixed;inset:0;z-index:10;display:none;}
-#game-container.active{display:block;}
-
-@media(prefers-reduced-motion:reduce){
-  #disclaimer-screen.active #disclaimer-img,.disc-scan{animation:none!important;}
-  #disclaimer-screen.active #disclaimer-img{opacity:1;transform:none;filter:none;}
-  #disclaimer-screen.glitch-on #disclaimer-img{animation:disc-in 2.4s both!important;}
-  #disclaimer-screen.glitch-on::before,#disclaimer-screen.glitch-on::after{animation:none!important;opacity:0;}
-}
-</style>
-</head>
-<body>
-
-<div id="toast" role="status"></div>
-
-<section id="screen-l1" class="screen"><img id="img-l1" class="l-image" src="./Текстуры/Меню/L1.jpg" alt="L1" onerror="this.style.display='none';"></section>
-<section id="screen-l2" class="screen"><img id="img-l2" class="l-image" src="./Текстуры/Меню/l2.jpg" alt="L2" onerror="this.style.display='none';"></section>
-
-<section id="install-screen" class="screen">
-  <div class="install-content">
-    <img src="./Текстуры/Меню/Название.jpg" alt="Woland's Mansion" onerror="this.hidden=true">
-    <p data-i18n="install_hint">Для комфортной игры на телефоне установите приложение.</p>
-    <div class="install-card"><strong>iPhone / iPad (Safari)</strong><span data-i18n="ios_text">Поделиться → На экран "Домой"</span></div>
-    <div class="install-card"><strong>Android (Chrome / Samsung)</strong><span data-i18n="android_text">Меню (⋮) → Установить приложение</span></div>
-    <button id="install-btn" class="btn" data-i18n="install_btn">Установить приложение</button>
-    <div class="lang-switch">
-      <button class="lang-btn active" data-lang="ru">RU</button><button class="lang-btn" data-lang="en">EN</button><button class="lang-btn" data-lang="fr">FR</button><button class="lang-btn" data-lang="es">ES</button><button class="lang-btn" data-lang="it">IT</button>
-    </div>
-  </div>
-  <div id="footer-credit">HTML Gaming 2026</div>
-</section>
-
-<section id="disclaimer-screen" class="screen">
-  <img id="disclaimer-img" src="./Текстуры/Меню/Дисклеймер.jpg" alt="Disclaimer" onerror="this.style.display='none';">
-  <div class="disc-scan"></div>
-</section>
-
-<canvas id="pixel-canvas"></canvas>
-
-<section id="loading-screen" class="screen">
-  <canvas id="load-gl"></canvas>
-  <div id="load-redveil"></div>
-  <div id="load-status">
-    <span id="load-line1">Проверка...</span>
-    <span id="load-line2"></span>
-    <span id="load-line3"></span>
-    <span id="load-retry-wrap"><button id="load-retry" type="button">Повторить</button></span>
-  </div>
-</section>
-
-<section id="recovery-screen" class="screen">
-  <div class="rec-head">
-    <div class="rec-title">ВОССТАНОВЛЕНИЕ</div>
-    <div class="rec-sub">Системное меню восстановления Woland's Mansion</div>
-  </div>
-  <div class="rec-body">
-    <button class="rec-btn" data-rec="restart-boot">🔄 Перезагрузиться на экран запуска</button>
-    <button class="rec-btn" data-rec="restart-recovery">🛠 Перезагрузиться в «Восстановительный режим»</button>
-    <button class="rec-btn" data-rec="check-media">🔍 Проверить медиа-данные</button>
-    <div class="rec-btn section">📥 Логи</div>
-    <button class="rec-btn" data-rec="save-logs-all">📥 Сохранить всю историю логов</button>
-    <button class="rec-btn" data-rec="save-logs-session">📄 Сохранить логи текущей сессии</button>
-    <button class="rec-btn" data-rec="save-logs-range">🕒 Сохранить логи с выбором времени</button>
-    <div class="rec-btn section">🧹 Очистка</div>
-    <button class="rec-btn danger" data-rec="wipe-all">☢ Очистить все данные (кэш, настройки, прогресс, логи)</button>
-    <button class="rec-btn warn" data-rec="wipe-media">🧹 Очистить кэш медиа (логи сохранятся)</button>
-    <button class="rec-btn warn" data-rec="wipe-saves">💾 Очистить сохранения (логи сохранятся)</button>
-  </div>
-  <div class="rec-panel" id="panel-media">
-    <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Проверка медиа-данных</div></div>
-    <div class="rec-panel-body" id="media-list"><div class="media-summary">Загрузка списка...</div></div>
-  </div>
-  <div class="rec-panel" id="panel-logs-all">
-    <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Вся история логов</div></div>
-    <div class="rec-panel-body"><div class="log-form"><div class="log-info" id="lg-all-count">Записей: —</div><div class="log-actions"><button id="lg-all-download">Всё (.txt)</button><button id="lg-all-download-json">Всё (.json)</button></div><div class="log-actions"><button id="lg-all-errors-download">Только ошибки (.txt)</button><button id="lg-all-errors-download-json">Только ошибки (.json)</button></div></div></div>
-  </div>
-  <div class="rec-panel" id="panel-logs-session">
-    <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Логи текущей сессии</div></div>
-    <div class="rec-panel-body"><div class="log-form"><div class="log-info" id="lg-session-count">Записей: —</div><div class="log-actions"><button id="lg-session-download">Всё (.txt)</button><button id="lg-session-download-json">Всё (.json)</button></div><div class="log-actions"><button id="lg-session-errors-download">Только ошибки (.txt)</button><button id="lg-session-errors-download-json">Только ошибки (.json)</button></div></div></div>
-  </div>
-  <div class="rec-panel" id="panel-logs-range">
-    <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Логи с выбором времени</div></div>
-    <div class="rec-panel-body"><div class="log-form"><div class="log-row"><div class="log-field"><label>От (дата)</label><input type="date" id="lg-range-from-date"></div><div class="log-field"><label>От (время)</label><input type="time" id="lg-range-from-time" value="00:00"></div></div><div class="log-row"><div class="log-field"><label>До (дата)</label><input type="date" id="lg-range-to-date"></div><div class="log-field"><label>До (время)</label><input type="time" id="lg-range-to-time" value="23:59"></div></div><div class="log-info" id="lg-range-count">Записей: —</div><div class="log-actions"><button id="lg-range-download">Всё (.txt)</button><button id="lg-range-download-json">Всё (.json)</button></div><div class="log-actions"><button id="lg-range-errors-download">Только ошибки (.txt)</button><button id="lg-range-errors-download-json">Только ошибки (.json)</button></div></div></div>
-  </div>
-</section>
-
-<div id="game-container"></div>
-<div id="fade-overlay"></div>
-<div id="white-overlay"></div>
-
-<script type="module">
-'use strict';
-const L=(a,m,c,e,lv)=>{try{if(!window.WLogs)return;(lv==='error'?WLogs.error:lv==='warn'?WLogs.warn:lv==='debug'?WLogs.debug:WLogs.info)('index',a,m,c,e);}catch(x){}};
-L('boot','запуск приложения',["'use strict'"]);
-const $=id=>document.getElementById(id);
-let toastTimer=null;
-function showToast(text,ms=1600){const t=$('toast');t.textContent=text;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),ms);}
-document.addEventListener('contextmenu',e=>e.preventDefault());
-document.addEventListener('dragstart',e=>e.preventDefault());
-document.addEventListener('selectstart',e=>e.preventDefault());
-if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(e=>L('sw-register','SW не зарегистрирован',["register('./sw.js')"],e,'warn'));
-
-const translations={ru:{install_hint:"Для комфортной игры на телефоне установите приложение.",ios_text:"Поделиться → На экран 'Домой'",android_text:"Меню (⋮) → Установить приложение",install_btn:"Установить приложение"},en:{install_hint:"For the best experience on mobile, install the app.",ios_text:"Share → Add to Home Screen",android_text:"Menu (⋮) → Install app",install_btn:"Install App"},fr:{install_hint:"Pour une meilleure expérience, installez l'application.",ios_text:"Partager → Sur l'écran d'accueil",android_text:"Menu (⋮) → Installer l'application",install_btn:"Installer l'App"},es:{install_hint:"Para una mejor experiencia, instala la aplicación.",ios_text:"Compartir → Añadir a pantalla de inicio",android_text:"Menú (⋮) → Instalar aplicación",install_btn:"Instalar App"},it:{install_hint:"Per un'esperienza migliore, installa l'app.",ios_text:"Condividi → Aggiungi alla schermata Home",android_text:"Menu (⋮) → Installa app",install_btn:"Installa App"}};
-let currentLang='ru';
-async function setLanguage(lang,force=false){if(currentLang===lang&&!force)return;currentLang=lang;document.querySelectorAll('.lang-btn').forEach(b=>b.classList.toggle('active',b.dataset.lang===lang));const els=document.querySelectorAll('[data-i18n]');els.forEach(el=>el.style.opacity='0');await new Promise(r=>setTimeout(r,250));els.forEach(el=>{const k=el.dataset.i18n;if(translations[lang][k])el.textContent=translations[lang][k];el.style.opacity='1';});}
-document.querySelectorAll('.lang-btn').forEach(b=>b.addEventListener('click',()=>setLanguage(b.dataset.lang)));
-function isPWA(){return matchMedia('(display-mode: standalone)').matches||matchMedia('(display-mode: fullscreen)').matches||navigator.standalone===true;}
-function isMobile(){return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.maxTouchPoints>0&&matchMedia('(pointer: coarse)').matches);}
-let deferredPrompt=null;
-window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('install-btn').style.display='inline-block';});
-$('install-btn').addEventListener('click',async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('install-btn').style.display='none';}});
-const activateScreen=id=>{document.querySelectorAll('.screen').forEach(el=>el.classList.remove('active'));if(id)$(id).classList.add('active');};
-
-const DEV_TAPS=7;let devTapCount=0,devTapTimer=null,FROZEN=false,recoveryReturnScreen='screen-l1';
-function freezeApp(){FROZEN=true;}
-function unfreezeApp(){FROZEN=false;}
-function pause(ms){return new Promise(resolve=>{let left=ms,last=performance.now();const step=()=>{const now=performance.now();if(!FROZEN)left-=(now-last);last=now;if(left<=0)resolve();else setTimeout(step,40);};step();});}
-function openRecovery(){freezeApp();const cur=document.querySelector('.screen.active');recoveryReturnScreen=cur?cur.id:'screen-l1';activateScreen('recovery-screen');closeAllPanels();showToast('Меню восстановления открыт!',2000);}
-function registerDevTap(){devTapCount++;clearTimeout(devTapTimer);devTapTimer=setTimeout(()=>{devTapCount=0;},1000);const left=DEV_TAPS-devTapCount;if(devTapCount>=3&&left>0)showToast('Осталось нажатий: '+left,1100);if(devTapCount>=DEV_TAPS){devTapCount=0;clearTimeout(devTapTimer);openRecovery();}}
-
-let SettingsModule=null;
-try{const mod=await import('./Фон/settings-manager.js');SettingsModule=mod.Settings;if(window.WDisplay){try{await WDisplay.ready;}catch(e){}}SettingsModule.init();}catch(e){L('settings-init','менеджер не загружен',["import('./Фон/settings-manager.js')"],e,'error');if(window.WError)WError.blockLoad('settings-manager.js',e);}
-await import('./Фон/sounds.js').catch(e=>L('sounds-import','звуковой движок не загружен',["import('./Фон/sounds.js')"],e,'error'));
-
-// ★ ПРЕДЗАГРУЗКА Загрузка.opus — БЕЗ suspend ★
-const LOAD_MUSIC_ID='menu_loading';
-const LOAD_MUSIC_PATH='./Звуки/Меню/Загрузка.opus';
-(async()=>{try{const eng=window.SoundsEngine;if(!eng)return;if(!eng.ctx)eng.init();if(!eng.loadedBuffers[LOAD_MUSIC_ID]){await eng.loadSound(LOAD_MUSIC_ID,LOAD_MUSIC_PATH);L('load-music-preload','Загрузка.opus предзагружена',['eng.loadSound(...)']);}}catch(e){L('load-music-preload','предзагрузка не удалась',['eng.loadSound(...)'],e,'debug');}})();
-
-function enterImmersive(){
-  // ★ КРИТИЧЕСКОЕ: unlock + init внутри user gesture ★
-  try{if(window.SoundsEngine){window.SoundsEngine.init();if(window.SoundsEngine.ctx&&window.SoundsEngine.ctx.state==='suspended')window.SoundsEngine.ctx.resume().catch(()=>{});}}catch(e){}
-  if(!isMobile()&&!isPWA())return;
-  try{const el=document.documentElement;const req=el.requestFullscreen||el.webkitRequestFullscreen;if(req&&!document.fullscreenElement)req.call(el,{navigationUI:'hide'}).catch(()=>{});}catch(e){}
-  try{screen.orientation?.lock?.('landscape').catch(()=>{});}catch(e){}
-}
-
+// Фон/display.js
 // ============================================================================
-// 3D ТУННЕЛЬ — настоящие 3D кубы с raymarching
+// ДИСПЛЕЙ / РЕНДЕР / КАДРОВЫЙ ЦИКЛ Woland's Mansion
+// ----------------------------------------------------------------------------
+// • Определяет возможности экрана: герцовка, dpr, размеры, соотношение сторон.
+// • Ограничивает настройки железом (нельзя выставить больше доступного).
+// • РЕАЛЬНЫЙ рендер-таргет: canvas.width/height = высота_рендера × авто-ширина.
+//   Меньше высота → меньше фрагментов → быстрее кадр. НЕ пикселизация.
+// • Единый кадровый цикл с FIXED-STEP аккумулятором (нет дрейфа шага) и
+//   аналитической пружиной — одинаковая плавность на 60/90/120/144/240 Гц.
+// • Мерцание (temporal dither) — микро-сглаживание, безопасное для глаз.
+//
+// ★ ЛОГИРОВАНИЕ: только ошибки/предупреждения + 4 одноразовых события.
+//   Никаких записей каждый кадр (это убивало IndexedDB и роняло FPS).
+//
+// Публичный API: window.WDisplay
 // ============================================================================
-const TUNNEL_VS=`attribute vec2 a_pos;varying vec2 v_uv;void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
-const TUNNEL_FS=`
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-varying vec2 v_uv;
-uniform float u_time;
-uniform vec2 u_res;
-uniform float u_err;
+(function () {
+  'use strict';
 
-float h11(float p){return fract(sin(p*127.1)*43758.5453);}
+  const HZ_LIST     = [25, 30, 45, 60, 90, 120, 144, 165, 240];
+  const HEIGHT_LIST = [500, 600, 720, 840, 980, 1080, 1440, 2160, 2880];
+  const ASPECTS = { '4:3': 4/3, '16:10': 16/10, '16:9': 16/9, '18:9': 18/9, '19.5:9': 19.5/9, '20:9': 20/9, '21:9': 21/9 };
+  const HZ_SAMPLE_FRAMES = 30;
+  const LAG_CLAMP        = 0.25;
+  const FPS_WINDOW_MS    = 500;
+  const FPS_LOG_GAP      = 5000;
+  const BUDGET_WARN_MS   = 32;
+  const BUDGET_WARN_GAP  = 15000;
+  const MAX_SUBSTEPS     = 4;
 
-vec3 rotAxis(vec3 p,vec3 axis,float a){float c=cos(a),s=sin(a);return p*c+cross(axis,p)*s+axis*dot(axis,p)*(1.0-c);}
-
-float sdBox(vec3 p,vec3 b){vec3 d=abs(p)-b;return length(max(d,0.0))+min(max(d.x,max(d.y,d.z)),0.0);}
-
-vec4 marchCube(vec3 ro,vec3 rd,vec3 center,vec3 size,vec3 col,float rx,float ry,float rz){
-  vec3 p=ro-center;
-  p=rotAxis(p,vec3(1,0,0),-rx);p=rotAxis(p,vec3(0,1,0),-ry);p=rotAxis(p,vec3(0,0,1),-rz);
-  vec3 d=rd;
-  d=rotAxis(d,vec3(1,0,0),-rx);d=rotAxis(d,vec3(0,1,0),-ry);d=rotAxis(d,vec3(0,0,1),-rz);
-  float t=0.0;
-  for(int i=0;i<40;i++){
-    vec3 q=p+d*t;
-    float dist=sdBox(q,size);
-    if(dist<0.001){
-      vec2 e=vec2(0.002,0.0);
-      vec3 n=normalize(vec3(sdBox(q+e.xyy,size)-sdBox(q-e.xyy,size),sdBox(q+e.yxy,size)-sdBox(q-e.yxy,size),sdBox(q+e.yyx,size)-sdBox(q-e.yyx,size)));
-      vec3 L=normalize(vec3(-0.4,-0.7,0.5));
-      float diff=max(0.0,dot(n,L));
-      vec3 lit=col*(0.25+diff*0.75);
-      n=rotAxis(n,vec3(0,0,1),rz);n=rotAxis(n,vec3(0,1,0),ry);n=rotAxis(n,vec3(1,0,0),rx);
-      vec3 ref=reflect(rd,n);
-      float spec=pow(max(0.0,dot(ref,L)),16.0)*0.4;
-      lit+=vec3(spec);
-      return vec4(lit,1.0);
-    }
-    t+=dist;
-    if(t>6.0)break;
-  }
-  return vec4(0.0);
-}
-
-void main(){
-  vec2 uv=(v_uv-0.5)*2.0;
-  uv.x*=u_res.x/max(u_res.y,1.0);
-  float t=u_time;
-  vec3 ro=vec3(0.0,0.0,t*2.5);
-  vec3 rd=normalize(vec3(uv,1.2));
-
-  float r=length(uv);
-  float ang=atan(uv.y,uv.x);
-  float depth=0.26/max(r,0.001);
-  float star=1.0+0.22*sin((ang+depth*0.55)*6.0);
-  float dmod=depth*star;
-  float phase=fract(dmod*1.15-t*0.75);
-  float band=clamp(1.0-min(1.0,abs(phase-0.5)*2.0/0.62),0.0,1.0);
-  band=pow(band,1.25);
-  float steps=fract(dmod*2.3-t*1.5);
-  float stepEdge=smoothstep(0.0,0.12,steps)*smoothstep(1.0,0.88,steps);
-  band*=0.65+0.35*stepEdge;
-  float nearFade=smoothstep(2.1,0.30,r);
-  float coreHole=smoothstep(0.015,0.16,r);
-
-  vec3 gDark=vec3(0.012,0.085,0.028);
-  vec3 gMid=vec3(0.06,0.60,0.16);
-  vec3 gHot=vec3(0.50,1.0,0.45);
-  vec3 col=mix(gDark,gMid,band);
-  col=mix(col,gHot,pow(band,3.0)*0.9);
-  col*=nearFade*coreHole;
-  col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
-  col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
-
-  for(int i=0;i<12;i++){
-    float fi=float(i);
-    float seed=fi*7.13+1.7;
-    float speed=0.3+h11(seed)*0.25;
-    float zCycle=fract(t*speed+h11(seed+3.1));
-    float zPos=ro.z+3.5-zCycle*9.0;
-    float angle=h11(seed+5.5)*6.2831+t*0.3;
-    float radius=0.3+h11(seed+11.0)*0.8;
-    vec3 center=vec3(cos(angle)*radius,sin(angle)*radius,zPos);
-    float dist=length(center-ro);
-    float sz=0.08+0.14*(1.0-clamp(dist/9.0,0.0,1.0));
-    vec3 size=vec3(sz);
-    float rx=t*(0.5+h11(seed+13.0))+fi;
-    float ry=t*(0.3+h11(seed+17.0))+fi*0.7;
-    float rz=t*(0.2+h11(seed+19.0))+fi*1.3;
-    vec3 cc;
-    float pk=h11(seed+23.0);
-    if(pk<0.16)cc=vec3(0.86,0.10,0.10);
-    else if(pk<0.32)cc=vec3(0.12,0.32,0.88);
-    else if(pk<0.56)cc=vec3(0.10,0.74,0.22);
-    else if(pk<0.70)cc=vec3(0.86,0.70,0.12);
-    else if(pk<0.84)cc=vec3(0.64,0.64,0.68);
-    else if(pk<0.94)cc=vec3(0.56,0.36,0.18);
-    else cc=vec3(0.30,0.70,0.86);
-    vec4 cube=marchCube(ro,rd,center,size,cc,rx,ry,rz);
-    if(cube.a>0.5){float fade=smoothstep(9.0,2.0,dist);col=mix(col,cube.rgb,fade);}
-  }
-
-  for(int j=0;j<6;j++){
-    float fj=float(j);
-    float sd=fj*13.77+4.2;
-    float zCycle=fract(t*(0.25+h11(sd)*0.2)+h11(sd+2.0));
-    float zPos=ro.z+3.0-zCycle*8.0;
-    float angle=h11(sd+4.0)*6.2831+t*0.15;
-    float radius=0.4+h11(sd+6.0)*0.6;
-    vec3 center=vec3(cos(angle)*radius,sin(angle)*radius,zPos);
-    float dist=length(center-ro);
-    float sz=0.06+0.12*(1.0-clamp(dist/8.0,0.0,1.0));
-    vec3 size=vec3(sz,sz,sz*0.05);
-    float rx=t*0.4+fj;float ry=t*0.3+fj*0.5;float rz=t*0.2+fj*0.8;
-    vec4 frame=marchCube(ro,rd,center,size,vec3(0.95,1.0,0.98),rx,ry,rz);
-    if(frame.a>0.5){float fade=smoothstep(8.0,1.5,dist);col=mix(col,frame.rgb,fade*0.8);}
-  }
-
-  col*=0.92+0.08*sin(t*1.6);
-  vec3 redCol=vec3(col.r*1.2,col.g*0.15,col.b*0.1);
-  col=mix(col,redCol,u_err);
-  gl_FragColor=vec4(col,1.0);
-}`;
-
-let tunnel=null;
-function createTunnel(canvasId){
-  const canvas=$(canvasId);if(!canvas)return null;
-  const gl=canvas.getContext('webgl',{antialias:false,alpha:false,depth:false,stencil:false,powerPreference:'high-performance'})||canvas.getContext('experimental-webgl',{antialias:false,alpha:false});
-  if(!gl){L('tunnel-gl-fail','WebGL недоступен',['canvas.getContext(webgl)'],null,'warn');return null;}
-  function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){const i=gl.getShaderInfoLog(s);gl.deleteShader(s);L('tunnel-shader-fail',i,['gl.compileShader'],new Error(i),'error');return null;}return s;}
-  const vs=sh(gl.VERTEX_SHADER,TUNNEL_VS),fs=sh(gl.FRAGMENT_SHADER,TUNNEL_FS);
-  if(!vs||!fs)return null;
-  const prog=gl.createProgram();gl.attachShader(prog,vs);gl.attachShader(prog,fs);gl.linkProgram(prog);gl.deleteShader(vs);gl.deleteShader(fs);
-  if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){L('tunnel-link-fail',gl.getProgramInfoLog(prog),['gl.linkProgram'],null,'error');return null;}
-  gl.useProgram(prog);
-  const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
-  const aPos=gl.getAttribLocation(prog,'a_pos');gl.enableVertexAttribArray(aPos);gl.vertexAttribPointer(aPos,2,gl.FLOAT,false,0,0);
-  const uTime=gl.getUniformLocation(prog,'u_time'),uRes=gl.getUniformLocation(prog,'u_res'),uErr=gl.getUniformLocation(prog,'u_err');
-  return{
-    running:false,raf:null,t0:performance.now(),lastFrame:0,errTarget:0,errCurrent:0,errStart:0,errFrom:0,
-    resize(){const hh=480;const rect=canvas.getBoundingClientRect();const ratio=(rect.width>0&&rect.height>0)?rect.width/rect.height:(innerWidth/Math.max(innerHeight,1));const ww=Math.max(320,Math.round(hh*ratio/2)*2);if(canvas.width!==ww||canvas.height!==hh){canvas.width=ww;canvas.height=hh;canvas.style.width='100%';canvas.style.height='100%';canvas.style.imageRendering='auto';gl.viewport(0,0,ww,hh);}},
-    setError(on){this.errFrom=this.errCurrent;this.errTarget=on?1:0;this.errStart=performance.now();},
-    frame(now){if(!this.running)return;this.raf=requestAnimationFrame(this.frame.bind(this));const dt=now-(this.lastFrame||now);this.lastFrame=now;if(dt<6)return;this.resize();if(this.errCurrent!==this.errTarget){const k=Math.min(1,(now-this.errStart)/1500),e=k*k*(3-2*k);this.errCurrent=this.errFrom+(this.errTarget-this.errFrom)*e;if(k>=1)this.errCurrent=this.errTarget;}gl.useProgram(prog);gl.uniform1f(uTime,(now-this.t0)/1000);gl.uniform2f(uRes,canvas.width,canvas.height);gl.uniform1f(uErr,this.errCurrent);gl.drawArrays(gl.TRIANGLES,0,6);},
-    start(){if(this.running)return;this.running=true;this.t0=performance.now();this.lastFrame=0;this.resize();this.raf=requestAnimationFrame(this.frame.bind(this));L('tunnel-start','3D-туннель запущен (raymarching кубы)',['requestAnimationFrame(frame)','gl.drawArrays(TRIANGLES)']);},
-    stop(){this.running=false;if(this.raf)cancelAnimationFrame(this.raf);this.raf=null;}
+  const state = {
+    screenW: 0, screenH: 0, dpr: 1,
+    aspect: 16/9, aspectName: '16:9',
+    measuredHz: 60, screenHz: 60, maxRenderHeight: 1080,
+    orientation: 'landscape',
+    targetHz: 60, renderHeight: 720, flicker: 0,
+    fps: 0, frameMs: 16.7, frameDelta: 1/60,
+    frames: 0, droppedFrames: 0, throttledFrames: 0,
+    running: false, paused: false,
+    lastBudgetWarn: 0, lastLagWarn: 0
   };
-}
 
-// ==================== МУЗЫКА ЗАГРУЗКИ ====================
-let loadMusicTimer=null,loadMusicSrc=null,loadMusicStopped=false;
-function fadeSrcGain(src,to,sec){const eng=window.SoundsEngine;if(!src||!eng||!eng.ctx)return;try{const rec=eng._chains?eng._chains.get(src):null;if(rec&&rec.chain&&rec.chain[0]&&rec.chain[0].gain){const t0=eng.ctx.currentTime,gn=rec.chain[0].gain;gn.cancelScheduledValues(t0);gn.setValueAtTime(Math.max(0.0001,gn.value),t0);gn.linearRampToValueAtTime(Math.max(0.0001,to),t0+sec);}}catch(e){}}
-async function startLoadMusic(){
-  const eng=window.SoundsEngine;if(!eng)return;
-  // ★ unlock + init внутри async, но ctx уже создан в предзагрузке ★
-  try{eng.init();if(eng.ctx&&eng.ctx.state==='suspended')await eng.ctx.resume();}catch(e){}
-  loadMusicStopped=false;
-  if(!eng.loadedBuffers[LOAD_MUSIC_ID]){try{await eng.loadSound(LOAD_MUSIC_ID,LOAD_MUSIC_PATH);}catch(e){L('load-music-fail','музыка не загружена',['eng.loadSound(...)'],e,'warn');return;}}
-  const buf=eng.loadedBuffers[LOAD_MUSIC_ID];if(!buf)return;
-  const dur=buf.duration,loopFrom=Math.max(0,dur-8.0),XF=1.0,VOL=0.7;
-  loadMusicSrc=eng.play(LOAD_MUSIC_ID,{type:'music',loop:false,volume:VOL,offset:0});
-  L('load-music-start','первый проигрыш 0→'+dur.toFixed(2)+'с',["eng.play(offset:0, volume:0.7)"]);
-  const scheduleCycle=(fromOffset)=>{if(loadMusicStopped)return;const segLen=dur-fromOffset;loadMusicTimer=setTimeout(()=>{if(loadMusicStopped)return;const e2=window.SoundsEngine;if(!e2)return;const next=e2.play(LOAD_MUSIC_ID,{type:'music',loop:false,volume:0.0001,offset:fromOffset});if(next){fadeSrcGain(next,VOL,XF);const prev=loadMusicSrc;if(prev){fadeSrcGain(prev,0.0001,XF);setTimeout(()=>{try{e2.stop(prev);}catch(e){}},XF*1000+80);}loadMusicSrc=next;}scheduleCycle(fromOffset);},Math.max(60,(segLen-XF)*1000));};
-  loadMusicTimer=setTimeout(()=>{if(loadMusicStopped)return;const e2=window.SoundsEngine;if(!e2)return;const next=e2.play(LOAD_MUSIC_ID,{type:'music',loop:false,volume:0.0001,offset:loopFrom});if(next){fadeSrcGain(next,VOL,XF);const prev=loadMusicSrc;if(prev){fadeSrcGain(prev,0.0001,XF);setTimeout(()=>{try{e2.stop(prev);}catch(e){}},XF*1000+80);}loadMusicSrc=next;}scheduleCycle(loopFrom);},Math.max(100,(dur-XF)*1000));
-  L('load-music-loop','цикл '+loopFrom.toFixed(2)+'→'+dur.toFixed(2)+'с, XF='+XF+'с',['loopFrom = duration - 8','scheduleCycle(loopFrom)']);
-}
-function stopLoadMusic(fadeMs=1000){loadMusicStopped=true;if(loadMusicTimer){clearTimeout(loadMusicTimer);loadMusicTimer=null;}const eng=window.SoundsEngine;if(loadMusicSrc&&eng){fadeSrcGain(loadMusicSrc,0.0001,fadeMs/1000);const s=loadMusicSrc;setTimeout(()=>{try{eng.stop(s);}catch(e){}},fadeMs+80);}loadMusicSrc=null;}
+  const subs = new Map();
+  const targets = new WeakMap();
+  const tracked = new Set();
+  let rafId = null, lastT = 0, acc = 0;
+  let fpsAcc = 0, fpsN = 0, fpsT = 0, lastFpsLog = 0;
+  let flickerFrame = 0, dprQuery = null, resizeTimer = null;
+  let startedOnce = false, detectedOnce = false, initOnce = false;
 
-// ==================== IndexedDB ====================
-const DB_NAME='woland_db';let STORE_NAME='assets',db=null;
-function initDB(){return new Promise((resolve,reject)=>{let rq;try{rq=indexedDB.open(DB_NAME);}catch(e){reject(e);return;}rq.onupgradeneeded=e=>{const d=e.target.result;if(!d.objectStoreNames.contains(STORE_NAME))d.createObjectStore(STORE_NAME);};rq.onsuccess=()=>{db=rq.result;const n=[...db.objectStoreNames];if(n.length)STORE_NAME=n.includes('assets')?'assets':n[0];db.onversionchange=()=>{try{db.close();}catch(e){}db=null;};resolve();};rq.onerror=()=>reject(rq.error||new Error('IDB open'));rq.onblocked=()=>reject(new Error('IDB blocked'));});}
-function getAsset(key){return new Promise(res=>{if(!db)return res(null);try{const q=db.transaction(STORE_NAME,'readonly').objectStore(STORE_NAME).get(key);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null);}catch(e){res(null);}});}
-function putAsset(key,blob){return new Promise((res,rej)=>{if(!db)return rej(new Error('no db'));try{const tx=db.transaction(STORE_NAME,'readwrite');tx.objectStore(STORE_NAME).put(blob,key);tx.oncomplete=()=>res(true);tx.onerror=()=>rej(tx.error||new Error('IDB write'));tx.onabort=()=>rej(tx.error||new Error('IDB abort'));}catch(e){rej(e);}});}
-function deleteAsset(key){return new Promise(res=>{if(!db)return res(false);try{const tx=db.transaction(STORE_NAME,'readwrite');tx.objectStore(STORE_NAME).delete(key);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);}catch(e){res(false);}});}
-function allKeys(){return new Promise(res=>{if(!db)return res([]);try{const q=db.transaction(STORE_NAME,'readonly').objectStore(STORE_NAME).getAllKeys();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>res([]);}catch(e){res([]);}});}
-async function buildQueue(){const resp=await fetch('./load.json?t='+Date.now(),{cache:'no-store'});if(!resp.ok)throw new Error('HTTP '+resp.status);const m=await resp.json();const list=[...Object.entries(m.sounds||{}).map(([id,d])=>({id,url:d.url,size:d.size||0,type:'Звуки'})),...Object.entries(m.textures||{}).map(([id,d])=>({id,url:d.url,size:d.size||0,type:'Текстуры'}))];return list.filter(it=>it.id!==LOAD_MUSIC_ID);}
-const precheckPromise=(async()=>{try{await initDB();const queue=await buildQueue();const keys=new Set(await allKeys());const cached=[],missing=[];for(const it of queue)(keys.has(it.url)?cached:missing).push(it);L('precheck','кэш: всего '+queue.length+', есть '+cached.length+', нет '+missing.length,['await initDB()','await buildQueue()','keys.has(item.url)']);return{queue,cached,missing};}catch(e){L('precheck','кэш недоступен',['await initDB()','buildQueue()'],e,'error');try{const q=await buildQueue();return{queue:q,cached:[],missing:q};}catch(e2){return{queue:[],cached:[],missing:[],fatal:e2};}}})();
+  function ERR(a, m, c, e) { try { if (window.WLogs) WLogs.error('display', a, m, c, e); } catch (x) {} }
+  function WARN(a, m, c, e) { try { if (window.WLogs) WLogs.warn('display', a, m, c, e); } catch (x) {} }
+  function ONCE(a, m, c) { try { if (window.WLogs) WLogs.info('display', a, m, c); } catch (x) {} }
 
-// ==================== ОШИБКИ ====================
-const ERR_RU={offline:'Разорвано соединение',net:'Разорвано соединение',abort:'Разорвано соединение',timeout:'Разорвано соединение',http:'Сервер недоступен',missing:'Файл не найден на сервере',memory:'Ошибка памяти',quota:'Ошибка памяти',storage:'Ошибка памяти',decode:'Ошибка декодирования',unknown:'Неизвестная ошибка'};
-function classifyError(e){if(!e)return 'unknown';if(navigator.onLine===false)return 'offline';const name=(e.name||'').toLowerCase();const msg=(e.message||String(e)).toLowerCase();if(name==='aborterror')return 'abort';if(name==='timeouterror'||msg.includes('timeout'))return 'timeout';if(msg.includes('failed to fetch')||msg.includes('networkerror')||msg.includes('load failed')||msg.includes('network request failed'))return 'net';if(name==='typeerror'&&(msg.includes('fetch')||msg.includes('network')))return 'net';if(name==='quotaexceedederror'||msg.includes('quota'))return 'quota';if(msg.includes('out of memory')||msg.includes('allocation')||name==='rangeerror')return 'memory';if(msg.includes('decode')||msg.includes('encodingerror'))return 'decode';const m=msg.match(/^http (\d{3})$/);if(m){const code=parseInt(m[1],10);if(code===404)return 'missing';if(code>=500||code===403)return 'http';return 'net';}if(msg.includes('idb')||msg.includes('indexeddb')||msg.includes('transaction'))return 'storage';return 'unknown';}
-let LOAD_FAILED=false,currentAbort=null;
-function showLoadError(kind,detailUrl){if(LOAD_FAILED)return;LOAD_FAILED=true;const text=ERR_RU[kind]||ERR_RU.unknown;if(currentAbort){try{currentAbort.abort();}catch(e){}currentAbort=null;}stopLoadMusic(800);const ls=$('loading-screen');if(ls)ls.classList.add('err');if(tunnel)tunnel.setError(true);const l3=$('load-line3');if(l3)l3.textContent=text;showToast(text,2500);L('load-error',text+(detailUrl?' | файл: '+detailUrl:''),['showLoadError(kind)','loading-screen.classList.add(err)'],null,'error',{kind,url:detailUrl});}
-$('load-retry').addEventListener('click',()=>{location.reload();});
-window.addEventListener('offline',()=>{if($('loading-screen').classList.contains('active')&&!LOAD_FAILED)showLoadError('offline');});
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-// ==================== ЗАГРУЗКА ====================
-const MAX_RETRY=3,MAX_FAILED=10;
-async function applyCached(items){window.GameAssets=window.GameAssets||{};for(const it of items){if(LOAD_FAILED)return;const blob=await getAsset(it.url);if(!blob)continue;if(it.type==='Текстуры')window.GameAssets[it.id]=URL.createObjectURL(blob);else if(window.SoundsEngine){try{await window.SoundsEngine.loadSound(it.id,blob);}catch(e){}}}
-async function fetchWithRetry(url,line2,loadedBytes,totalBytes){let lastErr=null;for(let attempt=1;attempt<=MAX_RETRY;attempt++){if(LOAD_FAILED)return null;if(navigator.onLine===false){lastErr=new Error('offline');break;}try{currentAbort=new AbortController();const ctrl=currentAbort;const to=setTimeout(()=>{try{ctrl.abort();}catch(e){}},25000);const res=await fetch(url,{signal:ctrl.signal});clearTimeout(to);if(!res.ok)throw new Error('HTTP '+res.status);let blob;if(res.body&&res.body.getReader){const reader=res.body.getReader();const chunks=[];let received=0;while(true){const{done,value}=await reader.read();if(done)break;chunks.push(value);received+=value.length;if(line2)line2.textContent=((loadedBytes+received)/1048576).toFixed(1)+' / '+(totalBytes/1048576).toFixed(1)+' МБ';}const cl=parseInt(res.headers.get('content-length')||'0',10);if(cl>0&&received<cl)throw new Error('incomplete');blob=new Blob(chunks,{type:res.headers.get('content-type')||'application/octet-stream'});}else blob=await res.blob();currentAbort=null;return blob;}catch(e){currentAbort=null;lastErr=e;const kind=classifyError(e);if(kind==='missing'||kind==='quota'||kind==='memory'||kind==='offline')break;if(attempt<MAX_RETRY)await new Promise(r=>setTimeout(r,400*Math.pow(2,attempt-1)));}}throw lastErr||new Error('unknown');}
-async function loadAssets(pre){const line1=$('load-line1'),line2=$('load-line2');window.GameAssets=window.GameAssets||{};if(pre.fatal){showLoadError(classifyError(pre.fatal));return;}if(line1)line1.textContent='Проверка...';await applyCached(pre.cached);if(LOAD_FAILED)return;const totalBytes=pre.queue.reduce((s,i)=>s+(i.size||0),0);let loadedBytes=pre.cached.reduce((s,i)=>s+(i.size||0),0);const mb=()=>{if(line2)line2.textContent=(loadedBytes/1048576).toFixed(1)+' / '+(totalBytes/1048576).toFixed(1)+' МБ';};mb();if(!pre.missing.length){if(line1)line1.textContent='Все файлы в кэше';return;}if(line1)line1.textContent='Скачивание...';const totalCount=pre.queue.length;let doneCount=pre.cached.length,failedCount=0;for(let i=0;i<pre.missing.length;i++){if(LOAD_FAILED)return;const it=pre.missing[i];const existing=await getAsset(it.url);if(existing){if(it.type==='Текстуры')window.GameAssets[it.id]=URL.createObjectURL(existing);else if(window.SoundsEngine){try{await window.SoundsEngine.loadSound(it.id,existing);}catch(e){}}loadedBytes+=(it.size||existing.size||0);doneCount++;if(line1)line1.textContent='Загрузка: '+it.type+' ['+doneCount+'/'+totalCount+']';mb();continue;}if(line1)line1.textContent='Загрузка: '+it.type+' ['+(doneCount+1)+'/'+totalCount+']';if(navigator.onLine===false){failedCount++;if(failedCount>=MAX_FAILED){showLoadError('offline',it.url);return;}continue;}let blob=null;try{blob=await fetchWithRetry(it.url,line2,loadedBytes,totalBytes);}catch(e){failedCount++;await deleteAsset(it.url);const kind=classifyError(e);if(kind==='missing')continue;if(failedCount>=MAX_FAILED){showLoadError(kind,it.url);return;}continue;}if(!blob){failedCount++;continue;}try{await putAsset(it.url,blob);}catch(e){failedCount++;await deleteAsset(it.url);continue;}loadedBytes+=(it.size||blob.size);doneCount++;mb();if(it.type==='Текстуры')window.GameAssets[it.id]=URL.createObjectURL(blob);else if(window.SoundsEngine){try{await window.SoundsEngine.loadSound(it.id,blob);}catch(e){failedCount++;await deleteAsset(it.url);continue;}}}if(!LOAD_FAILED){if(line1)line1.textContent='Готово!';mb();}}
-
-// ==================== ПИКСЕЛЬНЫЙ ПЕРЕХОД ====================
-function pixelTransition(){return new Promise(resolve=>{const cv=$('pixel-canvas'),ctx=cv.getContext('2d'),ps=30;cv.width=innerWidth;cv.height=innerHeight;ctx.clearRect(0,0,cv.width,cv.height);const cols=Math.ceil(cv.width/ps),rows=Math.ceil(cv.height/ps);const drawn=new Uint8Array(cols*rows);cv.style.display='block';const t0=performance.now(),dur=1500,perDiag=dur/(cols+rows-1),blur=150;function animate(now){const el=now-t0;for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){const idx=r*cols+c;if(drawn[idx])continue;const tss=el-(r+c)*perDiag;if(tss<0)continue;const a=Math.min(1,tss/blur);ctx.fillStyle='rgba(5,4,7,'+a+')';ctx.fillRect(c*ps,r*ps,ps+1,ps+1);if(a>=1)drawn[idx]=1;}if(el>dur+blur+50){ctx.fillStyle='#050407';ctx.fillRect(0,0,cv.width,cv.height);resolve();}else requestAnimationFrame(animate);}requestAnimationFrame(animate);});}
-
-// ==================== ИСКАЖЕНИЕ ДИСКЛЕЙМЕРА ====================
-function startDisclaimerDistortion(){const el=$('disclaimer-screen');if(!el)return;el.classList.add('glitch-on');}
-function stopDisclaimerDistortion(){const el=$('disclaimer-screen');if(!el)return;el.classList.remove('glitch-on');}
-
-// ==================== ВОССТАНОВЛЕНИЕ ====================
-function closeAllPanels(){document.querySelectorAll('.rec-panel').forEach(p=>p.classList.remove('show'));}
-document.querySelectorAll('.rec-back').forEach(b=>b.addEventListener('click',()=>{closeAllPanels();}));
-async function clearCaches(){try{if(window.caches){const k=await caches.keys();await Promise.all(k.map(x=>caches.delete(x)));}}catch(e){}}
-async function deleteDB(name){return new Promise(res=>{try{const rq=indexedDB.deleteDatabase(name);rq.onsuccess=()=>res(true);rq.onerror=()=>res(false);rq.onblocked=()=>res(false);setTimeout(()=>res(false),2500);}catch(e){res(false);}});}
-async function recAction(act){if(act==='restart-boot'){sessionStorage.removeItem('wm_boot_recovery');location.reload();}else if(act==='restart-recovery'){sessionStorage.setItem('wm_boot_recovery','1');location.reload();}else if(act==='check-media'){$('panel-media').classList.add('show');await renderMediaList();}else if(act==='wipe-all'){if(!confirm('Очистить ВСЕ данные?'))return;await clearCaches();await deleteDB('woland_db');await deleteDB('woland_logs');await deleteDB('woland_shaders');try{localStorage.clear();sessionStorage.clear();}catch(e){}location.reload();}else if(act==='wipe-media'){if(!confirm('Очистить кэш медиа?'))return;await clearCaches();await deleteDB('woland_db');try{localStorage.removeItem('woland_version');}catch(e){}location.reload();}else if(act==='wipe-saves'){if(!confirm('Очистить настройки?'))return;try{Object.keys(localStorage).forEach(k=>{if(k!=='woland_version')localStorage.removeItem(k);});sessionStorage.clear();}catch(e){}location.reload();}else if(act==='save-logs-all')openLogsPanelAll();else if(act==='save-logs-session')openLogsPanelSession();else if(act==='save-logs-range')openLogsPanelRange();}
-document.querySelectorAll('.rec-btn').forEach(b=>{if(b.dataset.rec)b.addEventListener('click',()=>recAction(b.dataset.rec));});
-async function renderMediaList(){const host=$('media-list');host.innerHTML='<div class="media-summary">Чтение...</div>';try{const queue=await buildQueue();const keys=new Set(await allKeys());const folders={};let okCount=0,okBytes=0,noCount=0,noBytes=0;for(const it of queue){const parts=it.url.replace(/^\.\//,'').split('/');const folder=parts.length>2?parts.slice(0,-1).join('/'):'корень';const name=parts[parts.length-1];const has=keys.has(it.url);if(has){okCount++;okBytes+=it.size;}else{noCount++;noBytes+=it.size;}(folders[folder]=folders[folder]||[]).push({name,size:it.size,has,id:it.id});}let html='<div class="media-summary">Всего: '+queue.length+'<br>Загружено: <b style="color:#5ad06a">'+okCount+'</b> ('+(okBytes/1048576).toFixed(1)+' МБ)<br>Отсутствует: <b style="color:#ff6b6b">'+noCount+'</b></div>';for(const f of Object.keys(folders).sort()){html+='<div class="media-folder"><div class="media-folder-name">📁 '+f+'</div>';folders[f].sort((a,b)=>a.name.localeCompare(b.name));for(const m of folders[f]){const kb=m.size/1024;const sz=kb>=1024?(kb/1024).toFixed(2)+' МБ':kb.toFixed(0)+' КБ';html+='<div class="media-row '+(m.has?'ok':'no')+'"><span class="media-name">'+m.name+'</span><span class="media-size">'+sz+'</span><span class="media-state">'+(m.has?'✓':'✕')+'</span></div>';}html+='</div>';}host.innerHTML=html;}catch(e){host.innerHTML='<div class="media-summary" style="color:#ff6b6b">Ошибка: '+(e.message||e)+'</div>';}}
-function openLogsPanelAll(){$('panel-logs-all').classList.add('show');updateLogAllCount();}
-async function updateLogAllCount(){try{if(!window.WLogs){$('lg-all-count').textContent='—';return;}const s=await WLogs.stats();$('lg-all-count').textContent='Записей: '+s.db;}catch(e){$('lg-all-count').textContent='—';}}
-function withBusy(btn,fn){return async()=>{if(btn)btn.disabled=true;try{await fn();}finally{if(btn)btn.disabled=false;};};}
-$('lg-all-download').addEventListener('click',withBusy($('lg-all-download'),async()=>{if(window.WLogs)await WLogs.saveAsAsync({},'wm.logs.all.txt');}));
-$('lg-all-download-json').addEventListener('click',withBusy($('lg-all-download-json'),async()=>{if(window.WLogs&&WLogs.saveJSONAsync)await WLogs.saveJSONAsync({},'wm.logs.all.json');}));
-$('lg-all-errors-download').addEventListener('click',withBusy($('lg-all-errors-download'),async()=>{if(window.WLogs)await WLogs.saveAsAsync({errorsOnly:true},'wm.errors.all.txt');}));
-$('lg-all-errors-download-json').addEventListener('click',withBusy($('lg-all-errors-download-json'),async()=>{if(window.WLogs&&WLogs.saveJSONAsync)await WLogs.saveJSONAsync({errorsOnly:true},'wm.errors.all.json');}));
-function openLogsPanelSession(){$('panel-logs-session').classList.add('show');updateLogSessionCount();}
-async function updateLogSessionCount(){try{if(!window.WLogs){$('lg-session-count').textContent='—';return;}const rows=await WLogs.queryAsync({session:WLogs.sessionId});$('lg-session-count').textContent='Записей: '+rows.length;}catch(e){$('lg-session-count').textContent='—';}}
-$('lg-session-download').addEventListener('click',withBusy($('lg-session-download'),async()=>{if(window.WLogs)await WLogs.saveAsAsync({session:WLogs.sessionId},'wm.logs.session.txt');}));
-$('lg-session-download-json').addEventListener('click',withBusy($('lg-session-download-json'),async()=>{if(window.WLogs&&WLogs.saveJSONAsync)await WLogs.saveJSONAsync({session:WLogs.sessionId},'wm.logs.session.json');}));
-$('lg-session-errors-download').addEventListener('click',withBusy($('lg-session-errors-download'),async()=>{if(window.WLogs)await WLogs.saveAsAsync({session:WLogs.sessionId,errorsOnly:true},'wm.errors.session.txt');}));
-$('lg-session-errors-download-json').addEventListener('click',withBusy($('lg-session-errors-download-json'),async()=>{if(window.WLogs&&WLogs.saveJSONAsync)await WLogs.saveJSONAsync({session:WLogs.sessionId,errorsOnly:true},'wm.errors.session.json');}));
-function openLogsPanelRange(){const today=new Date().toISOString().slice(0,10);$('lg-range-from-date').value=today;$('lg-range-to-date').value=today;$('lg-range-from-time').value='00:00';$('lg-range-to-time').value='23:59';$('panel-logs-range').classList.add('show');updateLogRangeCount();}
-function logRangeOpts(errorsOnly){const o={};const fd=$('lg-range-from-date').value,ft=$('lg-range-from-time').value||'00:00';const td=$('lg-range-to-date').value,tt=$('lg-range-to-time').value||'23:59';if(fd)o.from=fd+'T'+ft+':00';if(td)o.to=td+'T'+tt+':59';if(errorsOnly)o.errorsOnly=true;return o;}
-async function updateLogRangeCount(){try{if(!window.WLogs){$('lg-range-count').textContent='—';return;}const rows=await WLogs.queryAsync(logRangeOpts(false));$('lg-range-count').textContent='Записей: '+rows.length;}catch(e){$('lg-range-count').textContent='—';}}
-['lg-range-from-date','lg-range-from-time','lg-range-to-date','lg-range-to-time'].forEach(id=>{const el=$(id);if(el)el.addEventListener('change',updateLogRangeCount);});
-$('lg-range-download').addEventListener('click',withBusy($('lg-range-download'),async()=>{if(window.WLogs)await WLogs.saveAsAsync(logRangeOpts(false),'wm.logs.range.txt');}));
-$('lg-range-download-json').addEventListener('click',withBusy($('lg-range-download-json'),async()=>{if(window.WLogs&&WLogs.saveJSONAsync)await WLogs.saveJSONAsync(logRangeOpts(false),'wm.logs.range.json');}));
-$('lg-range-errors-download').addEventListener('click',withBusy($('lg-range-errors-download'),async()=>{if(window.WLogs)await WLogs.saveAsAsync(logRangeOpts(true),'wm.errors.range.txt');}));
-$('lg-range-errors-download-json').addEventListener('click',withBusy($('lg-range-errors-download-json'),async()=>{if(window.WLogs&&WLogs.saveJSONAsync)await WLogs.saveJSONAsync(logRangeOpts(true),'wm.errors.range.json');}));
-
-// ==================== ОСНОВНАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ ====================
-async function startApp(){
-  if(sessionStorage.getItem('wm_boot_recovery')==='1'){sessionStorage.removeItem('wm_boot_recovery');recoveryReturnScreen='screen-l1';activateScreen('screen-l1');const il=$('img-l1');if(il)il.classList.add('visible');openRecovery();return;}
-  if(isMobile()&&!isPWA()){activateScreen('install-screen');setLanguage('ru',true);return;}
-  const imgL1=$('img-l1'),imgL2=$('img-l2'),fade=$('fade-overlay');
-  if(imgL1){imgL1.style.pointerEvents='auto';imgL1.addEventListener('pointerdown',registerDevTap);}
-  recoveryReturnScreen='screen-l1';activateScreen('screen-l1');fade.style.transition='none';fade.style.opacity='0';if(imgL1)imgL1.classList.add('visible');
-  await pause(5000);
-  fade.style.transition='opacity 1.5s cubic-bezier(.4,0,.2,1)';fade.style.opacity='1';await pause(1500);
-  recoveryReturnScreen='screen-l2';activateScreen('screen-l2');if(imgL2)imgL2.classList.add('visible');fade.style.opacity='0';await pause(2500);if(imgL2)imgL2.classList.remove('visible');await pause(1500);
-  recoveryReturnScreen='disclaimer-screen';activateScreen('disclaimer-screen');startDisclaimerDistortion();
-}
-
-$('disclaimer-screen').addEventListener('click',async()=>{
-  if(FROZEN)return;
-  // ★ ПЕРВЫМ ДЕЛОМ: unlock AudioContext внутри user gesture ★
-  try{if(window.SoundsEngine){window.SoundsEngine.init();if(window.SoundsEngine.ctx&&window.SoundsEngine.ctx.state==='suspended')await window.SoundsEngine.ctx.resume();}}catch(e){}
-  enterImmersive();stopDisclaimerDistortion();$('disclaimer-screen').classList.add('out');
-  await pixelTransition();$('disclaimer-screen').classList.remove('active');$('disclaimer-screen').style.display='none';$('pixel-canvas').style.display='none';
-  try{
-    if(SettingsModule)SettingsModule.apply();
-    if(window.SoundsEngine){try{window.SoundsEngine.init();if(window.SoundsEngine.ctx&&window.SoundsEngine.ctx.state==='suspended')await window.SoundsEngine.ctx.resume();}catch(e){}}
-    const pre=await precheckPromise;
-    recoveryReturnScreen='loading-screen';activateScreen('loading-screen');
-    tunnel=createTunnel('load-gl');if(tunnel)tunnel.start();
-    startLoadMusic();await pause(700);
-    await loadAssets(pre);
-    if(LOAD_FAILED){L('boot-halted','загрузка остановлена',['LOAD_FAILED === true'],null,'error');return;}
-    stopLoadMusic(1000);
-    const white=$('white-overlay');white.style.transition='opacity 1s cubic-bezier(.4,0,.2,1)';white.style.opacity='1';
-    await pause(1000);if(tunnel)tunnel.stop();await pause(500);
-    const menuModule=await import('./Блоки/menu.js');if(menuModule&&menuModule.Menu)await menuModule.Menu.start('title');
-    activateScreen(null);$('game-container').classList.add('active');
-    const white2=$('white-overlay');white2.style.transition='opacity .6s cubic-bezier(.4,0,.2,1)';white2.style.opacity='0';
-    const fade2=$('fade-overlay');fade2.style.opacity='0';
-  }catch(err){
-    L('boot-fatal','критическая ошибка',['await loadAssets(pre)','Menu.start(title)'],err,'error');
-    if($('loading-screen').classList.contains('active'))showLoadError(classifyError(err));
-    else if(window.WError)WError.critical('Запуск','Не удалось запустить игру',err);
+  function measureHz(frames) {
+    const need = Math.max(8, frames || HZ_SAMPLE_FRAMES);
+    return new Promise((resolve) => {
+      const deltas = [];
+      let last = performance.now(), n = 0;
+      const step = (t) => {
+        const d = t - last; last = t;
+        if (d > 0.5 && d < 200) deltas.push(d);
+        n++;
+        if (n < need) { requestAnimationFrame(step); return; }
+        if (!deltas.length) { WARN('hz-measure-fail', 'нет валидных замеров герцовки — принято 60 Гц', ['deltas.length === 0']); resolve(60); return; }
+        deltas.sort((a, b) => a - b);
+        resolve(Math.round(1000 / deltas[Math.floor(deltas.length / 2)]));
+      };
+      requestAnimationFrame(step);
+    });
   }
-},{once:true});
 
-startApp();
-</script>
-</body>
-</html>
+  function nearestHz(hz) {
+    let best = HZ_LIST[0];
+    for (const h of HZ_LIST) if (Math.abs(h - hz) < Math.abs(best - hz)) best = h;
+    if (best > hz + 6) {
+      const lower = HZ_LIST.filter(h => h <= hz + 2);
+      if (lower.length) best = lower[lower.length - 1];
+    }
+    return best;
+  }
+
+  function aspectNameOf(ratio) {
+    let name = '16:9', best = Infinity;
+    for (const k in ASPECTS) { const d = Math.abs(ASPECTS[k] - ratio); if (d < best) { best = d; name = k; } }
+    return name;
+  }
+
+  function readScreen() {
+    const sw = (screen && screen.width) || window.innerWidth || 1280;
+    const sh = (screen && screen.height) || window.innerHeight || 720;
+    state.screenW = sw; state.screenH = sh;
+    state.dpr = clamp(window.devicePixelRatio || 1, 0.5, 4);
+    const long = Math.max(sw, sh), short = Math.min(sw, sh);
+    state.aspect = short > 0 ? long / short : 16/9;
+    state.aspectName = aspectNameOf(state.aspect);
+    state.maxRenderHeight = Math.round(short * state.dpr);
+    state.orientation = (window.innerWidth >= window.innerHeight) ? 'landscape' : 'portrait';
+  }
+
+  async function detect() {
+    readScreen();
+    const measured = await measureHz();
+    state.measuredHz = measured;
+    state.screenHz = nearestHz(measured);
+    if (!state.targetHz || state.targetHz > state.screenHz) state.targetHz = state.screenHz;
+    if (!state.renderHeight || state.renderHeight > state.maxRenderHeight) {
+      state.renderHeight = HEIGHT_LIST.filter(h => h <= state.maxRenderHeight).pop() || 720;
+    }
+    if (!detectedOnce) {
+      detectedOnce = true;
+      ONCE('detect-done', 'экран ' + state.screenHz + ' Гц, maxRenderHeight=' + state.maxRenderHeight + ', dpr=' + state.dpr + ', aspect=' + state.aspectName,
+        ['readScreen()', 'measureHz()', 'nearestHz()']);
+    }
+    watchDpr();
+    return { ...state };
+  }
+
+  function watchDpr() {
+    try {
+      if (dprQuery && dprQuery.removeEventListener) dprQuery.removeEventListener('change', onDprChange);
+      dprQuery = matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
+      if (dprQuery.addEventListener) dprQuery.addEventListener('change', onDprChange);
+    } catch (e) {}
+  }
+  function onDprChange() { readScreen(); watchDpr(); refreshAllTargets(); }
+
+  function hzOptions() { const l = HZ_LIST.filter(h => h <= state.screenHz); return l.length ? l : [state.screenHz]; }
+  function heightOptions() { const l = HEIGHT_LIST.filter(h => h <= state.maxRenderHeight); return l.length ? l : [Math.min(720, state.maxRenderHeight)]; }
+  function flickerMax() { return Math.max(1, Math.floor(state.screenHz / 25)); }
+
+  function clampSettings(s) {
+    s = s || {};
+    const hz = hzOptions(), hs = heightOptions(), fm = flickerMax();
+    const wantHz = Number(s.refreshRate) || state.targetHz || state.screenHz;
+    const wantH  = Number(s.renderHeight) || state.renderHeight || 720;
+    const wantF  = Number(s.flicker) || 0;
+    const out = {
+      refreshRate:  hz.includes(wantHz) ? wantHz : hz[hz.length - 1],
+      renderHeight: hs.includes(wantH) ? wantH : (hs.includes(720) ? 720 : hs[hs.length - 1]),
+      flicker:      clamp(Math.round(wantF), 0, fm)
+    };
+    if (out.refreshRate !== wantHz || out.renderHeight !== wantH || out.flicker !== wantF) {
+      WARN('clamp-settings', 'ограничено железом: ' + wantHz + '→' + out.refreshRate + ' Гц, ' + wantH + '→' + out.renderHeight + 'p, мерцание ' + wantF + '→' + out.flicker,
+        ['hzOptions()', 'heightOptions()', 'flickerMax()']);
+    }
+    return out;
+  }
+
+  function setTargets(s) {
+    const cl = clampSettings(s);
+    const changed = (cl.refreshRate !== state.targetHz) || (cl.renderHeight !== state.renderHeight) || (cl.flicker !== state.flicker);
+    state.targetHz = cl.refreshRate;
+    state.renderHeight = cl.renderHeight;
+    state.flicker = cl.flicker;
+    acc = 0;
+    if (changed) refreshAllTargets();
+    return cl;
+  }
+
+  function applyRender(canvas, opts) {
+    if (!canvas) { WARN('render-fail', 'applyRender: canvas не передан', ['applyRender(canvas, opts)']); return null; }
+    const o = opts || {};
+    const h = Math.round(Math.max(240, Number(o.renderHeight) || state.renderHeight || 720) / 2) * 2;
+    let rect = { width: 0, height: 0 };
+    try { rect = canvas.getBoundingClientRect(); } catch (e) {}
+    const cssW = rect.width || canvas.clientWidth || canvas.width || 1;
+    const cssH = rect.height || canvas.clientHeight || canvas.height || 1;
+    const ratio = (cssW > 0 && cssH > 0) ? (cssW / cssH) : state.aspect;
+    const w = Math.max(320, Math.round(h * ratio / 2) * 2);
+    const prev = targets.get(canvas);
+    if (prev && prev.w === w && prev.h === h) return prev;
+    try {
+      canvas.width = w; canvas.height = h;
+      canvas.style.width = '100%'; canvas.style.height = '100%';
+      canvas.style.imageRendering = 'auto';
+      canvas.style.display = 'block';
+    } catch (e) {
+      ERR('render-fail', 'не удалось задать размер буфера ' + w + '×' + h, ['canvas.width = w', 'canvas.height = h'], e);
+      return null;
+    }
+    const info = { w, h, aspect: ratio, cssW, cssH, pixels: w * h };
+    targets.set(canvas, info);
+    tracked.add(canvas);
+    return info;
+  }
+
+  function detachRender(canvas) { if (!canvas) return false; targets.delete(canvas); tracked.delete(canvas); return true; }
+
+  function refreshAllTargets() {
+    let n = 0;
+    tracked.forEach(cv => {
+      if (!cv || !cv.isConnected) { tracked.delete(cv); targets.delete(cv); return; }
+      targets.delete(cv);
+      applyRender(cv, { renderHeight: state.renderHeight });
+      n++;
+    });
+    return n;
+  }
+
+  function getRenderInfo(canvas) { return targets.get(canvas) || null; }
+
+  function flickerFactor(level, hz) {
+    const lvl = clamp(Number(level) || 0, 0, flickerMax());
+    if (!lvl) return 1;
+    const rate = hz || state.screenHz || 60;
+    const period = Math.max(2, Math.round(rate / 24));
+    flickerFrame = (flickerFrame + 1) % period;
+    const amp = 0.006 / Math.max(1, Math.floor(rate / 25));
+    return 1 + Math.sin((flickerFrame / period) * Math.PI * 2) * amp * lvl;
+  }
+
+  function flickerInfo() {
+    const rate = state.screenHz || 60;
+    const period = Math.max(2, Math.round(rate / 24));
+    return { max: flickerMax(), period, cycleHz: +(rate / period).toFixed(1), ampPerStepPct: +((0.006 / Math.max(1, Math.floor(rate / 25))) * 100).toFixed(3) };
+  }
+
+  // аналитическая пружина — траектория зависит от ВРЕМЕНИ, не от числа кадров
+  function spring(x, v, target, k, c, dt, m) {
+    const mass = m || 1;
+    const w0 = Math.sqrt(k / mass);
+    const z = c / (2 * Math.sqrt(k * mass));
+    const dx = x - target;
+    const step = clamp(dt, 0, 0.1);
+    if (z < 1 - 1e-6) {
+      const wd = w0 * Math.sqrt(1 - z * z);
+      const e = Math.exp(-z * w0 * step);
+      const A = dx, B = (v + z * w0 * dx) / wd;
+      const cs = Math.cos(wd * step), sn = Math.sin(wd * step);
+      return [target + e * (A * cs + B * sn), e * ((B * wd - A * z * w0) * cs - (A * wd + B * z * w0) * sn)];
+    }
+    if (Math.abs(z - 1) <= 1e-6) {
+      const r = -w0, e = Math.exp(r * step), A = dx, B = v - r * dx;
+      return [target + e * (A + B * step), e * (B + r * (A + B * step))];
+    }
+    const s = Math.sqrt(z * z - 1);
+    const r1 = -w0 * (z - s), r2 = -w0 * (z + s);
+    const A = (v - r2 * dx) / (r1 - r2), B = dx - A;
+    const e1 = Math.exp(r1 * step), e2 = Math.exp(r2 * step);
+    return [target + A * e1 + B * e2, A * r1 * e1 + B * r2 * e2];
+  }
+  const springStep = (x, v, t, k, c, dt) => spring(x, v, t, k, c, dt);
+
+  function loop(t) {
+    rafId = requestAnimationFrame(loop);
+    if (!lastT) { lastT = t; fpsT = t; return; }
+    let dt = (t - lastT) / 1000;
+    lastT = t;
+    if (dt > LAG_CLAMP) {
+      state.droppedFrames++;
+      if (t - state.lastLagWarn > BUDGET_WARN_GAP) {
+        state.lastLagWarn = t;
+        WARN('loop-lag', 'скачок кадра ' + (dt * 1000).toFixed(0) + ' мс — обрезан до ' + (LAG_CLAMP * 1000) + ' мс', ['if (dt > LAG_CLAMP)']);
+      }
+      dt = LAG_CLAMP;
+    }
+    if (dt <= 0) return;
+    state.frameDelta = dt;
+    state.frameMs = +(dt * 1000).toFixed(2);
+    state.frames++;
+
+    fpsAcc += dt; fpsN++;
+    if (t - fpsT >= FPS_WINDOW_MS) {
+      state.fps = fpsN / fpsAcc;
+      if (t - lastFpsLog > FPS_LOG_GAP) {
+        lastFpsLog = t;
+        try { if (window.WLogs) WLogs.debug('display', 'fps-update', state.fps.toFixed(1) + ' fps (кадр ' + state.frameMs + ' мс)', ['fps = fpsN / fpsAcc']); } catch (e) {}
+      }
+      fpsAcc = 0; fpsN = 0; fpsT = t;
+    }
+
+    if (state.paused) return;
+
+    const target = state.targetHz || state.screenHz || 60;
+    const minStep = 1 / target;
+    acc += dt;
+    if (acc + 1e-9 < minStep) { state.throttledFrames++; return; }
+
+    let steps = 0;
+    while (acc + 1e-9 >= minStep && steps < MAX_SUBSTEPS) { acc -= minStep; steps++; }
+    if (acc > minStep * MAX_SUBSTEPS) acc = 0;
+    const total = minStep * steps;
+
+    if (total * 1000 > BUDGET_WARN_MS && t - state.lastBudgetWarn > BUDGET_WARN_GAP) {
+      state.lastBudgetWarn = t;
+      WARN('budget-warn', 'кадр ' + (total * 1000).toFixed(1) + ' мс превышает бюджет ' + BUDGET_WARN_MS + ' мс — снизьте разрешение', ['if (total*1000 > BUDGET_WARN_MS)']);
+    }
+
+    subs.forEach((fn, key) => {
+      try { for (let i = 0; i < steps; i++) fn(minStep, t); }
+      catch (e) {
+        ERR('subscriber-error', 'подписчик "' + key + '" упал — отключён', ['fn(minStep, t)'], e);
+        subs.delete(key);
+        if (window.WError) WError.runtime('Ошибка кадрового подписчика: ' + key, e);
+      }
+    });
+  }
+
+  function start() {
+    if (rafId !== null) return false;
+    lastT = 0; acc = 0; fpsAcc = 0; fpsN = 0; fpsT = 0;
+    state.running = true;
+    rafId = requestAnimationFrame(loop);
+    if (!startedOnce) { startedOnce = true; ONCE('loop-start', 'кадровый цикл запущен (fixed-step, цель ' + state.targetHz + ' Гц)', ['requestAnimationFrame(loop)']); }
+    return true;
+  }
+  function stop() {
+    if (rafId === null) return false;
+    cancelAnimationFrame(rafId); rafId = null; state.running = false;
+    ONCE('loop-stop', 'кадровый цикл остановлен', ['cancelAnimationFrame(rafId)']);
+    return true;
+  }
+  function subscribe(key, fn) {
+    if (!key || typeof fn !== 'function') { WARN('subscribe-fail', 'некорректная подписка: ' + key, ['subscribe(key, fn)']); return false; }
+    subs.set(key, fn); start(); return true;
+  }
+  function unsubscribe(key) { const had = subs.delete(key); if (!subs.size) stop(); return had; }
+  function unsubscribePrefix(prefix) {
+    let n = 0;
+    [...subs.keys()].forEach(k => { if (String(k).indexOf(prefix) === 0) { subs.delete(k); n++; } });
+    if (!subs.size) stop();
+    return n;
+  }
+  function pause() { if (state.paused) return false; state.paused = true; return true; }
+  function resume() { if (!state.paused) return false; state.paused = false; lastT = 0; acc = 0; return true; }
+
+  let lowFpsSince = 0, lastQualityWarn = 0;
+  function autoQualityCheck() {
+    const target = state.targetHz || 60;
+    if (!state.fps) return null;
+    if (state.fps < target * 0.8) {
+      if (!lowFpsSince) lowFpsSince = performance.now();
+      else if (performance.now() - lowFpsSince > 4000) {
+        const hs = heightOptions();
+        const i = hs.indexOf(state.renderHeight);
+        const suggest = i > 0 ? hs[i - 1] : null;
+        lowFpsSince = 0;
+        if (suggest && performance.now() - lastQualityWarn > 20000) {
+          lastQualityWarn = performance.now();
+          WARN('quality-auto', 'держим ' + state.fps.toFixed(1) + ' fps из ' + target + ' — рекомендуется ' + suggest + 'p', ['heightOptions()[i-1]']);
+          return { suggest, fps: state.fps };
+        }
+      }
+    } else lowFpsSince = 0;
+    return null;
+  }
+
+  async function enterFullscreen(el) {
+    const node = el || document.documentElement;
+    try {
+      const req = node.requestFullscreen || node.webkitRequestFullscreen || node.msRequestFullscreen;
+      if (!req) throw new Error('fullscreen API недоступен');
+      await req.call(node, { navigationUI: 'hide' });
+      return true;
+    } catch (e) { WARN('fullscreen-fail', 'не удалось войти в fullscreen', ['node.requestFullscreen'], e); return false; }
+  }
+  async function exitFullscreen() {
+    try { const ex = document.exitFullscreen || document.webkitExitFullscreen; if (!ex) return false; await ex.call(document); return true; }
+    catch (e) { WARN('fullscreen-fail', 'выход из fullscreen не удался', ['document.exitFullscreen'], e); return false; }
+  }
+  async function lockOrientation(mode) {
+    try {
+      if (!screen.orientation || !screen.orientation.lock) throw new Error('orientation.lock недоступен');
+      await screen.orientation.lock(mode || 'landscape'); return true;
+    } catch (e) { return false; }
+  }
+
+  function stats() {
+    return {
+      screen: { w: state.screenW, h: state.screenH, dpr: state.dpr, hz: state.screenHz, measured: state.measuredHz, aspect: state.aspectName, orientation: state.orientation },
+      limits: { maxRenderHeight: state.maxRenderHeight, hz: hzOptions(), heights: heightOptions(), flickerMax: flickerMax() },
+      targets: { hz: state.targetHz, renderHeight: state.renderHeight, flicker: state.flicker },
+      runtime: { fps: +state.fps.toFixed(2), frameMs: state.frameMs, frames: state.frames, dropped: state.droppedFrames, throttled: state.throttledFrames, subscribers: subs.size, running: state.running, paused: state.paused },
+      canvases: tracked.size
+    };
+  }
+  function frameStats() { return { fps: state.fps, frameMs: state.frameMs, delta: state.frameDelta, frames: state.frames, dropped: state.droppedFrames, throttled: state.throttledFrames }; }
+  function reset() {
+    stop(); subs.clear();
+    tracked.forEach(cv => targets.delete(cv)); tracked.clear();
+    state.frames = 0; state.droppedFrames = 0; state.throttledFrames = 0;
+    state.fps = 0; state.frameMs = 16.7;
+    flickerFrame = 0; lowFpsSince = 0; startedOnce = false;
+  }
+
+  function hookEnvironment() {
+    document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else resume(); });
+    window.addEventListener('orientationchange', () => { setTimeout(() => { readScreen(); refreshAllTargets(); }, 250); });
+    window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { readScreen(); refreshAllTargets(); }, 250); });
+    document.addEventListener('fullscreenchange', () => { readScreen(); refreshAllTargets(); });
+  }
+
+  const API = {
+    detect, measureHz, nearestHz, readScreen,
+    hzOptions, heightOptions, flickerMax, clampSettings, setTargets,
+    applyRender, detachRender, refreshAllTargets, getRenderInfo,
+    flickerFactor, flickerInfo,
+    spring, springStep,
+    subscribe, unsubscribe, unsubscribePrefix, start, stop, pause, resume,
+    autoQualityCheck, enterFullscreen, exitFullscreen, lockOrientation,
+    stats, frameStats, reset,
+    HZ_LIST, HEIGHT_LIST, ASPECTS,
+    get fps() { return state.fps; },
+    get frameDelta() { return state.frameDelta; },
+    get frameMs() { return state.frameMs; },
+    get hz() { return state.screenHz; },
+    get dpr() { return state.dpr; },
+    get aspect() { return state.aspect; },
+    get state() { return { ...state }; }
+  };
+  window.WDisplay = API;
+
+  API.ready = (async () => {
+    hookEnvironment();
+    const s = await detect();
+    start();
+    if (!initOnce) { initOnce = true; ONCE('init', 'дисплей готов: ' + s.screenHz + ' Гц, maxH=' + s.maxRenderHeight + ', aspect=' + s.aspectName, ['hookEnvironment()', 'detect()', 'start()']); }
+    return s;
+  })();
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => API.ready.catch(e => ERR('init-fail', 'инициализация дисплея не удалась', ['API.ready'], e)));
+  else API.ready.catch(e => ERR('init-fail', 'инициализация дисплея не удалась', ['API.ready'], e));
+})();

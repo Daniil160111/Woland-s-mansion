@@ -57,7 +57,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #install-btn{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
 
-/* ДИСКЛЕЙМЕР — оригинальная анимация disc-in */
+/* ДИСКЛЕЙМЕР */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;}
 #disclaimer-gl{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;}
@@ -109,7 +109,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .rec-btn:active{transform:scale(.985);}
 .rec-btn.danger{border-color:#8a2020;color:#ffb0b0;}
 .rec-btn.warn{border-color:#7a5a18;color:#ffd9a0;}
-.rec-close{margin-top:6px;color:#7a6a6a;font-size:12px;background:none;border:none;cursor:pointer;text-decoration:underline;padding:8px;}
+.rec-btn.section{background:rgba(40,10,10,.55);border-color:#7a2a2a;color:#ffd0d0;font-size:12px;letter-spacing:1px;text-transform:uppercase;cursor:default;pointer-events:none;}
 .rec-panel{position:absolute;inset:0;background:rgba(5,4,7,.99);z-index:2;display:none;flex-direction:column;}
 .rec-panel.show{display:flex;}
 .rec-panel-head{padding:calc(14px + env(safe-area-inset-top)) 18px 14px;border-bottom:1px solid #4a1515;display:flex;align-items:center;gap:12px;flex-shrink:0;}
@@ -134,11 +134,10 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .log-field{flex:1;min-width:140px;display:flex;flex-direction:column;gap:4px;}
 .log-field label{font-size:11px;color:#999;}
 .log-field input[type=date],.log-field input[type=time]{background:#150e18;border:1px solid #4a2020;color:#fff;padding:7px 9px;border-radius:7px;font-family:inherit;font-size:12px;}
-.log-check{display:flex;align-items:center;gap:8px;font-size:12px;color:#ccc;}
+.log-info{font-size:11px;color:#888;text-align:center;padding:6px;}
 .log-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;}
 .log-actions button{flex:1;min-width:150px;padding:11px;background:rgba(255,40,40,.14);border:1px solid #a03030;color:#fff;border-radius:9px;cursor:pointer;font-family:inherit;font-size:12.5px;transition:background .18s;}
 .log-actions button:hover{background:rgba(255,40,40,.26);}
-.log-info{font-size:11px;color:#888;text-align:center;padding:6px;}
 
 #game-container{position:fixed;inset:0;z-index:10;display:none;}
 #game-container.active{display:block;}
@@ -197,35 +196,79 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
   <div class="rec-body">
     <button class="rec-btn" data-rec="restart-boot">🔄 Перезагрузиться на экран запуска</button>
     <button class="rec-btn" data-rec="restart-recovery">🛠 Перезагрузиться в «Восстановительный режим»</button>
-    <button class="rec-btn danger" data-rec="close-app">⏻ Закрыть приложение</button>
     <button class="rec-btn" data-rec="check-media">🔍 Проверить медиа-данные</button>
-    <button class="rec-btn danger" data-rec="wipe-all">☢ Очистить все данные (кэш, настройки, прогресс)</button>
-    <button class="rec-btn warn" data-rec="wipe-media">🧹 Очистить кэш медиа (только медиа)</button>
-    <button class="rec-btn warn" data-rec="wipe-saves">💾 Очистить сохранения (настройки и прогресс)</button>
-    <button class="rec-btn" data-rec="save-logs">📥 Сохранить логи</button>
-    <button class="rec-btn" data-rec="save-errors">⚠ Сохранить логи ошибок</button>
-    <button class="rec-close" id="rec-close">закрыть меню</button>
+
+    <div class="rec-btn section">📥 Логи</div>
+    <button class="rec-btn" data-rec="save-logs-all">📥 Сохранить всю историю логов</button>
+    <button class="rec-btn" data-rec="save-logs-session">📄 Сохранить логи текущей сессии</button>
+    <button class="rec-btn" data-rec="save-logs-range">🕒 Сохранить логи с выбором времени</button>
+
+    <div class="rec-btn section">🧹 Очистка</div>
+    <button class="rec-btn danger" data-rec="wipe-all">☢ Очистить все данные (кэш, настройки, прогресс, логи)</button>
+    <button class="rec-btn warn" data-rec="wipe-media">🧹 Очистить кэш медиа (логи сохранятся)</button>
+    <button class="rec-btn warn" data-rec="wipe-saves">💾 Очистить сохранения (логи сохранятся)</button>
   </div>
+
   <div class="rec-panel" id="panel-media">
     <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Проверка медиа-данных</div></div>
     <div class="rec-panel-body" id="media-list"><div class="media-summary">Загрузка списка...</div></div>
   </div>
-  <div class="rec-panel" id="panel-logs">
-    <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title" id="logs-panel-title">Сохранить логи</div></div>
+
+  <div class="rec-panel" id="panel-logs-all">
+    <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Вся история логов</div></div>
+    <div class="rec-panel-body">
+      <div class="log-form">
+        <div class="log-info" id="lg-all-count">Записей: —</div>
+        <div class="log-actions">
+          <button id="lg-all-download">Всё (.txt)</button>
+          <button id="lg-all-download-json">Всё (.json)</button>
+        </div>
+        <div class="log-actions">
+          <button id="lg-all-errors-download">Только ошибки (.txt)</button>
+          <button id="lg-all-errors-download-json">Только ошибки (.json)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="rec-panel" id="panel-logs-session">
+    <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Логи текущей сессии</div></div>
+    <div class="rec-panel-body">
+      <div class="log-form">
+        <div class="log-info" id="lg-session-count">Записей: —</div>
+        <div class="log-actions">
+          <button id="lg-session-download">Всё (.txt)</button>
+          <button id="lg-session-download-json">Всё (.json)</button>
+        </div>
+        <div class="log-actions">
+          <button id="lg-session-errors-download">Только ошибки (.txt)</button>
+          <button id="lg-session-errors-download-json">Только ошибки (.json)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="rec-panel" id="panel-logs-range">
+    <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Логи с выбором времени</div></div>
     <div class="rec-panel-body">
       <div class="log-form">
         <div class="log-row">
-          <div class="log-field"><label>От (дата)</label><input type="date" id="lg-from-date"></div>
-          <div class="log-field"><label>От (время)</label><input type="time" id="lg-from-time" value="00:00"></div>
+          <div class="log-field"><label>От (дата)</label><input type="date" id="lg-range-from-date"></div>
+          <div class="log-field"><label>От (время)</label><input type="time" id="lg-range-from-time" value="00:00"></div>
         </div>
         <div class="log-row">
-          <div class="log-field"><label>До (дата)</label><input type="date" id="lg-to-date"></div>
-          <div class="log-field"><label>До (время)</label><input type="time" id="lg-to-time" value="23:59"></div>
+          <div class="log-field"><label>До (дата)</label><input type="date" id="lg-range-to-date"></div>
+          <div class="log-field"><label>До (время)</label><input type="time" id="lg-range-to-time" value="23:59"></div>
         </div>
-        <label class="log-check"><input type="checkbox" id="lg-all" checked> За всё время</label>
-        <label class="log-check"><input type="checkbox" id="lg-err-only"> Только ошибки</label>
-        <div class="log-info" id="lg-count">Записей: —</div>
-        <div class="log-actions"><button id="lg-download">Скачать .txt</button><button id="lg-download-json">Скачать .json</button></div>
+        <div class="log-info" id="lg-range-count">Записей: —</div>
+        <div class="log-actions">
+          <button id="lg-range-download">Всё (.txt)</button>
+          <button id="lg-range-download-json">Всё (.json)</button>
+        </div>
+        <div class="log-actions">
+          <button id="lg-range-errors-download">Только ошибки (.txt)</button>
+          <button id="lg-range-errors-download-json">Только ошибки (.json)</button>
+        </div>
       </div>
     </div>
   </div>
@@ -243,7 +286,7 @@ L('boot','запуск приложения',["'use strict'",'WLogs.info(index, 
 
 const $=id=>document.getElementById(id);
 
-// ==================== ТОСТ ONE UI (снизу) ====================
+// ==================== ТОСТ ONE UI ====================
 let toastTimer=null;
 function showToast(text,ms=1600){
   const t=$('toast');
@@ -318,15 +361,6 @@ function openRecovery(){
   showToast('Меню восстановления открыт!',2000);
   L('recovery-open','меню восстановления открыто (7 тапов)',['openRecovery()']);
 }
-function closeRecovery(){
-  closeAllPanels();
-  const back=recoveryReturnScreen||'screen-l1';
-  activateScreen(back);
-  if(back==='screen-l1'){const il=$('img-l1');if(il)il.classList.add('visible');}
-  if(back==='screen-l2'){const il=$('img-l2');if(il)il.classList.add('visible');}
-  unfreezeApp();
-  L('recovery-close','возврат на экран: '+back,['activateScreen(back)','unfreezeApp()']);
-}
 function registerDevTap(){
   devTapCount++;
   clearTimeout(devTapTimer);
@@ -377,7 +411,7 @@ function enterImmersive(){
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ — БЕЗ МАССИВОВ (компилируется на любом мобильном GPU) ★
+// ★ 3D ТУННЕЛЬ — БЕЗ МАССИВОВ ★
 // ============================================================================
 const TUNNEL_VS=`attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -403,7 +437,6 @@ vec3 bloodify(vec3 c,float e){
 
 vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}
 
-// расстояние до ребра (внутрь CCW-квада положительно) — БЕЗ массивов
 float edgeD(vec2 p,vec2 a,vec2 b){
   vec2 e=b-a;
   vec2 n=vec2(-e.y,e.x)/max(length(e),0.0001);
@@ -417,12 +450,10 @@ float quadD(vec2 p,vec2 a,vec2 b,vec2 c,vec2 d){
   return s;
 }
 
-// 3D-куб: верхний ромб + левая и правая грани, Lambert
 vec3 drawCube(vec2 uv,vec2 ctr,float s,float rot,vec3 base,float fade){
   vec2 q=rot2(uv-ctr,-rot);
   float w=s*0.866,h=s*0.5,d=s*1.0;
   float aa=0.004;
-  // дешёвый отсев: вне габаритов куба — сразу выход
   if(abs(q.x)>w+aa*2.0||q.y<-h-aa*2.0||q.y>h+d+aa*2.0)return vec3(0.0);
 
   vec3 Ldir=vec3(-0.447,-0.782,0.434);
@@ -431,16 +462,12 @@ vec3 drawCube(vec2 uv,vec2 ctr,float s,float rot,vec3 base,float fade){
   float shRight=0.35+0.65*max(0.0,dot(vec3(0.911,0.341,0.230),Ldir));
 
   vec3 col=vec3(0.0);
-  // правая грань (CCW: r0,r3,r2,r1)
   float dr=quadD(q,vec2(w,0.0),vec2(w,d),vec2(0.0,h+d),vec2(0.0,h));
   col=mix(col,base*shRight,smoothstep(-aa,aa,dr));
-  // левая грань
   float dl=quadD(q,vec2(-w,0.0),vec2(0.0,h),vec2(0.0,h+d),vec2(-w,d));
   col=mix(col,base*shLeft,smoothstep(-aa,aa,dl));
-  // верхняя грань (ромб)
   float dt=quadD(q,vec2(0.0,-h),vec2(w,0.0),vec2(0.0,h),vec2(-w,0.0));
   col=mix(col,base*shTop,smoothstep(-aa,aa,dt));
-  // светлый контур рёбер верхней грани
   col+=vec3(0.10,0.12,0.10)*smoothstep(aa*2.0,0.0,abs(dt))*0.5;
   return col*fade;
 }
@@ -460,10 +487,8 @@ void main(){
   float ang=atan(uv.y,uv.x);
   float rr=max(r,0.0009);
 
-  // туннель: центр = бесконечная глубина
   float depth=0.26/rr;
 
-  // звёздчатые кольца (6 зубцов, закрутка по глубине)
   float star=1.0+0.22*sin((ang+depth*0.55)*6.0);
   float dmod=depth*star;
   float phase=fract(dmod*1.15-t*0.75);
@@ -485,11 +510,9 @@ void main(){
   col=mix(col,gHot,pow(band,3.0)*0.9);
   col*=nearFade*coreHole;
 
-  // ядро (бело-голубое свечение)
   col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
   col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
 
-  // 10 летящих 3D-кубов
   for(int i=0;i<10;i++){
     float fi=float(i);
     float sd=fi*7.13+1.7;
@@ -500,7 +523,6 @@ void main(){
     float persp=z*z*1.45+0.06;
     vec2 cp=vec2(cos(aa2),sin(aa2))*rad3*persp;
     float size=0.020+z*z*0.130;
-    // дешёвый отсев по расстоянию до центра куба
     if(length(uv-cp)>size*2.6)continue;
     float rot=t*(0.45+h11(sd+13.0)*0.9)+fi;
 
@@ -520,7 +542,6 @@ void main(){
     col=mix(col,cube,clamp(lum*3.0,0.0,1.0));
   }
 
-  // 6 белых квадратных рамок
   for(int j=0;j<6;j++){
     float fj=float(j);
     float sd=fj*13.77+4.2;
@@ -572,7 +593,6 @@ function createTunnel(canvasId){
     running:false,raf:null,t0:performance.now(),lastFrame:0,
     errTarget:0,errCurrent:0,errStart:0,errFrom:0,
     resize(){
-      // рендер 480p — мягкая картинка как в референсе + быстро на любом GPU
       const hh=480;
       const rect=canvas.getBoundingClientRect();
       const ratio=(rect.width>0&&rect.height>0)?rect.width/rect.height:(innerWidth/Math.max(innerHeight,1));
@@ -624,7 +644,6 @@ function fadeSrcGain(src,to,sec){
   }catch(e){}
 }
 
-// ★ ИСПРАВЛЕНО ★ Ждём running перед стартом, иначе source.start() уйдёт в пустоту.
 async function startLoadMusic(){
   const eng=window.SoundsEngine;
   if(!eng)return;
@@ -787,7 +806,7 @@ $('load-retry').addEventListener('click',()=>{L('load-retry','нажата кн�
 window.addEventListener('offline',()=>{L('net-offline','соединение потеряно',['navigator.onLine === false'],null,'warn');if($('loading-screen').classList.contains('active')&&!LOAD_FAILED)showLoadError('offline');});
 window.addEventListener('online',()=>L('net-online','соединение восстановлено',['navigator.onLine === true']));
 
-// ==================== ЗАГРУЗКА: автоповтор 3 раза, без пропусков ====================
+// ==================== ЗАГРУЗКА: автоповтор 3 раза ====================
 const MAX_RETRY=3;
 
 async function applyCached(items){
@@ -837,7 +856,6 @@ async function fetchWithRetry(url,line2,loadedBytes,totalBytes){
       currentAbort=null;lastErr=e;
       const kind=classifyError(e);
       L('asset-retry',url+' попытка '+attempt+'/'+MAX_RETRY+': '+kind,['fetch(url)','classifyError(e)'],e,'warn');
-      // 404 и фатальные — не повторяем (файла нет, сколько ни пробуй)
       if(kind==='missing'||kind==='quota'||kind==='memory'||kind==='offline')break;
       if(attempt<MAX_RETRY)await new Promise(r=>setTimeout(r,400*Math.pow(2,attempt-1)));
     }
@@ -986,33 +1004,29 @@ async function recAction(act){
   L('rec-action','действие: '+act,['recAction(act)']);
   if(act==='restart-boot'){sessionStorage.removeItem('wm_boot_recovery');location.reload();}
   else if(act==='restart-recovery'){sessionStorage.setItem('wm_boot_recovery','1');location.reload();}
-  else if(act==='close-app'){
-    L('close-app','закрытие приложения',['window.close()']);
-    try{window.close();}catch(e){}
-    setTimeout(()=>{document.body.innerHTML='<div style="position:fixed;inset:0;background:#000;display:flex;align-items:center;justify-content:center;color:#666;font-size:14px;text-align:center;padding:20px;">Приложение закрыто.<br>Можно закрыть вкладку.</div>';try{window.stop();}catch(e){}},300);
-  }
   else if(act==='check-media'){$('panel-media').classList.add('show');await renderMediaList();}
   else if(act==='wipe-all'){
-    if(!confirm('Очистить ВСЕ данные: кэш медиа, настройки и прогресс? Приложение перезапустится.'))return;
+    if(!confirm('Очистить ВСЕ данные: кэш медиа, настройки, прогресс и ЛОГИ? Приложение перезапустится.'))return;
     await clearCaches();await deleteDB('woland_db');await deleteDB('woland_logs');await deleteDB('woland_shaders');
     try{localStorage.clear();sessionStorage.clear();}catch(e){}
     location.reload();
   }
   else if(act==='wipe-media'){
-    if(!confirm('Очистить только кэш медиа? Настройки и прогресс сохранятся.'))return;
+    if(!confirm('Очистить только кэш медиа? Настройки, прогресс и ЛОГИ сохранятся.'))return;
     await clearCaches();await deleteDB('woland_db');
     try{localStorage.removeItem('woland_version');}catch(e){}
     location.reload();
   }
   else if(act==='wipe-saves'){
-    if(!confirm('Очистить настройки и прогресс? Медиа-кэш сохранится.'))return;
+    if(!confirm('Очистить настройки и прогресс? Медиа-кэш и ЛОГИ сохранятся.'))return;
     try{Object.keys(localStorage).forEach(k=>{if(k!=='woland_version')localStorage.removeItem(k);});sessionStorage.clear();}catch(e){}
     location.reload();
   }
-  else if(act==='save-logs'||act==='save-errors')openLogsPanel(act==='save-errors');
+  else if(act==='save-logs-all')     openLogsPanelAll();
+  else if(act==='save-logs-session') openLogsPanelSession();
+  else if(act==='save-logs-range')   openLogsPanelRange();
 }
-document.querySelectorAll('.rec-btn').forEach(b=>b.addEventListener('click',()=>recAction(b.dataset.rec)));
-$('rec-close').addEventListener('click',closeRecovery);
+document.querySelectorAll('.rec-btn').forEach(b=>{if(b.dataset.rec)b.addEventListener('click',()=>recAction(b.dataset.rec));});
 
 async function renderMediaList(){
   const host=$('media-list');
@@ -1049,32 +1063,96 @@ async function renderMediaList(){
   }
 }
 
-function openLogsPanel(errorsOnly){
-  $('logs-panel-title').textContent=errorsOnly?'Сохранить логи ошибок':'Сохранить логи';
-  $('lg-err-only').checked=errorsOnly;
-  const today=new Date().toISOString().slice(0,10);
-  $('lg-from-date').value=today;$('lg-to-date').value=today;
-  $('lg-from-time').value='00:00';$('lg-to-time').value='23:59';
-  $('lg-all').checked=true;
-  $('panel-logs').classList.add('show');
-  updateLogCount();
-  L('rec-logs-open','панель логов открыта (errorsOnly='+errorsOnly+')',['openLogsPanel(errorsOnly)']);
+// ==================== ЛОГИ: ПАНЕЛЬ 1 — ВСЯ ИСТОРИЯ ====================
+function openLogsPanelAll(){
+  $('panel-logs-all').classList.add('show');
+  updateLogAllCount();
+  L('rec-logs-open-all','панель «вся история» открыта',['openLogsPanelAll()']);
 }
-function logOpts(){
+function updateLogAllCount(){
+  try{
+    const n=window.WLogs?WLogs.query({}).length:0;
+    $('lg-all-count').textContent='Записей в памяти: '+n+' (вся история — в IndexedDB)';
+  }catch(e){$('lg-all-count').textContent='Записей: —';}
+}
+$('lg-all-download').addEventListener('click',()=>{
+  if(window.WLogs){WLogs.saveAs({},'wm.logs.all.txt');L('rec-logs-download-all','все логи (.txt)',['WLogs.saveAs({}, wm.logs.all.txt)']);}
+});
+$('lg-all-download-json').addEventListener('click',()=>{
+  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON({},'wm.logs.all.json');L('rec-logs-download-all','все логи (.json)',['WLogs.saveJSON({}, wm.logs.all.json)']);}
+});
+$('lg-all-errors-download').addEventListener('click',()=>{
+  if(window.WLogs){WLogs.saveAs({errorsOnly:true},'wm.errors.all.txt');L('rec-logs-download-all-err','все ошибки (.txt)',['WLogs.saveAs({errorsOnly:true})']);}
+});
+$('lg-all-errors-download-json').addEventListener('click',()=>{
+  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON({errorsOnly:true},'wm.errors.all.json');L('rec-logs-download-all-err','все ошибки (.json)',['WLogs.saveJSON({errorsOnly:true})']);}
+});
+
+// ==================== ЛОГИ: ПАНЕЛЬ 2 — ТЕКУЩАЯ СЕССИЯ ====================
+function openLogsPanelSession(){
+  $('panel-logs-session').classList.add('show');
+  updateLogSessionCount();
+  L('rec-logs-open-session','панель «текущая сессия» открыта',['openLogsPanelSession()']);
+}
+function updateLogSessionCount(){
+  try{
+    const sid=window.WLogs?WLogs.sessionId:null;
+    const n=(window.WLogs&&sid)?WLogs.query({session:sid}).length:0;
+    $('lg-session-count').textContent='Записей в текущей сессии: '+n+' (session='+(sid||'—')+')';
+  }catch(e){$('lg-session-count').textContent='Записей: —';}
+}
+$('lg-session-download').addEventListener('click',()=>{
+  if(window.WLogs){WLogs.saveAs({session:WLogs.sessionId},'wm.logs.session.txt');L('rec-logs-download-session','логи сессии (.txt)',['WLogs.saveAs({session:WLogs.sessionId})']);}
+});
+$('lg-session-download-json').addEventListener('click',()=>{
+  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON({session:WLogs.sessionId},'wm.logs.session.json');L('rec-logs-download-session','логи сессии (.json)',['WLogs.saveJSON({session:WLogs.sessionId})']);}
+});
+$('lg-session-errors-download').addEventListener('click',()=>{
+  if(window.WLogs){WLogs.saveAs({session:WLogs.sessionId,errorsOnly:true},'wm.errors.session.txt');L('rec-logs-download-session-err','ошибки сессии (.txt)',['WLogs.saveAs({session:WLogs.sessionId,errorsOnly:true})']);}
+});
+$('lg-session-errors-download-json').addEventListener('click',()=>{
+  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON({session:WLogs.sessionId,errorsOnly:true},'wm.errors.session.json');L('rec-logs-download-session-err','ошибки сессии (.json)',['WLogs.saveJSON({session:WLogs.sessionId,errorsOnly:true})']);}
+});
+
+// ==================== ЛОГИ: ПАНЕЛЬ 3 — ДИАПАЗОН ВРЕМЕНИ ====================
+function openLogsPanelRange(){
+  const today=new Date().toISOString().slice(0,10);
+  $('lg-range-from-date').value=today;
+  $('lg-range-to-date').value=today;
+  $('lg-range-from-time').value='00:00';
+  $('lg-range-to-time').value='23:59';
+  $('panel-logs-range').classList.add('show');
+  updateLogRangeCount();
+  L('rec-logs-open-range','панель «диапазон времени» открыта',['openLogsPanelRange()']);
+}
+function logRangeOpts(errorsOnly){
   const o={};
-  if(!$('lg-all').checked){
-    const fd=$('lg-from-date').value,ft=$('lg-from-time').value||'00:00';
-    const td=$('lg-to-date').value,tt=$('lg-to-time').value||'23:59';
-    if(fd)o.from=fd+'T'+ft+':00';
-    if(td)o.to=td+'T'+tt+':59';
-  }
-  if($('lg-err-only').checked)o.errorsOnly=true;
+  const fd=$('lg-range-from-date').value,ft=$('lg-range-from-time').value||'00:00';
+  const td=$('lg-range-to-date').value,tt=$('lg-range-to-time').value||'23:59';
+  if(fd)o.from=fd+'T'+ft+':00';
+  if(td)o.to=td+'T'+tt+':59';
+  if(errorsOnly)o.errorsOnly=true;
   return o;
 }
-function updateLogCount(){try{$('lg-count').textContent='Записей: '+(window.WLogs?WLogs.query(logOpts()).length:0);}catch(e){$('lg-count').textContent='Записей: —';}}
-['lg-from-date','lg-from-time','lg-to-date','lg-to-time','lg-all','lg-err-only'].forEach(id=>{const el=$(id);if(el)el.addEventListener('change',updateLogCount);});
-$('lg-download').addEventListener('click',()=>{const o=logOpts();const name=o.errorsOnly?'wm.errors.txt':'wm.logs.txt';if(window.WLogs){WLogs.saveAs(o,name);L('rec-logs-download',name+' ('+WLogs.query(o).length+' записей)',['WLogs.saveAs(opts, name)']);}});
-$('lg-download-json').addEventListener('click',()=>{const o=logOpts();const name=o.errorsOnly?'wm.errors.json':'wm.logs.json';if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON(o,name);L('rec-logs-json',name,['WLogs.saveJSON(opts, name)']);}});
+function updateLogRangeCount(){
+  try{
+    const n=window.WLogs?WLogs.query(logRangeOpts(false)).length:0;
+    $('lg-range-count').textContent='Записей в диапазоне: '+n;
+  }catch(e){$('lg-range-count').textContent='Записей: —';}
+}
+['lg-range-from-date','lg-range-from-time','lg-range-to-date','lg-range-to-time'].forEach(id=>{const el=$(id);if(el)el.addEventListener('change',updateLogRangeCount);});
+$('lg-range-download').addEventListener('click',()=>{
+  if(window.WLogs){WLogs.saveAs(logRangeOpts(false),'wm.logs.range.txt');L('rec-logs-download-range','логи диапазона (.txt)',['WLogs.saveAs(logRangeOpts(false))']);}
+});
+$('lg-range-download-json').addEventListener('click',()=>{
+  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON(logRangeOpts(false),'wm.logs.range.json');L('rec-logs-download-range','логи диапазона (.json)',['WLogs.saveJSON(logRangeOpts(false))']);}
+});
+$('lg-range-errors-download').addEventListener('click',()=>{
+  if(window.WLogs){WLogs.saveAs(logRangeOpts(true),'wm.errors.range.txt');L('rec-logs-download-range-err','ошибки диапазона (.txt)',['WLogs.saveAs(logRangeOpts(true))']);}
+});
+$('lg-range-errors-download-json').addEventListener('click',()=>{
+  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON(logRangeOpts(true),'wm.errors.range.json');L('rec-logs-download-range-err','ошибки диапазона (.json)',['WLogs.saveJSON(logRangeOpts(true))']);}
+});
 
 // ==================== ОСНОВНАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ ====================
 async function startApp(){
@@ -1119,8 +1197,6 @@ async function startApp(){
   L('disclaimer-show','дисклеймер показан',['activateScreen(disclaimer-screen)','startDisclaimerDistortion()']);
 }
 
-// ★ ИСПРАВЛЕНО ★ Клик по дисклеймеру: unlock() ПЕРВЫМ делом (синхронно в жесте),
-// и await init() вместо простого init().
 $('disclaimer-screen').addEventListener('click',async()=>{
   if(FROZEN)return;
 

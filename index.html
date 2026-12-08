@@ -443,7 +443,7 @@ function enterImmersive() {
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ: НАСТОЯЩИЕ 3D-КУБЫ, ЛЕТЯЩИЕ ОТ КАМЕРЫ В ЦЕНТР (ВГЛУБЬ) ★
+// ★ 3D ТУННЕЛЬ: ИДЕАЛЬНЫЙ ПОЛЁТ ВГЛУБЬ ★
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -470,7 +470,7 @@ vec3 bloodify(vec3 c,float e){
 
 vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}
 
-// ★ НАСТОЯЩИЙ 3D-КУБ (6 граней, вращение по 3 осям, Lambert)
+// ★ ИДЕАЛЬНЫЙ 3D КУБ (6 граней, Lambert)
 vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
   vec2 p = (uv - ctr) / size;
   if (abs(p.x) > 1.35 || abs(p.y) > 1.35) return vec3(0.0);
@@ -543,7 +543,7 @@ void main(){
   float rr=max(r,0.0009);
   float depth=0.26/rr;
 
-  // ==================== ФОН: ЗЕЛЁНЫЙ ТУННЕЛЬ ====================
+  // ЗЕЛЁНЫЙ ТУННЕЛЬ
   float star=1.0+0.22*sin((ang+depth*0.55)*6.0);
   float dmod=depth*star;
   float phase=fract(dmod*1.15-t*0.75);
@@ -563,31 +563,29 @@ void main(){
   col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
   col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
 
-  // ==================== 10 КУБОВ: ЛЕТЯТ ОТ КАМЕРЫ В ЦЕНТР ====================
-  // z=0 — только что появился (у краев)
-  // z=1 — долетел до центра (исчез)
+  // ==================== 10 КУБОВ ====================
+  // z=0 — только что появился (максимальный радиус, у камеры)
+  // z=1 — долетел до центра (fade→0)
+  // L=20 (далеко) → 0 (центр)
   for(int i=0;i<10;i++){
     float fi=float(i);
     float sd=fi*7.13+1.7;
     float sp=0.22+h11(sd)*0.18;
     float z=fract(t*sp*u_speed+h11(sd+3.1));
 
-    // Размер: у краев большой, к центру уменьшается
-    float size = 0.025 + (1.0 - z)*(1.0 - z)*0.10;
+    // Радиус: начинается с 1.0 (у камеры) и уменьшается до 0 (в центре)
+    float curRad = 1.0 - z;
+    // Размер: в начале большой (0.15), к центру уменьшается до 0
+    float size = curRad * 0.15;
 
-    // Орбита: у каждого свой радиус (0.4..0.9) и своя фаза
-    float ang2=h11(sd+5.5)*6.2831 + t*(0.10+h11(sd+9.0)*0.12)*u_speed;
-    float rad2 = 0.40 + h11(sd+11.0)*0.50;
-    // Позиция: к центру (z=1) прижимается к 0, у краев (z=0) — на орбите
-    vec2 cp = vec2(cos(ang2), sin(ang2)) * rad2 * (1.0 - z*0.85);
+    // Угол: фиксированный для каждого куба (без вращения орбиты)
+    float ang2 = h11(sd+5.5)*6.2831;
+    // Позиция: двигается строго по радиусу к центру
+    vec2 cp = vec2(cos(ang2), sin(ang2)) * curRad;
 
-    // Разная Z-глубина для каждого (визуально не слипаются)
-    float zPlane = 0.3 + h11(sd+27.0)*0.7;
-    float drawScale = size * (0.6 + zPlane*0.6);
+    if (length(uv-cp) > size*2.0) continue;
 
-    if (length(uv-cp) > drawScale*2.0) continue;
-
-    // Вращение по 3 осям (разные фазы)
+    // Вращение: каждый куб крутится вокруг своих осей
     vec3 rot = vec3(
       t*(0.4+h11(sd+13.0)*0.8)*u_speed + fi*1.7,
       t*(0.3+h11(sd+19.0)*0.6)*u_speed + fi*2.3,
@@ -604,10 +602,10 @@ void main(){
     else if(pk<0.94) cc=vec3(0.56,0.36,0.18);
     else             cc=vec3(0.30,0.70,0.86);
 
-    // Fade: появляется у края (z~0), исчезает в центре (z~0.95)
-    float fade = smoothstep(0.0, 0.08, z) * smoothstep(0.95, 0.88, z);
+    // Fade: появляется при z~0 (сразу у края) и исчезает при z~1 (в центре)
+    float fade = smoothstep(0.0, 0.1, z) * smoothstep(0.9, 1.0, z);
 
-    vec3 cube = drawCube3D(uv, cp, drawScale, rot, cc, fade);
+    vec3 cube = drawCube3D(uv, cp, size, rot, cc, fade);
     float lum = max(max(cube.r, cube.g), cube.b);
     col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
   }
@@ -617,14 +615,13 @@ void main(){
     float fj=float(j);
     float sd=fj*13.77+4.2;
     float z=fract(t*(0.19+h11(sd)*0.15)*u_speed+h11(sd+2.0));
-    float aa2=h11(sd+4.0)*6.2831+t*0.07*u_speed;
-    // Размер: у края большая, в центре маленькая
-    float size = 0.018 + (1.0 - z)*(1.0 - z)*0.06;
-    // Позиция: от края к центру
-    vec2 cp=vec2(cos(aa2),sin(aa2))*(0.25+h11(sd+6.0)*0.30)*(1.0 - z*0.85);
+    float aa2=h11(sd+4.0)*6.2831;
+    float curRad = 1.0 - z;
+    float size = curRad * 0.08;
+    vec2 cp=vec2(cos(aa2),sin(aa2))*curRad;
     if(length(uv-cp)>size*1.8)continue;
     float f=frameBox(uv,cp,size,size*0.22,t*0.3+fj);
-    float fade=smoothstep(0.0,0.11,z)*smoothstep(0.95,0.88,z);
+    float fade=smoothstep(0.0,0.1,z)*smoothstep(0.9,1.0,z);
     col+=vec3(0.96,1.0,0.98)*f*fade*0.95;
   }
 

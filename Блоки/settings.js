@@ -5,8 +5,7 @@ const MUSIC_ID   = 'menu_settings_theme';
 const MUSIC_PATH = './Звуки/Меню/Настройки.opus';
 const DEMO_ID    = 'audio_demo';
 const DEMO_PATH  = './Звуки/Эффекты/Звук.wav';
-const MUSIC_BASE = 0.32;
-const FX_BASE    = 0.8;
+const BASE       = 0.8;          // ★ база шин; трек всегда volume=1.0 ★
 
 const TABS = [
   { id: 'audio',      label: 'Звук' },
@@ -20,16 +19,25 @@ const SPRING_RELEASE = { k: 300, c: 24 };
 const SPRING_DRAG    = { k: 900, c: 50 };
 const BRAKE_MS = 80, BRAKE_DAMP = 55;
 const STRETCH_DIV = 2200, STRETCH_MAX = 0.42;
-const LINE_PAD = 18;
-const LINE_THUMB_TOP = 34;
+const LINE_PAD = 26;             // ★ шире отступ — подписи влезают ★
+const LINE_THUMB_TOP = 36;
 const WALL_Y = 8;
 const WALL_DEAD = 50;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('settings', a, m, c, e); } catch (x) {} };
+
+// аналитическая пружина через WDisplay (одинаково на 60/120 Гц), фолбэк — Эйлер
+function springStep(x, v, target, k, c, dt) {
+  if (window.WDisplay && WDisplay.spring) return WDisplay.spring(x, v, target, k, c, dt);
+  const a = k * (target - x) - c * v;
+  return [x + v * dt, v + a * dt];
+}
 
 const TIPS = {
-  masterVol: 'Громкость музыки настроек и всего, кроме звуков эффектов.',
-  effectsVol: 'Громкость игровых эффектов: шаги, двери, предметы, демо-звук.',
+  masterVol: 'Громкость музыки настроек и всего, кроме звуков эффектов. 100% = уровень устройства, 101–150% — усиление (+0.12 дБ/%).',
+  effectsVol: 'Громкость игровых эффектов: шаги, двери, предметы, демо-звук. Та же кривая дБ.',
   audioMode: 'Режим воспроизведения. При смене играет демо-звук в новом режиме.',
   brightness: 'Общая яркость: 0–150 пунктов, нижняя граница задаётся порогом ниже.',
   minBrightness: 'Нижний порог яркости: при 0% основной яркости видно именно его.',
@@ -38,8 +46,12 @@ const TIPS = {
   render3D: 'Качество 3D-рендеринга объектов и окружения.',
   textureQuality: 'Детализация текстур поверхностей.',
   drawDistance: 'Как далеко видны объекты. Влияет на производительность.',
+  refreshRate: 'Частота обновления интерфейса и рендера. Доступны только режимы, поддерживаемые экраном.',
+  renderHeight: 'Высота рендера в пикселях. Ширина определяется автоматически по соотношению сторон. Меньше высота — быстрее кадр.',
+  flicker: 'Микро-мерцание для сглаживания картинки. Максимум зависит от герцовки экрана.',
   resetAll: 'Вернуть все настройки к заводским. Игра перезапустится.',
   clearCache: 'Очистить кэш медиа и кода. Игра перезапустится.',
+  clearShaders: 'Очистить кэш GPU-шейдеров. Они пересоберутся автоматически.',
   saveLogs: 'Сохранить логи работы приложения в файл wm.logs.txt.'
 };
 
@@ -53,13 +65,14 @@ export const SettingsMenu = {
   _busTimers: { music: null, effects: null },
   _visHandler: null, _ro: null, _reducedMotion: false, _tip: null,
   _tipHandler: null, _tipHost: null, _dialogOpen: false, _pendingDemo: null,
-  _snapshot: null, _canVib: false, _sheenRaf: null,
-  _liq: new Map(), _liqRaf: null,
+  _snapshot: null, _canVib: false,
+  _liq: new Map(),
   _ph: { x:0, y:0, v:0, vy:0, target:0, yT:0, dragging:false, pop:0, press:0, pressS:0, hold:0,
          pressX:0, brakeUntil:0, rawOver:0, wallY:0, hitX:0,
          vibAcc:0, lastVib:0, touchF:0,
-         lastIdx:0, raf:null, lastT:0, centers:[], segW:0, pad:5, downX:0, downY:0, downT:0, moved:false, downIdx:0 },
+         lastIdx:0, centers:[], segW:0, pad:5, downX:0, downY:0, downT:0, moved:false, downIdx:0 },
 
+  // ==================== ВИБРАЦИЯ ====================
   _buzz(ms, el) {
     if (this._canVib) { try { navigator.vibrate(ms); } catch (e) {} return; }
     if (el && el.classList) {
@@ -89,45 +102,10 @@ export const SettingsMenu = {
   _playFree(name) {
     const eng = window.SoundsEngine;
     if (!eng) return;
-    eng.play(name, { type: 'effects', dolby: false });
+    eng.play(name, { type: 'effects', dolby: false, volume: 1.0 });
   },
 
-  _buildLensMap() {
-    const S = 256;
-    const cv = document.createElement('canvas');
-    cv.width = cv.height = S;
-    const g = cv.getContext('2d');
-    const img = g.createImageData(S, S);
-    const vec = new Float32Array(S * S * 2);
-    let maxMag = 0.0001;
-    const K = 1.18;
-    const inner = 1 - 1 / K;
-    for (let y = 0; y < S; y++) {
-      for (let x = 0; x < S; x++) {
-        const nx = (x + 0.5) / S * 2 - 1;
-        const ny = (y + 0.5) / S * 2 - 1;
-        const r = Math.hypot(nx, ny);
-        const i = (y * S + x) * 2;
-        if (r >= 1 || r === 0) { vec[i] = 0; vec[i + 1] = 0; continue; }
-        const bezel = Math.pow(Math.max(0, (r - 0.55) / 0.45), 1.6);
-        const mag = inner + bezel * 0.55;
-        const dx = -nx / r * mag * r;
-        const dy = -ny / r * mag * r;
-        vec[i] = dx; vec[i + 1] = dy;
-        maxMag = Math.max(maxMag, Math.hypot(dx, dy));
-      }
-    }
-    for (let p = 0; p < S * S; p++) {
-      const dx = vec[p * 2] / maxMag, dy = vec[p * 2 + 1] / maxMag;
-      img.data[p * 4]     = Math.round(128 + dx * 127);
-      img.data[p * 4 + 1] = Math.round(128 + dy * 127);
-      img.data[p * 4 + 2] = 128;
-      img.data[p * 4 + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    return cv.toDataURL('image/png');
-  },
-
+  // ==================== ГРЯЗНО/ЧИСТО ====================
   _snapEq() {
     const a = this._snapshot || {}, b = Settings.current || {};
     const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
@@ -159,17 +137,19 @@ export const SettingsMenu = {
 
     this.applyEngineVolumes(0);
     this._renderShell(container);
-    const lensImg = container.querySelector('#wm-lens-img');
-    if (lensImg) lensImg.setAttribute('href', this._buildLensMap());
     this._initPill();
     this._bindWobble(container);
     this._bindSheen(container);
     this._startMusic();
     this._preloadDemo();
     this._bindTooltips(container);
+    this._glassOn(container.querySelector('.settings-layout'));
+
+    // единый кадровый цикл вместо двух rAF
+    if (window.WDisplay) WDisplay.subscribe('settings-tick', (dt) => this._tick(dt));
 
     const layout = container.querySelector('.settings-layout');
-    if (!this._reducedMotion && layout.animate) {
+    if (!this._reducedMotion && layout && layout.animate) {
       layout.animate([{ opacity: 0, transform: 'scale(.985)' }, { opacity: 1, transform: 'none' }],
         { duration: 160, easing: 'cubic-bezier(.32,.72,0,1)' });
     }
@@ -177,19 +157,22 @@ export const SettingsMenu = {
     this._visHandler = () => {
       const eng = window.SoundsEngine;
       if (!this._active || !eng || !eng.ctx) return;
-      if (document.hidden) { eng.ctx.suspend(); this._sleepPill(); this._sleepLiq(); }
-      else { eng.ctx.resume(); this._wakePill(); this._tryMusicRetry(); }
+      if (document.hidden) { eng.ctx.suspend(); this._glassOff(); }
+      else { eng.ctx.resume(); this._tryMusicRetry(); this._glassOn(document.querySelector('.settings-layout')); }
     };
     document.addEventListener('visibilitychange', this._visHandler);
 
-    if (window.WLogs) window.WLogs.info('settings', 'open', 'настройки открыты', ['SettingsMenu.start()', 'Settings.init()', '_renderShell(container)']);
+    L('open', 'настройки открыты', ['SettingsMenu.start()', 'Settings.init()', '_renderShell(container)']);
   },
 
   async leave() {
     this._active = false;
     this._musicToken++;
     this._stopDemo();
-    if (!this._snapEq() && this._snapshot) {
+    this._glassOff();
+    if (window.WDisplay) WDisplay.unsubscribe('settings-tick');
+    const wasClean = this._snapEq();
+    if (!wasClean && this._snapshot) {
       Settings.current = JSON.parse(JSON.stringify(this._snapshot));
       Settings.apply();
     }
@@ -199,17 +182,35 @@ export const SettingsMenu = {
       : Promise.resolve();
     await Promise.all([anim, this._stopMusic(280)]);
     this._cleanup();
-    if (window.WLogs) window.WLogs.info('settings', 'close', 'настройки закрыты (saved=' + this._saved + ')', ['SettingsMenu.leave()', '_stopMusic(280)']);
+    L('close', 'настройки закрыты (откат=' + (!wasClean) + ')', ['SettingsMenu.leave()', '_stopMusic(280)']);
   },
 
   _cleanup() {
-    this._sleepPill(); this._sleepLiq();
+    this._glassOff();
+    if (window.WDisplay) WDisplay.unsubscribe('settings-tick');
     this._unbindTooltips();
     if (this._ro) { this._ro.disconnect(); this._ro = null; }
     if (this._visHandler) { document.removeEventListener('visibilitychange', this._visHandler); this._visHandler = null; }
     clearInterval(this._busTimers.music); clearInterval(this._busTimers.effects);
     this._musicSource = null;
   },
+
+  // ==================== GPU-СТЕКЛО (вместо SVG-линзы) ====================
+  _glassOn(layout) {
+    if (!window.WShaders || !window.WDisplay || !layout) return;
+    let cv = layout.querySelector('.settings-glass-canvas');
+    if (!cv) {
+      cv = document.createElement('canvas');
+      cv.className = 'settings-glass-canvas';
+      cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:0;opacity:.3;pointer-events:none;';
+      layout.insertBefore(cv, layout.children[1] || null);
+    }
+    WDisplay.subscribe('settings-glass', () => {
+      WShaders.apply(cv, 'glass', { time: performance.now() / 1000, renderHeight: Settings.current.renderHeight });
+    });
+    L('shader-glass', 'GPU-стекло включено', ['WDisplay.subscribe(settings-glass)', "WShaders.apply(cv,'glass')"]);
+  },
+  _glassOff() { if (window.WDisplay) WDisplay.unsubscribe('settings-glass'); },
 
   // ==================== МУЗЫКА / ДЕМО ====================
   _ensureMusicBuffer(eng) {
@@ -219,8 +220,12 @@ export const SettingsMenu = {
         const res = await fetch(new URL(MUSIC_PATH, document.baseURI).href, { cache: 'force-cache' });
         if (!res.ok) throw new Error(res.status);
         const buf = await eng.ctx.decodeAudioData(await res.arrayBuffer());
-        if (!eng.loadedBuffers[MUSIC_ID]) eng.loadedBuffers[MUSIC_ID] = buf;
-      } catch (e) {}
+        if (!eng.loadedBuffers[MUSIC_ID]) {
+          eng.loadedBuffers[MUSIC_ID] = buf;
+          eng.normGain[MUSIC_ID] = 1;
+          eng.normMeta[MUSIC_ID] = { normalized: false, reason: 'music-bus' };
+        }
+      } catch (e) { L('music-fetch', 'музыка не загружена', ['fetch(MUSIC_PATH)'], e, 'warn'); }
       finally { this._musicLoading = null; }
     })();
   },
@@ -239,10 +244,11 @@ export const SettingsMenu = {
       eng.setDolbyIntensity(100);
       this._musicStartedAt = eng.ctx.currentTime;
       eng.setMasterVolume('music', 0);
-      this._musicSource = eng.play(MUSIC_ID, { type: 'music', loop: true, volume: this._musicTrackVolume(), dolby: Settings.current.audioMode === 'dolby' });
+      // ★ трек volume = 1.0 — множитель ползунка ТОЛЬКО в шине ★
+      this._musicSource = eng.play(MUSIC_ID, { type: 'music', loop: true, volume: 1.0, dolby: Settings.current.audioMode === 'dolby' });
       this._fadeBus('music', this._musicBusTarget(), 700);
-      if (window.WLogs) window.WLogs.info('settings', 'music-start', 'музыка настроек запущена', ['_startMusic()', 'eng.play(MUSIC_ID, ...)']);
-    } catch (e) { console.warn('[Settings] музыка:', e); if (window.WLogs) window.WLogs.error('settings', 'music-start', 'ошибка запуска музыки', ['eng.play(MUSIC_ID, ...)'], e); }
+      L('music-start', 'музыка настроек запущена, bus=' + this._musicBusTarget().toFixed(3), ['_startMusic()', 'eng.play(MUSIC_ID,{volume:1.0})']);
+    } catch (e) { L('music-start', 'ошибка запуска музыки', ['eng.play(MUSIC_ID)'], e, 'error'); }
   },
   _tryMusicRetry() {
     if (this._musicRetry && this._active && !this._musicSource) { this._musicRetry = false; this._startMusic(); }
@@ -261,7 +267,7 @@ export const SettingsMenu = {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const buf = await eng.ctx.decodeAudioData(await res.arrayBuffer());
         if (buf) { eng.loadedBuffers[DEMO_ID] = buf; return true; }
-      } catch (e) { console.warn('[Settings] демо fetch (' + mode + '):', e); }
+      } catch (e) { L('demo-fetch', 'демо fetch (' + mode + ')', ['fetch(DEMO_PATH)'], e, 'warn'); }
     }
     return false;
   },
@@ -284,7 +290,7 @@ export const SettingsMenu = {
       return;
     }
     this._stopDemo();
-    const opts = { type: 'effects', modeOverride: mode, volume: 1 };
+    const opts = { type: 'effects', modeOverride: mode, volume: 1.0 };
     if (mode === 'stereo') opts.channelGains = [0.4, 0.6];
     if (mode === 'dolby')  opts.panSweep = true;
     const src = eng.play(DEMO_ID, opts);
@@ -292,7 +298,7 @@ export const SettingsMenu = {
       this._demoSource = src;
       src.addEventListener('ended', () => { if (this._demoSource === src) this._demoSource = null; });
     }
-    if (window.WLogs) window.WLogs.info('settings', 'demo-play', 'демо режима: ' + mode, ['_playDemoForMode(mode)', 'eng.play(DEMO_ID, opts)']);
+    L('demo-play', 'демо режима: ' + mode, ['_playDemoForMode(mode)', 'eng.play(DEMO_ID, opts)']);
   },
 
   // ==================== ЗАМОК ====================
@@ -308,14 +314,19 @@ export const SettingsMenu = {
     const layout = document.querySelector('.settings-layout');
     layout?.classList.add('sound-locked');
     setTimeout(() => { if (!this.isLocked()) document.querySelector('.settings-layout')?.classList.remove('sound-locked'); }, ms);
-    if (eng) eng.play(name, { type: 'effects', dolby: false, cutTo: name === 'reset' ? 0.5 : 0 });
+    if (eng) eng.play(name, { type: 'effects', dolby: false, volume: 1.0, cutTo: name === 'reset' ? 0.5 : 0 });
+    L('ui-sound', name, ['playUI(name)', 'eng.play(name,{volume:1.0})']);
     return new Promise(res => setTimeout(() => res(true), ms));
   },
 
-  // ==================== ГРОМКОСТЬ ====================
-  _musicBusTarget() { return clamp(Settings.current.masterVolume ?? 100, 0, 150) / 100 * MUSIC_BASE; },
-  _fxBusTarget()    { return clamp(Settings.current.effectsVolume ?? 100, 0, 150) / 100 * FX_BASE; },
-  _musicTrackVolume() { return MUSIC_BASE * clamp(Settings.current.masterVolume ?? 100, 0, 150) / 100; },
+  // ==================== ГРОМКОСТЬ (dB-кривая из settings-manager) ====================
+  _volLin(pct) {
+    if (Settings.volumeToLinear) return Settings.volumeToLinear(pct);
+    const p = clamp(pct ?? 100, 0, 150);
+    return p <= 100 ? p / 100 : Math.pow(10, 0.12 * (p - 100) / 20);
+  },
+  _musicBusTarget() { return BASE * this._volLin(Settings.current.masterVolume); },
+  _fxBusTarget()    { return BASE * this._volLin(Settings.current.effectsVolume); },
   applyEngineVolumes(ms = 120) {
     this._fadeBus('music', this._musicBusTarget(), ms);
     this._fadeBus('effects', this._fxBusTarget(), ms);
@@ -352,8 +363,8 @@ export const SettingsMenu = {
     eng.stop(this._musicSource);
     this._musicStartedAt = eng.ctx.currentTime - offset;
     eng.setDolbyIntensity(100);
-    this._musicSource = eng.play(MUSIC_ID, { type: 'music', loop: true, volume: this._musicTrackVolume(), offset, dolby: Settings.current.audioMode === 'dolby' });
-    if (window.WLogs) window.WLogs.info('settings', 'music-restart', 'музыка перезапущена с offset=' + offset.toFixed(2), ['_restartMusicWithMode()', 'eng.play(MUSIC_ID, {offset})']);
+    this._musicSource = eng.play(MUSIC_ID, { type: 'music', loop: true, volume: 1.0, offset, dolby: Settings.current.audioMode === 'dolby' });
+    L('music-restart', 'перезапуск с offset=' + offset.toFixed(2), ['_restartMusicWithMode()', 'eng.play(...,{offset})']);
   },
 
   // ==================== ВОЛНА: ТОЛЬКО КНОПКИ ====================
@@ -377,23 +388,15 @@ export const SettingsMenu = {
     const layout = host.querySelector('.settings-layout');
     if (!layout) return;
     let px = 50, py = 40, queued = false;
-    const apply = () => {
-      queued = false;
-      layout.style.setProperty('--gx', px + '%');
-      layout.style.setProperty('--gy', py + '%');
+    const apply = () => { queued = false; layout.style.setProperty('--gx', px + '%'); layout.style.setProperty('--gy', py + '%'); };
+    const upd = (e) => {
+      const r = layout.getBoundingClientRect();
+      px = clamp((e.clientX - r.left) / r.width * 100, 0, 100);
+      py = clamp((e.clientY - r.top) / r.height * 100, 0, 100);
+      if (!queued) { queued = true; requestAnimationFrame(apply); }
     };
-    layout.addEventListener('pointermove', (e) => {
-      const r = layout.getBoundingClientRect();
-      px = clamp((e.clientX - r.left) / r.width * 100, 0, 100);
-      py = clamp((e.clientY - r.top) / r.height * 100, 0, 100);
-      if (!queued) { queued = true; requestAnimationFrame(apply); }
-    }, { passive: true });
-    layout.addEventListener('pointerdown', (e) => {
-      const r = layout.getBoundingClientRect();
-      px = clamp((e.clientX - r.left) / r.width * 100, 0, 100);
-      py = clamp((e.clientY - r.top) / r.height * 100, 0, 100);
-      if (!queued) { queued = true; requestAnimationFrame(apply); }
-    }, { passive: true });
+    layout.addEventListener('pointermove', upd, { passive: true });
+    layout.addEventListener('pointerdown', upd, { passive: true });
   },
 
   // ==================== ТУЛТИПЫ ====================
@@ -406,6 +409,7 @@ export const SettingsMenu = {
       else if (e.type === 'click') {
         if (icon) {
           e.preventDefault(); e.stopPropagation();
+          if (!this.isLocked()) this.playUI('btn_click');
           if (this._tip?.classList.contains('show')) this._hideTip(); else this._showTip(icon);
         } else if (this._tip && !this._tip.contains(e.target)) this._hideTip();
       }
@@ -431,11 +435,13 @@ export const SettingsMenu = {
     tip.className = 'wm-tooltip'; tip.textContent = text;
     document.body.appendChild(tip); this._tip = tip;
     requestAnimationFrame(() => {
+      if (!tip.isConnected) return;
       const r = icon.getBoundingClientRect(); const tr = tip.getBoundingClientRect();
       tip.style.left = Math.max(8, Math.min(window.innerWidth - tr.width - 8, r.left + r.width / 2 - tr.width / 2)) + 'px';
       tip.style.top  = Math.max(8, r.top - tr.height - 8) + 'px';
       tip.classList.add('show');
     });
+    L('tooltip', text.slice(0, 40), ['_showTip(icon)']);
   },
   _hideTip() { if (this._tip) { this._tip.remove(); this._tip = null; } },
 
@@ -444,13 +450,6 @@ export const SettingsMenu = {
     container.innerHTML = `
       <div class="settings-layout">
         <div class="wm-fog" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-        <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-          <filter id="wm-lens" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
-            <feImage id="wm-lens-img" href="" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"/>
-            <feDisplacementMap in="SourceGraphic" in2="map" scale="34" xChannelSelector="R" yChannelSelector="G" result="disp"/>
-            <feGaussianBlur in="disp" stdDeviation="0.4"/>
-          </filter>
-        </svg>
 
         <div class="settings-header">
           <button id="btn-settings-back" class="g-btn ghost">‹ Выйти</button>
@@ -463,12 +462,12 @@ export const SettingsMenu = {
         <div class="cat-bar-wrap">
           <div class="cat-bar" id="cat-bar" role="tablist" aria-label="Категории настроек">
             <div class="pill" id="cat-pill" aria-hidden="true">
-              <div class="pill-lens"></div><span class="pill-press"></span><span class="pill-vspill"></span>
+              <span class="pill-press"></span><span class="pill-vspill"></span>
             </div>
             ${TABS.map(t => `
               <button class="cat-btn ${this.currentTab === t.id ? 'active' : ''}" role="tab"
                 aria-selected="${this.currentTab === t.id}" tabindex="${this.currentTab === t.id ? 0 : -1}"
-                data-cat="${t.id}">${t.label}</button>`).join('')}
+                data-cat="${esc(t.id)}">${esc(t.label)}</button>`).join('')}
           </div>
         </div>
 
@@ -504,9 +503,9 @@ export const SettingsMenu = {
       }
       if (!(await this.playUI('btn_back'))) return;
       await this.leave();
-      const mod = await import('./menu.js');
-      if (mod?.Menu) mod.Menu.start('menu');
-      if (window.WLogs) window.WLogs.info('settings', 'back', 'выход из настроек', ["$('#btn-settings-back').onclick", 'this.leave()']);
+      try { const mod = await import('./menu.js'); if (mod?.Menu) mod.Menu.start('menu'); }
+      catch (e) { L('back', 'menu.js не загружен', ["import('./menu.js')"], e, 'error'); if (window.WError) WError.blockLoad('menu.js', e); }
+      L('back', 'выход из настроек', ["$('#btn-settings-back').onclick", 'this.leave()']);
     };
     container.querySelector('#btn-settings-save').onclick = () => this.saveSettings();
 
@@ -549,7 +548,6 @@ export const SettingsMenu = {
     if (Math.abs(ph.v) > 40) ph.brakeUntil = performance.now() + BRAKE_MS;
     ph.target = ph.centers[idx];
     ph.lastIdx = idx;
-    this._wakePill();
     this._commit(idx);
   },
   _commit(idx) {
@@ -558,7 +556,7 @@ export const SettingsMenu = {
       this.currentTab = cat; this.activeCategory = cat;
       this._updateTabsAria();
       this._buzz(10);
-      if (window.WLogs) window.WLogs.info('settings', 'tab-switch', 'вкладка: ' + cat, ['_commit(idx)', '_updateTabsAria()']);
+      L('tab-switch', 'вкладка: ' + cat, ['_commit(idx)', '_updateTabsAria()']);
     }
   },
   _updateTabsAria() {
@@ -582,7 +580,7 @@ export const SettingsMenu = {
   // ==================== КОНТЕНТ ====================
   _fillPage(page, cat) {
     page.setAttribute('role', 'tabpanel');
-    if (cat === 'audio')      this._pageAudio(page);
+    if (cat === 'audio')           this._pageAudio(page);
     else if (cat === 'brightness') this._pageBrightness(page);
     else if (cat === 'graphics')   this._pageGraphics(page);
     else if (cat === 'system')     this._pageSystem(page);
@@ -590,12 +588,12 @@ export const SettingsMenu = {
 
   _sliderHTML(id, label, min, max, val, tipKey) {
     return `
-      <div class="setting-group glass" ${tipKey ? `data-tooltip="${TIPS[tipKey]}"` : ''}>
-        <label><span>${label}: <b id="val-${id}">${val}</b></span>${tipKey ? '<span class="tip-icon" aria-label="Справка">?</span>' : ''}</label>
-        <div class="liq-line" id="set-${id}" data-key="${id}" data-cont="1" data-min="${min}" data-max="${max}" data-val="${val}" tabindex="0">
+      <div class="setting-group glass" ${tipKey ? `data-tooltip="${esc(TIPS[tipKey])}"` : ''}>
+        <label><span>${esc(label)}: <b id="val-${esc(id)}">${esc(val)}</b></span>${tipKey ? '<span class="tip-icon" aria-label="Справка">?</span>' : ''}</label>
+        <div class="liq-line" id="set-${esc(id)}" data-key="${esc(id)}" data-cont="1" data-min="${min}" data-max="${max}" data-val="${esc(val)}" tabindex="0">
           <span class="liq-track"></span>
           <span class="liq-fill"></span>
-          <span class="liq-thumb"><span class="liq-lens"></span><span class="liq-shine"></span><span class="liq-vspill"></span></span>
+          <span class="liq-thumb"><span class="liq-shine"></span><span class="liq-vspill"></span></span>
         </div>
       </div>`;
   },
@@ -604,16 +602,16 @@ export const SettingsMenu = {
     const idx = Math.max(0, options.findIndex(o => o[0] === current));
     const n = options.length;
     return `
-      <div class="setting-group glass" ${tipKey ? `data-tooltip="${TIPS[tipKey]}"` : ''}>
-        <label><span>${label}:</span>${tipKey ? '<span class="tip-icon" aria-label="Справка">?</span>' : ''}</label>
-        <div class="liq-line" id="set-${id}" data-key="${id}" data-idx="${idx}" tabindex="0">
+      <div class="setting-group glass" ${tipKey ? `data-tooltip="${esc(TIPS[tipKey])}"` : ''}>
+        <label><span>${esc(label)}:</span>${tipKey ? '<span class="tip-icon" aria-label="Справка">?</span>' : ''}</label>
+        <div class="liq-line wide-labels" id="set-${esc(id)}" data-key="${esc(id)}" data-idx="${idx}" tabindex="0">
           <span class="liq-track"></span>
           <span class="liq-fill"></span>
-          <span class="liq-thumb"><span class="liq-lens"></span><span class="liq-shine"></span><span class="liq-vspill"></span></span>
+          <span class="liq-thumb"><span class="liq-shine"></span><span class="liq-vspill"></span></span>
           ${options.map(([v, t], i) => `
-            <button type="button" class="liq-stop ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${v}"
+            <button type="button" class="liq-stop ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${esc(v)}"
               style="--t:${n > 1 ? i / (n - 1) : 0.5}" role="radio" aria-checked="${i === idx}">
-              <span class="liq-label">${t}</span><span class="liq-dot"></span>
+              <span class="liq-label">${esc(t)}</span><span class="liq-dot"></span>
             </button>`).join('')}
         </div>
       </div>`;
@@ -648,11 +646,10 @@ export const SettingsMenu = {
       onLive: opts.onLive, onRelease: opts.onRelease
     };
     this._liq.set(line, st);
-    const valueAt = (x) => Math.round(st.cMin + (clamp(x, st.min, st.max) - st.min) / ((st.max - st.min) || 1) * (st.cMax - st.cMin));
-    st.valueAt = valueAt;
-    const measure = () => {
+    st.valueAt = (x) => Math.round(st.cMin + (clamp(x, st.min, st.max) - st.min) / ((st.max - st.min) || 1) * (st.cMax - st.cMin));
+    st.measure = () => {
       const r = line.getBoundingClientRect();
-      st.min = LINE_PAD; st.max = r.width - LINE_PAD; st.width = r.width;
+      st.min = LINE_PAD; st.max = Math.max(st.min + 10, r.width - LINE_PAD); st.width = r.width;
       if (!cont) st.pos = stops.map((_, i) => st.min + (st.max - st.min) * (n > 1 ? i / (n - 1) : 0.5));
       if (!st.measured) {
         if (cont) {
@@ -664,17 +661,16 @@ export const SettingsMenu = {
         st.measured = true;
       }
     };
-    st.measure = measure;
-    measure();
+    st.measure();
     this._bindTouchForce(line, st);
 
     line.addEventListener('pointerdown', (e) => {
       if (!this._active) return;
       this._tryMusicRetry();
-      line.setPointerCapture(e.pointerId);
+      try { line.setPointerCapture(e.pointerId); } catch (err) {}
       const r = line.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
-      measure();
+      st.measure();
       st.touched = true;
       st.downT = performance.now(); st.downX = x; st.downY = y; st.moved = false; st.changed = false;
       st.press = this._pressFrom(e, st); st.pressX = x;
@@ -682,15 +678,15 @@ export const SettingsMenu = {
       st.grab = Math.abs(x - st.x) < 30 && Math.abs(y - LINE_THUMB_TOP) < 30;
       if (Math.abs(st.v) > 40) st.brakeUntil = performance.now() + BRAKE_MS;
       if (!st.grab) {
-        if (cont) { st.target = clamp(x, st.min, st.max); this._syncLabel(st, valueAt(st.target)); }
+        if (cont) { st.target = clamp(x, st.min, st.max); this._syncLabel(st, st.valueAt(st.target)); }
         else {
           const i = clamp(Math.round((x - st.min) / ((st.max - st.min) / (n - 1 || 1))), 0, n - 1);
           st.target = st.pos[i];
           this._liqCommit(st, i);
         }
       }
-      this._wakeLiq();
     });
+
     line.addEventListener('pointermove', (e) => {
       if (!st.downT) return;
       const r = line.getBoundingClientRect();
@@ -704,33 +700,33 @@ export const SettingsMenu = {
       const dy = y - st.downY;
       st.yT = clamp(dy * 0.12, -WALL_Y, WALL_Y);
       st.wallY = Math.max(0, Math.abs(dy) - WALL_DEAD);
-      if (cont) this._syncLabel(st, valueAt(st.target));
+      if (cont) this._syncLabel(st, st.valueAt(st.target));
       else {
         const i = clamp(Math.round((st.target - st.min) / ((st.max - st.min) / (n - 1 || 1))), 0, n - 1);
         if (st.lastStop === -1) st.lastStop = i;
         if (i !== st.lastStop) { st.lastStop = i; st.pop = 1; }
       }
-      this._wakeLiq();
     });
+
     const up = (e) => {
       if (!st.downT) return;
       const wasDrag = st.moved && st.grab;
       st.downT = 0; st.dragging = false; st.lastStop = -1;
       st.rawOver = 0; st.wallY = 0; st.yT = 0;
-      try { line.releasePointerCapture(e.pointerId); } catch (_) {}
+      try { line.releasePointerCapture(e.pointerId); } catch (err) {}
       if (wasDrag) {
-        if (cont) { st.target = clamp(st.x, st.min, st.max); this._syncLabel(st, valueAt(st.target)); }
+        if (cont) { st.target = clamp(st.x, st.min, st.max); this._syncLabel(st, st.valueAt(st.target)); }
         else {
           const i = clamp(Math.round((st.x - st.min) / ((st.max - st.min) / (n - 1 || 1))), 0, n - 1);
           st.target = st.pos[i];
           this._liqCommit(st, i);
         }
-        this._wakeLiq();
       }
       this._liqRelease(st);
     };
     line.addEventListener('pointerup', up);
     line.addEventListener('pointercancel', up);
+
     stops.forEach((btn, i) => {
       btn.onclick = (e) => {
         e.stopPropagation();
@@ -738,11 +734,11 @@ export const SettingsMenu = {
         st.touched = true;
         if (Math.abs(st.v) > 40) st.brakeUntil = performance.now() + BRAKE_MS;
         st.target = st.pos[i];
-        this._wakeLiq();
         this._liqCommit(st, i);
         this._liqRelease(st);
       };
     });
+
     line.addEventListener('keydown', (e) => {
       const step = e.shiftKey ? 10 : 1;
       let handled = true;
@@ -752,21 +748,23 @@ export const SettingsMenu = {
         if (e.key === 'ArrowRight' || e.key === 'ArrowUp') st.target = clamp(st.target + px, st.min, st.max);
         else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') st.target = clamp(st.target - px, st.min, st.max);
         else handled = false;
-        if (handled) { st.changed = true; this._syncLabel(st, valueAt(st.target)); this._wakeLiq(); this._liqRelease(st); }
+        if (handled) { st.changed = true; this._syncLabel(st, st.valueAt(st.target)); this._liqRelease(st); }
       } else {
         let i = st.idx;
         if (e.key === 'ArrowRight' || e.key === 'ArrowUp') i = clamp(i + 1, 0, n - 1);
         else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') i = clamp(i - 1, 0, n - 1);
         else handled = false;
-        if (handled) { st.target = st.pos[i]; this._wakeLiq(); this._liqCommit(st, i); this._liqRelease(st); }
+        if (handled) { st.target = st.pos[i]; this._liqCommit(st, i); this._liqRelease(st); }
       }
       if (handled) e.preventDefault();
     });
+
     this._renderLiq(st);
   },
 
   _liqCommit(st, i) {
-    const val = st.el.querySelectorAll('.liq-stop')[i]?.dataset.val;
+    const el = st.el.querySelectorAll('.liq-stop')[i];
+    const val = el ? el.dataset.val : null;
     if (!val) return;
     st.el.querySelectorAll('.liq-stop').forEach((b, j) => {
       b.classList.toggle('on', j === i); b.setAttribute('aria-checked', j === i);
@@ -777,7 +775,8 @@ export const SettingsMenu = {
   _liqRelease(st) {
     const thumb = st.el.querySelector('.liq-thumb');
     if (st.key === 'audioMode') {
-      const val = st.el.querySelectorAll('.liq-stop')[st.idx]?.dataset.val;
+      const el = st.el.querySelectorAll('.liq-stop')[st.idx];
+      const val = el ? el.dataset.val : null;
       if (!val) return;
       this._playDemoForMode(val);
       this._buzz(this._canVib ? [10, 30, 14] : 10, thumb);
@@ -787,12 +786,13 @@ export const SettingsMenu = {
         if (st.onRelease) st.onRelease(val);
       }
       st.changed = false;
-      if (window.WLogs) window.WLogs.info('settings', 'audio-mode', 'режим звука: ' + val, ['_liqRelease(st)', '_playDemoForMode(val)']);
+      L('audio-mode', 'режим: ' + val, ['_liqRelease(st)', '_playDemoForMode(val)']);
       return;
     }
     if (!st.changed) return;
     if (!st.cont) {
-      const val = st.el.querySelectorAll('.liq-stop')[st.idx]?.dataset.val;
+      const el = st.el.querySelectorAll('.liq-stop')[st.idx];
+      const val = el ? el.dataset.val : null;
       if (val && Settings.current[st.key] !== val) {
         Settings.set(st.key, val);
         this._syncDirty();
@@ -801,47 +801,55 @@ export const SettingsMenu = {
     } else this._syncDirty();
     this._playFree('btn_select');
     this._buzz(this._canVib ? [8, 24, 10] : 8, thumb);
+    L('value-change', st.key + ' = ' + st.lastV, ['_liqRelease(st)', 'Settings.set(key,val)']);
     st.changed = false;
-    if (window.WLogs) window.WLogs.info('settings', 'value-change', st.key + ' = ' + st.lastV, ['_liqRelease(st)', 'Settings.set(st.key, val)']);
   },
 
-  _wakeLiq() {
-    if (this._liqRaf !== null || !this._active) return;
-    let last = performance.now();
-    const tick = (t) => {
-      this._liqRaf = null;
-      if (!this._active) return;
-      const dt = clamp((t - last) / 1000, 0, 1 / 30);
-      last = t;
-      let any = false;
-      this._liq.forEach(st => {
-        if (!st.el.isConnected) return;
-        const braking = !st.dragging && t < st.brakeUntil;
-        const s = st.dragging ? SPRING_DRAG : SPRING_RELEASE;
-        const nn = Math.max(1, Math.ceil(dt / (1 / 144)));
-        const h = dt / nn;
-        for (let i = 0; i < nn; i++) {
-          const a  = braking ? -BRAKE_DAMP * st.v  : s.k * (st.target - st.x) - s.c * st.v;
-          const ay = braking ? -BRAKE_DAMP * st.vy : s.k * ((st.yT || 0) - st.y) - s.c * st.vy;
-          st.v += a * h;  st.x += st.v * h;
-          st.vy += ay * h; st.y += st.vy * h;
-        }
-        const atWallX = (st.x <= st.min + 0.5 && st.v < 0) || (st.x >= st.max - 0.5 && st.v > 0);
-        st.hitX = Math.max(st.hitX * Math.exp(-6 * dt), atWallX ? Math.abs(st.v) / 900 : 0);
-        st.x = clamp(st.x, st.min, st.max);
-        st.pop *= Math.exp(-7 * dt);
-        st.pressS += (st.press - (st.pressS || 0)) * Math.min(1, dt * 12);
-        st.hold   += ((st.downT ? 1 : 0) - (st.hold || 0)) * Math.min(1, dt * 10);
-        this._vibMove(st, dt, st.el.querySelector('.liq-thumb'));
-        this._renderLiq(st);
-        if (st.dragging || Math.abs(st.v) > 1 || Math.abs(st.vy) > 1 || Math.abs(st.target - st.x) > 0.25 ||
-            Math.abs(st.y) > 0.2 || st.downT || st.hold > 0.02 || st.hitX > 0.02) any = true;
-      });
-      if (any) this._liqRaf = requestAnimationFrame(tick);
-    };
-    this._liqRaf = requestAnimationFrame(tick);
+  // ==================== ЕДИНЫЙ КАДРОВЫЙ ТИК ====================
+  _tick(dt) {
+    if (!this._active) return;
+    const now = performance.now();
+
+    // шайбы
+    this._liq.forEach(st => {
+      if (!st.el.isConnected) return;
+      const braking = !st.dragging && now < st.brakeUntil;
+      const s = st.dragging ? SPRING_DRAG : SPRING_RELEASE;
+      const k = braking ? 60 : s.k, c = braking ? BRAKE_DAMP : s.c;
+      const tgt = braking ? st.x : st.target;
+      const [nx, nv] = springStep(st.x, st.v, tgt, k, c, dt);
+      const [ny, nvy] = springStep(st.y, st.vy, st.yT || 0, s.k, s.c, dt);
+      st.x = nx; st.v = nv; st.y = ny; st.vy = nvy;
+      const atWallX = (st.x <= st.min + 0.5 && st.v < 0) || (st.x >= st.max - 0.5 && st.v > 0);
+      st.hitX = Math.max(st.hitX * Math.exp(-6 * dt), atWallX ? Math.abs(st.v) / 900 : 0);
+      st.x = clamp(st.x, st.min, st.max);
+      st.pop *= Math.exp(-7 * dt);
+      st.pressS += (st.press - (st.pressS || 0)) * Math.min(1, dt * 12);
+      st.hold += ((st.downT ? 1 : 0) - (st.hold || 0)) * Math.min(1, dt * 10);
+      this._vibMove(st, dt, st.el.querySelector('.liq-thumb'));
+      this._renderLiq(st);
+    });
+
+    // капля категорий
+    const ph = this._ph;
+    if (ph.centers.length) {
+      const braking = !ph.dragging && now < ph.brakeUntil;
+      const s = ph.dragging ? SPRING_DRAG : SPRING_RELEASE;
+      const k = braking ? 60 : s.k, c = braking ? BRAKE_DAMP : s.c;
+      const tgt = braking ? ph.x : ph.target;
+      const [nx, nv] = springStep(ph.x, ph.v, tgt, k, c, dt);
+      const [ny, nvy] = springStep(ph.y, ph.vy, ph.yT || 0, s.k, s.c, dt);
+      ph.x = nx; ph.v = nv; ph.y = ny; ph.vy = nvy;
+      const c0 = ph.centers[0], cN = ph.centers[TABS.length - 1];
+      const atWallX = (ph.x <= c0 + 0.5 && ph.v < 0) || (ph.x >= cN - 0.5 && ph.v > 0);
+      ph.hitX = Math.max((ph.hitX || 0) * Math.exp(-6 * dt), atWallX ? Math.abs(ph.v) / 900 : 0);
+      ph.pop *= Math.exp(-7 * dt);
+      ph.pressS += (ph.press - (ph.pressS || 0)) * Math.min(1, dt * 12);
+      ph.hold += ((ph.downT ? 1 : 0) - (ph.hold || 0)) * Math.min(1, dt * 10);
+      this._vibMove(ph, dt, document.getElementById('cat-pill'));
+      this._renderPill();
+    }
   },
-  _sleepLiq() { if (this._liqRaf !== null) { cancelAnimationFrame(this._liqRaf); this._liqRaf = null; } },
 
   _renderLiq(st) {
     const thumb = st.el.querySelector('.liq-thumb');
@@ -906,21 +914,50 @@ export const SettingsMenu = {
   },
 
   _pageGraphics(page) {
+    const D = window.WDisplay;
+    const hzOpts = (D ? D.hzOptions() : [60]).map(h => [String(h), h + ' Гц']);
+    const hOpts  = (D ? D.heightOptions() : [720]).map(h => [String(h), h >= 2160 ? (h === 2160 ? '4K' : h + 'p') : h + 'p']);
+    const fm = D ? D.flickerMax() : 2;
+    const flOpts = []; for (let i = 0; i <= fm; i++) flOpts.push([String(i), i === 0 ? 'Выкл' : String(i)]);
+
     const defs = [
       { id: 'shadows',        label: 'Тени',                 tip: 'shadows',        options: [['ultra','Ультра'],['high','Высокие'],['medium','Средние'],['low','Низкие'],['simple','Простые'],['off','Выкл']] },
       { id: 'realisticLight', label: 'Реалистичный свет',    tip: 'realisticLight', options: [['ultra','Ультра'],['high','Высокий'],['medium','Средний'],['low','Низкий']] },
       { id: 'render3D',       label: '3D-рендер',            tip: 'render3D',       options: [['no_distortion','Без искажений'],['ultra','Ультра'],['high','Высокий'],['medium','Средний'],['low','Низкий']] },
       { id: 'textureQuality', label: 'Качество текстур',     tip: 'textureQuality', options: [['ultra','Ультра'],['high','Высокий'],['medium','Средний'],['low','Низкий']] },
-      { id: 'drawDistance',   label: 'Дальность прорисовки', tip: 'drawDistance',   options: [['no_simplification','Без упрощений'],['far','Дальний'],['near','Недалёкий'],['close','Ближний']] }
+      { id: 'drawDistance',   label: 'Дальность прорисовки', tip: 'drawDistance',   options: [['no_simplification','Без упрощений'],['far','Дальний'],['near','Недалёкий'],['close','Ближний']] },
+      { id: 'refreshRate',    label: 'Частота обновления',   tip: 'refreshRate',    options: hzOpts },
+      { id: 'renderHeight',   label: 'Разрешение (высота)',  tip: 'renderHeight',   options: hOpts },
+      { id: 'flicker',        label: 'Мерцание',             tip: 'flicker',        options: flOpts }
     ];
-    page.innerHTML = defs.map(d => this._lineHTML(d.id, d.label, d.options, Settings.current[d.id], d.tip)).join('') +
+    page.innerHTML = defs.map(d => this._lineHTML(d.id, d.label, d.options, String(Settings.current[d.id]), d.tip)).join('') +
       `<button id="btn-recommended" class="g-btn ghost wide">Рекомендуемые значения</button>`;
-    defs.forEach(d => this._bindLine(page, d.id, d.id));
+
+    defs.forEach(d => {
+      const numeric = ['refreshRate', 'renderHeight', 'flicker'].includes(d.id);
+      this._bindLine(page, d.id, d.id, {
+        onRelease: (v) => {
+          Settings.set(d.id, numeric ? Number(v) : v);
+          if (numeric && window.WDisplay) { WDisplay.setTargets(Settings.current); this._applyRenderTargets(); }
+        }
+      });
+    });
     this._bindRecommended(page, 'graphics', 'Сброс графики', 'Вернуть рекомендуемые настройки графики?');
+    this._applyRenderTargets();
+  },
+
+  _applyRenderTargets() {
+    if (!window.WDisplay) return;
+    document.querySelectorAll('.settings-glass-canvas').forEach(cv => {
+      WDisplay.applyRender(cv, { renderHeight: Settings.current.renderHeight });
+    });
+    L('render-applied', 'renderHeight=' + Settings.current.renderHeight, ['WDisplay.applyRender(cv,{renderHeight})']);
   },
 
   _bindRecommended(page, category, title, text) {
-    page.querySelector('#btn-recommended').onclick = async () => {
+    const btn = page.querySelector('#btn-recommended');
+    if (!btn) return;
+    btn.onclick = async () => {
       if (this.isLocked() || this._dialogOpen) return;
       const ok = await this.confirmDialog({ title, text, okText: 'Сбросить', cancelText: 'Отмена' });
       if (!ok) return;
@@ -929,24 +966,28 @@ export const SettingsMenu = {
       if (category === 'audio') { this.applyEngineVolumes(150); this._restartMusicWithMode(); }
       TABS.forEach((t, i) => this._rebuildPage(i));
       this._syncDirty();
-      if (window.WLogs) window.WLogs.info('settings', 'reset-category', 'сброшена категория: ' + category, ['_bindRecommended(page, category)', 'Settings.resetCategory(category)']);
+      L('reset-category', 'категория: ' + category, ['Settings.resetCategory(cat)', '_rebuildPage(i)']);
     };
   },
 
   _pageSystem(page) {
     page.innerHTML = `
       <div class="system-actions">
-        <button id="btn-reset-settings" class="g-btn danger wide" data-tooltip="${TIPS.resetAll}">
+        <button id="btn-reset-settings" class="g-btn danger wide" data-tooltip="${esc(TIPS.resetAll)}">
           <span class="tip-icon btn-tip" aria-label="Справка">?</span>Сбросить все настройки
         </button>
-        <button id="btn-clear-cache" class="g-btn danger wide" data-tooltip="${TIPS.clearCache}">
+        <button id="btn-clear-cache" class="g-btn danger wide" data-tooltip="${esc(TIPS.clearCache)}">
           <span class="tip-icon btn-tip" aria-label="Справка">?</span>Сбросить кэш медиа и кода
         </button>
-        <button id="btn-save-logs" class="g-btn ghost wide" data-tooltip="${TIPS.saveLogs}">
+        <button id="btn-clear-shaders" class="g-btn ghost wide" data-tooltip="${esc(TIPS.clearShaders)}">
+          <span class="tip-icon btn-tip" aria-label="Справка">?</span>Очистить шейдеры
+        </button>
+        <button id="btn-save-logs" class="g-btn ghost wide" data-tooltip="${esc(TIPS.saveLogs)}">
           <span class="tip-icon btn-tip" aria-label="Справка">?</span>Сохранить логи
         </button>
       </div>
     `;
+
     page.querySelector('#btn-reset-settings').onclick = async () => {
       if (this.isLocked() || this._dialogOpen) return;
       const ok = await this.confirmDialog({
@@ -958,9 +999,10 @@ export const SettingsMenu = {
       Settings.reset();
       this._snapshot = JSON.parse(JSON.stringify(Settings.current));
       this._syncDirty();
-      if (window.WLogs) window.WLogs.info('settings', 'reset-all', 'сброс всех настроек → перезагрузка', ["$('#btn-reset-settings').onclick", 'Settings.reset()']);
+      L('reset-all', 'сброс → перезагрузка', ['Settings.reset()', 'location.reload()']);
       setTimeout(() => location.reload(), 500);
     };
+
     page.querySelector('#btn-clear-cache').onclick = async () => {
       if (this.isLocked() || this._dialogOpen) return;
       const ok = await this.confirmDialog({
@@ -974,94 +1016,112 @@ export const SettingsMenu = {
       const reload = () => { localStorage.removeItem('woland_version'); location.reload(); };
       setTimeout(reload, 1500);
       try {
-        if (window.caches) {
-          const keys = await caches.keys();
-          await Promise.all(keys.map(k => caches.delete(k)));
-        }
+        if (window.caches) { const keys = await caches.keys(); await Promise.all(keys.map(k => caches.delete(k))); }
         const reg = await navigator.serviceWorker?.getRegistration();
         await reg?.update?.();
-      } catch (e) { console.warn('[Settings] purge caches:', e); }
-      try {
-        const req = indexedDB.deleteDatabase('woland_db');
-        req.onsuccess = req.onerror = req.onblocked = reload;
-      } catch (e) { console.warn(e); reload(); }
-      if (window.WLogs) window.WLogs.info('settings', 'clear-cache', 'очистка кэша → перезагрузка', ["$('#btn-clear-cache').onclick", 'caches.delete(k); indexedDB.deleteDatabase(woland_db)']);
+      } catch (e) { L('clear-cache', 'caches/SW purge', ['caches.delete(k)'], e, 'warn'); }
+      try { const req = indexedDB.deleteDatabase('woland_db'); req.onsuccess = req.onerror = req.onblocked = reload; }
+      catch (e) { reload(); }
+      L('clear-cache', 'кэш очищен → перезагрузка', ['caches.delete(k)', "indexedDB.deleteDatabase('woland_db')"]);
     };
 
-    // ★ СОХРАНЕНИЕ ЛОГОВ ★
+    page.querySelector('#btn-clear-shaders').onclick = async () => {
+      if (this.isLocked() || this._dialogOpen) return;
+      const ok = await this.confirmDialog({
+        title: 'Очистить шейдеры', text: 'Удалить кэш GPU-шейдеров? Они пересоберутся автоматически.',
+        okText: 'Очистить', cancelText: 'Отмена'
+      });
+      if (!ok) return;
+      if (!(await this.playUI('reset'))) return;
+      if (window.WShaders) {
+        const before = await WShaders.stats();
+        await WShaders.clearCache();
+        this._glassOff();
+        this._glassOn(document.querySelector('.settings-layout'));
+        L('clear-shaders', 'кэш шейдеров очищен (было ' + before.cached + ')', ['WShaders.clearCache()', '_glassOn()']);
+      } else {
+        L('clear-shaders', 'WShaders недоступен', ['if (window.WShaders)'], null, 'warn');
+      }
+    };
+
     page.querySelector('#btn-save-logs').onclick = async () => {
       if (this.isLocked() || this._dialogOpen) return;
-      if (window.WLogs) window.WLogs.info('settings', 'save-logs-open', 'открыто окно сохранения логов', ["$('#btn-save-logs').onclick", 'this._openLogsDialog()']);
+      if (!(await this.playUI('btn_click'))) return;
+      L('save-logs-open', 'окно сохранения логов', ["$('#btn-save-logs').onclick", '_openLogsDialog()']);
       await this._openLogsDialog();
     };
   },
 
   // ==================== ДИАЛОГ СОХРАНЕНИЯ ЛОГОВ ====================
   async _openLogsDialog() {
-    if (!window.WLogs) {
-      await this.confirmDialog({ title: 'Логи', text: 'Блок логов не загружен.', okText: 'OK' });
-      return;
-    }
-    const today = new Date();
-    const fmt = (d) => d.toISOString().slice(0, 10);
+    if (!window.WLogs) { await this.confirmDialog({ title: 'Логи', text: 'Блок логов не загружен.', okText: 'OK' }); return; }
+    const today = new Date().toISOString().slice(0, 10);
     const overlay = document.createElement('div');
     overlay.className = 'wm-overlay';
     overlay.innerHTML = `
       <div class="wm-dialog glass" role="alertdialog" aria-modal="true" aria-label="Сохранить логи">
         <div class="wm-dialog-title">Сохранить логи</div>
         <div class="wm-dialog-text">
-          <div style="display:flex;gap:8px;margin-bottom:8px;align-items:center;">
-            <label style="flex:1;font-size:12px;color:#aaa;">От: <input type="date" id="log-from" value="${fmt(today)}" style="width:100%;padding:4px;background:#1a1226;color:#fff;border:1px solid #444;border-radius:6px;"></label>
-            <label style="flex:1;font-size:12px;color:#aaa;">До: <input type="date" id="log-to" value="${fmt(today)}" style="width:100%;padding:4px;background:#1a1226;color:#fff;border:1px solid #444;border-radius:6px;"></label>
+          <div style="display:flex;gap:8px;margin-bottom:8px;">
+            <label style="flex:1;font-size:12px;color:#aaa;">От:
+              <input type="date" id="lg-from" value="${today}" style="width:100%;padding:4px;background:#1a1226;color:#fff;border:1px solid #444;border-radius:6px;">
+            </label>
+            <label style="flex:1;font-size:12px;color:#aaa;">До:
+              <input type="date" id="lg-to" value="${today}" style="width:100%;padding:4px;background:#1a1226;color:#fff;border:1px solid #444;border-radius:6px;">
+            </label>
           </div>
-          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#ccc;margin-bottom:8px;">
-            <input type="checkbox" id="log-errors-only"> Только ошибки
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#ccc;margin-bottom:6px;">
+            <input type="checkbox" id="lg-all" checked> За всё время
           </label>
-          <div style="font-size:11px;color:#888;margin-bottom:8px;">Всего записей: <span id="log-count">${WLogs.count()}</span></div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#ccc;margin-bottom:8px;">
+            <input type="checkbox" id="lg-err"> Только ошибки
+          </label>
+          <div style="font-size:11px;color:#888;">Записей: <span id="lg-n">${WLogs.count()}</span></div>
         </div>
         <div class="wm-dialog-buttons col">
-          <button type="button" class="g-btn primary wm-b" id="log-download">Скачать wm.logs.txt</button>
-          <button type="button" class="g-btn ghost wm-b" id="log-cancel">Отмена</button>
+          <button type="button" class="g-btn primary wm-b" id="lg-dl">Скачать wm.logs.txt</button>
+          <button type="button" class="g-btn ghost wm-b" id="lg-json">Скачать .json</button>
+          <button type="button" class="g-btn ghost wm-b" id="lg-no">Отмена</button>
         </div>
       </div>`;
     const host = document.querySelector('.settings-layout') || document.body;
     host.appendChild(overlay);
     requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add('show')));
 
-    const updateCount = () => {
-      const from = document.getElementById('log-from').value;
-      const to = document.getElementById('log-to').value;
-      const errs = document.getElementById('log-errors-only').checked;
-      const opts = {};
-      if (from) opts.from = from + 'T00:00:00';
-      if (to) opts.to = to + 'T23:59:59';
-      if (errs) opts.errorsOnly = true;
-      const cnt = WLogs.query(opts).length;
-      document.getElementById('log-count').textContent = cnt;
+    const opts = () => {
+      const o = {};
+      if (!overlay.querySelector('#lg-all').checked) {
+        const f = overlay.querySelector('#lg-from').value;
+        const t = overlay.querySelector('#lg-to').value;
+        if (f) o.from = f + 'T00:00:00';
+        if (t) o.to = t + 'T23:59:59';
+      }
+      if (overlay.querySelector('#lg-err').checked) o.errorsOnly = true;
+      return o;
     };
-    overlay.querySelector('#log-from').addEventListener('change', updateCount);
-    overlay.querySelector('#log-to').addEventListener('change', updateCount);
-    overlay.querySelector('#log-errors-only').addEventListener('change', updateCount);
+    const upd = () => { overlay.querySelector('#lg-n').textContent = WLogs.query(opts()).length; };
+    ['#lg-from', '#lg-to', '#lg-all', '#lg-err'].forEach(s => overlay.querySelector(s).addEventListener('change', upd));
 
-    const close = () => {
+    const close = async (sound) => {
+      if (sound) await this.playUI(sound);
       overlay.classList.remove('show');
       setTimeout(() => overlay.remove(), 150);
     };
-
-    overlay.querySelector('#log-download').onclick = () => {
-      const from = document.getElementById('log-from').value;
-      const to = document.getElementById('log-to').value;
-      const errs = document.getElementById('log-errors-only').checked;
-      const opts = {};
-      if (from) opts.from = from + 'T00:00:00';
-      if (to) opts.to = to + 'T23:59:59';
-      if (errs) opts.errorsOnly = true;
-      const ok = WLogs.saveAs(opts, 'wm.logs.txt');
-      if (window.WLogs) window.WLogs.info('settings', 'save-logs-download', 'логи сохранены: ' + (ok ? 'ok' : 'fail') + ' (записей: ' + WLogs.query(opts).length + ')', ['WLogs.saveAs(opts, wm.logs.txt)', 'WLogs.query(opts)']);
-      close();
+    overlay.querySelector('#lg-dl').onclick = async () => {
+      const o = opts();
+      const name = o.errorsOnly ? 'wm.errors.txt' : 'wm.logs.txt';
+      const ok = WLogs.saveAs(o, name);
+      L('save-logs-download', name + ': ' + ok + ' (' + WLogs.query(o).length + ' записей)', ['WLogs.saveAs(opts, name)']);
+      await close('transition');
     };
-    overlay.querySelector('#log-cancel').onclick = close;
-    overlay.onclick = (e) => { if (e.target === overlay) close(); };
+    overlay.querySelector('#lg-json').onclick = async () => {
+      const o = opts();
+      const name = o.errorsOnly ? 'wm.errors.json' : 'wm.logs.json';
+      if (WLogs.saveJSON) { WLogs.saveJSON(o, name); L('save-logs-json', name, ['WLogs.saveJSON(opts, name)']); }
+      await close('transition');
+    };
+    overlay.querySelector('#lg-no').onclick = () => close('btn_back');
+    overlay.onclick = (e) => { if (e.target === overlay) close('btn_back'); };
   },
 
   // ==================== СОХРАНЕНИЕ / МОДАЛКА ====================
@@ -1072,7 +1132,7 @@ export const SettingsMenu = {
     this._snapshot = JSON.parse(JSON.stringify(Settings.current));
     this._syncDirty();
     this._buzz(this._canVib ? [12, 30, 18] : 14);
-    if (window.WLogs) window.WLogs.info('settings', 'save', 'настройки сохранены', ['saveSettings()', 'Settings.save()']);
+    L('save', 'настройки сохранены', ['saveSettings()', 'Settings.save()']);
   },
 
   confirmDialog({ title = 'Подтверждение', text = '', okText = 'Да', cancelText = 'Нет', danger = false, buttons = null } = {}) {
@@ -1089,11 +1149,11 @@ export const SettingsMenu = {
       const overlay = document.createElement('div');
       overlay.className = 'wm-overlay';
       overlay.innerHTML = `
-        <div class="wm-dialog glass" role="alertdialog" aria-modal="true" aria-label="${title}">
-          <div class="wm-dialog-title">${title}</div>
-          <div class="wm-dialog-text">${text}</div>
+        <div class="wm-dialog glass" role="alertdialog" aria-modal="true" aria-label="${esc(title)}">
+          <div class="wm-dialog-title">${esc(title)}</div>
+          <div class="wm-dialog-text">${esc(text)}</div>
           <div class="wm-dialog-buttons ${btns.length > 2 ? 'col' : ''}">
-            ${btns.map((b, i) => `<button type="button" data-i="${i}" class="g-btn ${b.cls} wm-b">${b.label}</button>`).join('')}
+            ${btns.map((b, i) => `<button type="button" data-i="${i}" class="g-btn ${esc(b.cls)} wm-b">${esc(b.label)}</button>`).join('')}
           </div>
         </div>`;
       host.appendChild(overlay);
@@ -1129,13 +1189,15 @@ export const SettingsMenu = {
         };
       });
       overlay.onclick = (e) => { if (e.target === overlay) close(btns.length > 2 ? 'stay' : false, 'btn_back'); };
-      overlay.querySelector('.wm-b').focus();
+      const first = overlay.querySelector('.wm-b');
+      if (first) first.focus();
     });
   },
 
   // ==================== КАПЛЯ КАТЕГОРИЙ ====================
   _initPill() {
     const bar = document.getElementById('cat-bar');
+    if (!bar) return;
     this._measurePill();
     const idx = TABS.findIndex(t => t.id === this.currentTab);
     this._ph.x = this._ph.target = this._ph.centers[idx];
@@ -1154,6 +1216,7 @@ export const SettingsMenu = {
         else { st.x = st.target = st.min + (st.max - st.min) * (((st.lastV ?? st.cMin) - st.cMin) / ((st.cMax - st.cMin) || 1)); this._syncLabel(st, st.lastV ?? st.cMin); }
         this._renderLiq(st);
       });
+      this._applyRenderTargets();
     };
     if ('ResizeObserver' in window) { this._ro = new ResizeObserver(onResize); this._ro.observe(bar); }
     else window.addEventListener('resize', onResize);
@@ -1173,7 +1236,7 @@ export const SettingsMenu = {
     if (!this._active) return;
     this._tryMusicRetry();
     const bar = document.getElementById('cat-bar');
-    bar.setPointerCapture(e.pointerId);
+    try { bar.setPointerCapture(e.pointerId); } catch (err) {}
     const rect = bar.getBoundingClientRect();
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
     const ph = this._ph;
@@ -1184,7 +1247,6 @@ export const SettingsMenu = {
     if (Math.abs(ph.v) > 40) ph.brakeUntil = performance.now() + BRAKE_MS;
     ph.target = ph.centers[ph.downIdx];
     ph.lastIdx = ph.downIdx;
-    this._wakePill();
   },
   _pillMove(e) {
     const ph = this._ph;
@@ -1201,7 +1263,6 @@ export const SettingsMenu = {
     const dy = y - ph.downY;
     ph.yT = clamp(dy * 0.12, -WALL_Y, WALL_Y);
     ph.wallY = Math.max(0, Math.abs(dy) - WALL_DEAD);
-    this._wakePill();
   },
   _pillUp(e) {
     const ph = this._ph;
@@ -1210,11 +1271,10 @@ export const SettingsMenu = {
     const downIdx = ph.downIdx;
     ph.downT = 0; ph.dragging = false;
     ph.rawOver = 0; ph.wallY = 0; ph.yT = 0;
-    try { document.getElementById('cat-bar').releasePointerCapture(e.pointerId); } catch (_) {}
+    try { document.getElementById('cat-bar').releasePointerCapture(e.pointerId); } catch (err) {}
     if (!wasDrag) { this._commit(downIdx); return; }
     const idx = clamp(Math.round((ph.x - ph.pad) / ph.segW - 0.5), 0, TABS.length - 1);
     ph.target = ph.centers[idx];
-    this._wakePill();
     this._commit(idx);
   },
   _pillCancel() {
@@ -1222,44 +1282,7 @@ export const SettingsMenu = {
     ph.downT = 0; ph.dragging = false; ph.rawOver = 0; ph.wallY = 0; ph.yT = 0;
     const i = TABS.findIndex(t => t.id === this.currentTab);
     ph.target = ph.centers[i];
-    this._wakePill();
   },
-  _wakePill() {
-    const ph = this._ph;
-    if (ph.raf !== null || !this._active) return;
-    ph.lastT = performance.now();
-    const frame = (t) => {
-      ph.raf = null;
-      if (!this._active) return;
-      const dt = clamp((t - ph.lastT) / 1000, 0, 1 / 30);
-      ph.lastT = t;
-      const braking = !ph.dragging && t < ph.brakeUntil;
-      const s = ph.dragging ? SPRING_DRAG : SPRING_RELEASE;
-      const n = Math.max(1, Math.ceil(dt / (1 / 144)));
-      const h = dt / n;
-      for (let i = 0; i < n; i++) {
-        const a  = braking ? -BRAKE_DAMP * ph.v  : s.k * (ph.target - ph.x) - s.c * ph.v;
-        const ay = braking ? -BRAKE_DAMP * ph.vy : s.k * ((ph.yT || 0) - ph.y) - s.c * ph.vy;
-        ph.v += a * h;  ph.x += ph.v * h;
-        ph.vy += ay * h; ph.y += ph.vy * h;
-      }
-      const c0 = ph.centers[0], cN = ph.centers[TABS.length - 1];
-      const atWallX = (ph.x <= c0 + 0.5 && ph.v < 0) || (ph.x >= cN - 0.5 && ph.v > 0);
-      ph.hitX = Math.max((ph.hitX || 0) * Math.exp(-6 * dt), atWallX ? Math.abs(ph.v) / 900 : 0);
-      ph.pop *= Math.exp(-7 * dt);
-      ph.pressS += (ph.press - (ph.pressS || 0)) * Math.min(1, dt * 12);
-      ph.hold   += ((ph.downT ? 1 : 0) - (ph.hold || 0)) * Math.min(1, dt * 10);
-      this._vibMove(ph, dt, document.getElementById('cat-pill'));
-      this._renderPill();
-      if (!ph.dragging && Math.abs(ph.v) < 1 && Math.abs(ph.vy) < 1 && Math.abs(ph.target - ph.x) < 0.25 &&
-          Math.abs(ph.y) < 0.2 && !ph.downT && ph.hold < 0.02 && (ph.hitX || 0) < 0.02) {
-        ph.x = ph.target; ph.v = 0; ph.y = 0; ph.vy = 0; this._renderPill(); return;
-      }
-      ph.raf = requestAnimationFrame(frame);
-    };
-    ph.raf = requestAnimationFrame(frame);
-  },
-  _sleepPill() { if (this._ph.raf !== null) { cancelAnimationFrame(this._ph.raf); this._ph.raf = null; } },
   _renderPill() {
     const pill = document.getElementById('cat-pill');
     const track = document.getElementById('pages-track');
@@ -1296,45 +1319,44 @@ export const SettingsMenu = {
       position: absolute; inset: 0; display: flex; flex-direction: column;
       background: #050308; color: #fff; overflow: hidden;
     }
-    .wm-fog { position: absolute; inset: -20%; pointer-events: none; opacity: .9; z-index: 0; }
+    .wm-fog { position: absolute; inset: -20%; pointer-events: none; opacity: .85; z-index: 0; }
     .wm-fog i { position: absolute; display: block; border-radius: 50%; will-change: transform, opacity; }
     .wm-fog i:nth-child(1) { width: 62%; height: 58%; left: -2%; top: 2%;
-      background: radial-gradient(closest-side, rgba(30,64,168,.5), rgba(30,64,168,.2) 45%, transparent 74%);
+      background: radial-gradient(closest-side, rgba(30,64,168,.55), transparent 70%);
       animation: fog1 26s ease-in-out infinite alternate; }
     .wm-fog i:nth-child(2) { width: 56%; height: 52%; right: -2%; top: 26%;
-      background: radial-gradient(closest-side, rgba(12,22,74,.55), rgba(12,22,74,.22) 45%, transparent 74%);
+      background: radial-gradient(closest-side, rgba(12,22,74,.6), transparent 70%);
       animation: fog2 31s ease-in-out infinite alternate; }
     .wm-fog i:nth-child(3) { width: 70%; height: 58%; left: 8%; bottom: -8%;
-      background: radial-gradient(closest-side, rgba(84,32,148,.44), rgba(84,32,148,.18) 45%, transparent 74%);
+      background: radial-gradient(closest-side, rgba(84,32,148,.5), transparent 72%);
       animation: fog3 23s ease-in-out infinite alternate; }
     .wm-fog i:nth-child(4) { width: 46%; height: 46%; left: 36%; top: 34%;
-      background: radial-gradient(closest-side, rgba(20,12,46,.6), rgba(20,12,46,.25) 45%, transparent 74%);
+      background: radial-gradient(closest-side, rgba(20,12,46,.65), transparent 72%);
       animation: fog4 19s ease-in-out infinite alternate; }
-    @keyframes fog1 { 0% { opacity:.75; } 50% { opacity:.95; } 100% { transform: translate3d(6%,4%,0) scale(1.12); opacity:.8; } }
-    @keyframes fog2 { 0% { opacity:.85; } 50% { opacity:.65; } 100% { transform: translate3d(-7%,5%,0) scale(1.08); opacity:.9; } }
-    @keyframes fog3 { 0% { opacity:.7; } 50% { opacity:.95; } 100% { transform: translate3d(4%,-5%,0) scale(1.15); opacity:.75; } }
-    @keyframes fog4 { 0% { opacity:.55; } 50% { opacity:.85; } 100% { transform: translate3d(-5%,6%,0) scale(1.1); opacity:.6; } }
-    /* ★ звёздочки убраны: шумовой слой удалён ★ */
-    .settings-layout > *:not(.wm-fog):not(.wm-overlay) { position: relative; z-index: 1; }
+    @keyframes fog1 { 0%{opacity:.7;transform:translate3d(0,0,0) scale(1)} 100%{opacity:.95;transform:translate3d(6%,4%,0) scale(1.12)} }
+    @keyframes fog2 { 0%{opacity:.85;transform:translate3d(0,0,0) scale(1)} 100%{opacity:.6;transform:translate3d(-7%,5%,0) scale(1.08)} }
+    @keyframes fog3 { 0%{opacity:.65;transform:translate3d(0,0,0) scale(1)} 100%{opacity:.95;transform:translate3d(4%,-5%,0) scale(1.15)} }
+    @keyframes fog4 { 0%{opacity:.5;transform:translate3d(0,0,0) scale(1)} 100%{opacity:.85;transform:translate3d(-5%,6%,0) scale(1.1)} }
+    /* звёздочек нет: шумовой слой удалён */
+    .settings-layout > *:not(.wm-fog):not(.wm-overlay):not(.settings-glass-canvas) { position: relative; z-index: 1; }
 
     .glass, .g-btn, .cat-bar, .pill, .liq-thumb, .wm-dialog, .liq-track {
-      background: rgba(255,255,255,.06);
-      border: 1px solid rgba(255,255,255,.16);
-      -webkit-backdrop-filter: blur(18px) saturate(1.7) brightness(1.08) contrast(1.04);
-      backdrop-filter: blur(18px) saturate(1.7) brightness(1.08) contrast(1.04);
+      background: rgba(255,255,255,.07);
+      border: 1px solid rgba(255,255,255,.18);
+      -webkit-backdrop-filter: blur(16px) saturate(1.6);
+      backdrop-filter: blur(16px) saturate(1.6);
       box-shadow: inset 0 1px 0 rgba(255,255,255,.22), inset 0 -1px 0 rgba(255,255,255,.06), 0 10px 30px rgba(0,0,0,.45);
     }
     @supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
-      .glass, .g-btn, .cat-bar, .pill, .liq-thumb, .wm-dialog, .liq-track { background: rgba(30,24,42,.78); }
+      .glass, .g-btn, .cat-bar, .pill, .liq-thumb, .wm-dialog, .liq-track { background: rgba(30,24,42,.82); }
     }
     .setting-group::before, .cat-bar::before {
       content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 0;
       background: radial-gradient(220px 160px at var(--gx) var(--gy), rgba(255,255,255,.10), transparent 70%);
-      transition: opacity .2s ease;
     }
     .setting-group > *, .cat-bar > * { position: relative; z-index: 1; }
 
-    .wob { animation: wm-wob .45s cubic-bezier(.36,.07,.19,.97); }
+    .wob { animation: wm-wob .4s cubic-bezier(.36,.07,.19,.97); }
     @keyframes wm-wob {
       0%   { transform: scale(1,1); }
       18%  { transform: scale(calc(1 + .05*var(--wamp,1)), calc(1 - .045*var(--wamp,1))) rotate(calc(.5deg*var(--wamp,1))); }
@@ -1343,8 +1365,8 @@ export const SettingsMenu = {
       100% { transform: none; }
     }
     .hapt { animation: wm-hapt .1s ease; }
-    @keyframes wm-hapt { 30% { transform: scale(1.07); } 60% { transform: scale(.97); } 100% { transform: scale(1); } }
-    .liq-thumb.mov, .pill.mov { filter: brightness(1.14); }
+    @keyframes wm-hapt { 30%{transform:scale(1.07)} 60%{transform:scale(.97)} 100%{transform:scale(1)} }
+    .liq-thumb.mov, .pill.mov { filter: brightness(1.12); }
 
     .settings-header { display: flex; align-items: center; justify-content: space-between; gap: 10px;
       padding: 10px 14px; padding-top: calc(10px + env(safe-area-inset-top)); }
@@ -1380,7 +1402,7 @@ export const SettingsMenu = {
     .settings-page::-webkit-scrollbar { width: 6px; }
     .settings-page::-webkit-scrollbar-thumb { background: rgba(255,255,255,.22); border-radius: 3px; }
     .settings-page > * { flex: 0 0 auto; animation: wm-rise .18s cubic-bezier(.32,.72,0,1) both; }
-    @keyframes wm-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @keyframes wm-rise { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
 
     .setting-group { width: 80%; padding: 8px 12px; border-radius: 16px; display: flex; flex-direction: column; gap: 6px; }
     .setting-group label { font-size: 13px; color: #d8d8dc; display: flex; justify-content: space-between; align-items: center; }
@@ -1393,52 +1415,45 @@ export const SettingsMenu = {
     .tip-icon:hover { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.5); }
     .tip-icon.btn-tip { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 2; }
 
-    .liq-line { position: relative; height: 46px; touch-action: none; user-select: none; -webkit-user-select: none; outline: none; }
+    .liq-line { position: relative; height: 48px; touch-action: none; user-select: none; -webkit-user-select: none; outline: none; }
+    .liq-line.wide-labels { height: 58px; }
     .liq-line:focus-visible .liq-track { box-shadow: 0 0 0 3px rgba(255,255,255,.25), inset 0 1px 2px rgba(0,0,0,.55); }
-    .liq-track { position: absolute; left: 18px; right: 18px; top: 32px; height: 4px; border-radius: 999px;
-      background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.14);
-      -webkit-backdrop-filter: blur(8px) saturate(1.4); backdrop-filter: blur(8px) saturate(1.4);
+    .liq-track { position: absolute; left: 26px; right: 26px; top: 34px; height: 4px; border-radius: 999px;
+      background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.14);
       box-shadow: inset 0 1px 2px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.12); }
-    .liq-fill { position: absolute; left: 19px; top: 33px; height: 3px; border-radius: 999px;
-      background: rgba(255,255,255,.65); box-shadow: 0 0 8px rgba(255,255,255,.35); pointer-events: none; }
-    .liq-thumb { position: absolute; top: 34px; left: 18px; width: 28px; height: 28px; border-radius: 50%;
+    .liq-fill { position: absolute; left: 27px; top: 35px; height: 3px; border-radius: 999px;
+      background: rgba(255,255,255,.7); box-shadow: 0 0 8px rgba(255,255,255,.35); pointer-events: none; }
+    .liq-thumb { position: absolute; top: 36px; left: 26px; width: 28px; height: 28px; border-radius: 50%;
       overflow: hidden; will-change: transform; pointer-events: none; z-index: 2;
-      background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.35);
-      -webkit-backdrop-filter: blur(2px) saturate(1.9) brightness(1.12);
-      backdrop-filter: blur(2px) saturate(1.9) brightness(1.12);
-      box-shadow:
-        inset 0 2px 2px rgba(255,255,255,.5), inset 0 -2px 3px rgba(255,255,255,.12),
-        inset 1px 0 0 rgba(120,220,255,.22), inset -1px 0 0 rgba(255,120,220,.2),
-        0 8px 20px rgba(0,0,0,.5); }
+      background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.4);
+      -webkit-backdrop-filter: blur(3px) saturate(1.8);
+      backdrop-filter: blur(3px) saturate(1.8);
+      box-shadow: inset 0 2px 2px rgba(255,255,255,.55), inset 0 -2px 3px rgba(255,255,255,.12), 0 8px 20px rgba(0,0,0,.5); }
     .liq-thumb::before { content: ''; position: absolute; inset: 0; border-radius: inherit; z-index: 2;
-      background: linear-gradient(180deg, rgba(255,255,255,.45), transparent 45%, rgba(255,255,255,.08)); }
+      background: linear-gradient(180deg, rgba(255,255,255,.5), transparent 45%, rgba(255,255,255,.08)); }
     .liq-thumb::after { content: ''; position: absolute; top: 15%; bottom: 15%; width: calc(var(--spill,0) * 20px);
-      border-radius: 50%; background: rgba(255,255,255,.28); filter: blur(3px); z-index: 1;
+      border-radius: 50%; background: rgba(255,255,255,.3); filter: blur(2px); z-index: 1;
       left: calc(var(--spilldir,0) * -1 * var(--spill,0) * 20px); opacity: var(--spill,0); }
     .liq-vspill { position: absolute; left: 15%; right: 15%; height: calc(var(--spilly,0) * 18px);
-      border-radius: 50%; background: rgba(255,255,255,.26); filter: blur(3px); z-index: 1; pointer-events: none;
-      top: calc(50% - var(--spilldiry,1) * (50% + var(--spilly,0) * 9px));
-      opacity: var(--spilly,0); }
-    .liq-lens { position: absolute; inset: -1px; border-radius: inherit; z-index: 0;
-      -webkit-backdrop-filter: url(#wm-lens); backdrop-filter: url(#wm-lens); }
-    .liq-lens::after { content: ''; position: absolute; inset: 0; border-radius: inherit;
-      background: conic-gradient(from 210deg, transparent 0 12%, rgba(140,220,255,.5) 22%, rgba(255,255,255,.65) 30%,
-        rgba(255,170,230,.45) 40%, transparent 52% 62%, rgba(160,255,220,.35) 74%, rgba(255,255,255,.5) 84%, transparent 94%);
-      -webkit-mask: radial-gradient(closest-side, transparent 88%, #000 93%);
-      mask: radial-gradient(closest-side, transparent 88%, #000 93%);
-      opacity: .8; }
-    .liq-shine { position: absolute; top: 50%; left: var(--pressx,50%); width: 32px; height: 32px; z-index: 3;
+      border-radius: 50%; background: rgba(255,255,255,.28); filter: blur(2px); z-index: 1; pointer-events: none;
+      top: calc(50% - var(--spilldiry,1) * (50% + var(--spilly,0) * 9px)); opacity: var(--spilly,0); }
+    .liq-shine { position: absolute; top: 50%; left: var(--pressx,50%); width: 30px; height: 30px; z-index: 3;
       transform: translate(-50%,-50%); border-radius: 50%;
-      background: radial-gradient(circle, rgba(255,255,255,.55), transparent 65%);
-      opacity: var(--pressop,0); filter: blur(2px); transition: opacity .1s ease; }
-    .liq-stop { position: absolute; top: 34px; left: calc(18px + (100% - 36px) * var(--t));
+      background: radial-gradient(circle, rgba(255,255,255,.5), transparent 65%);
+      opacity: var(--pressop,0); transition: opacity .1s ease; }
+    .liq-stop { position: absolute; top: 36px; left: calc(26px + (100% - 52px) * var(--t));
       transform: translate(-50%,-50%); background: none; border: none; cursor: pointer;
       color: rgba(255,255,255,.5); padding: 5px; transition: color .12s ease, transform .1s ease; }
     .liq-stop:active { transform: translate(-50%,-50%) scale(.9); }
     .liq-stop.on { color: #fff; }
-    .liq-label { position: absolute; bottom: calc(100% + 2px); left: 50%; transform: translateX(-50%);
-      font-size: 9px; font-weight: 600; text-align: center; line-height: 1.05; white-space: nowrap; max-width: 56px;
-      overflow: hidden; text-overflow: ellipsis; }
+    /* ★ подписи ПОЛНОСТЬЮ видимы: перенос, подложка, без обрезки ★ */
+    .liq-label { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%);
+      font-size: 9.5px; font-weight: 600; text-align: center; line-height: 1.15;
+      white-space: normal; width: max-content; max-width: 92px;
+      padding: 1px 5px; border-radius: 5px; background: rgba(10,8,16,.6);
+      -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+      overflow: visible; text-overflow: clip; }
+    .liq-stop.on .liq-label { background: rgba(255,255,255,.16); color: #fff; }
     .liq-dot { display: block; width: 8px; height: 8px; border-radius: 50%; border: 2px solid currentColor; opacity: .85; }
     .liq-stop.on .liq-dot { background: currentColor; box-shadow: 0 0 8px rgba(255,255,255,.5); }
 
@@ -1457,34 +1472,22 @@ export const SettingsMenu = {
 
     .pill { position: absolute; left: 0; top: 50%; z-index: 1; border-radius: 999px; overflow: hidden;
       will-change: transform; pointer-events: none;
-      background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.30);
-      -webkit-backdrop-filter: blur(2px) saturate(1.8) brightness(1.1);
-      backdrop-filter: blur(2px) saturate(1.8) brightness(1.1);
-      box-shadow:
-        inset 0 2px 2px rgba(255,255,255,.5), inset 0 -2px 3px rgba(255,255,255,.12),
-        inset 1px 0 0 rgba(120,220,255,.2), inset -1px 0 0 rgba(255,120,220,.18),
-        0 8px 20px rgba(0,0,0,.45); }
-    .pill-lens { position: absolute; inset: -1px; border-radius: inherit;
-      -webkit-backdrop-filter: url(#wm-lens); backdrop-filter: url(#wm-lens); }
-    .pill-lens::after { content: ''; position: absolute; inset: 0; border-radius: inherit;
-      background: conic-gradient(from 210deg, transparent 0 10%, rgba(140,220,255,.4) 20%, rgba(255,255,255,.5) 28%,
-        rgba(255,170,230,.35) 38%, transparent 50% 62%, rgba(160,255,220,.3) 74%, rgba(255,255,255,.4) 84%, transparent 94%);
-      -webkit-mask: radial-gradient(closest-side, transparent 86%, #000 93%);
-      mask: radial-gradient(closest-side, transparent 86%, #000 93%);
-      opacity: .8; }
+      background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.32);
+      -webkit-backdrop-filter: blur(3px) saturate(1.7);
+      backdrop-filter: blur(3px) saturate(1.7);
+      box-shadow: inset 0 2px 2px rgba(255,255,255,.5), inset 0 -2px 3px rgba(255,255,255,.12), 0 8px 20px rgba(0,0,0,.45); }
     .pill::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
       background: linear-gradient(180deg, rgba(255,255,255,.35), transparent 42%, rgba(255,255,255,.06)); }
     .pill::before { content: ''; position: absolute; top: 12%; bottom: 12%; width: calc(var(--spill,0) * 40px);
-      border-radius: 50%; background: rgba(255,255,255,.3); filter: blur(4px); z-index: 3;
+      border-radius: 50%; background: rgba(255,255,255,.3); filter: blur(3px); z-index: 3;
       left: calc(var(--spilldir,0) * -1 * var(--spill,0) * 40px); opacity: var(--spill,0); }
     .pill-vspill { position: absolute; left: 6%; right: 6%; height: calc(var(--spilly,0) * 26px);
-      border-radius: 50%; background: rgba(255,255,255,.28); filter: blur(4px); z-index: 3; pointer-events: none;
-      top: calc(50% - var(--spilldiry,1) * (50% + var(--spilly,0) * 13px));
-      opacity: var(--spilly,0); }
+      border-radius: 50%; background: rgba(255,255,255,.28); filter: blur(3px); z-index: 3; pointer-events: none;
+      top: calc(50% - var(--spilldiry,1) * (50% + var(--spilly,0) * 13px)); opacity: var(--spilly,0); }
     .pill-press { position: absolute; top: 50%; left: var(--pressx,50%); width: 46px; height: 46px;
       transform: translate(-50%,-50%); border-radius: 50%; pointer-events: none;
       background: radial-gradient(circle, rgba(255,255,255,.5), transparent 65%);
-      opacity: var(--pressop,0); filter: blur(2px); transition: opacity .1s ease; }
+      opacity: var(--pressop,0); transition: opacity .1s ease; }
 
     .settings-layout.sound-locked button:not(.cat-btn):not(.liq-stop), .settings-layout.sound-locked select { pointer-events: none; }
     .settings-layout.sound-locked { cursor: progress; }
@@ -1493,7 +1496,7 @@ export const SettingsMenu = {
       background: rgba(0,0,0,0); -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0);
       transition: background .14s ease, backdrop-filter .14s ease; }
     .wm-overlay.show { background: rgba(5,2,10,.6); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
-    .wm-dialog { width: min(92%, 380px); padding: 18px; border-radius: 24px; background: rgba(26,18,34,.85);
+    .wm-dialog { width: min(92%, 380px); padding: 18px; border-radius: 24px; background: rgba(26,18,34,.88);
       transform: translateY(12px) scale(.95); opacity: 0;
       transition: transform .14s cubic-bezier(.32,.72,0,1), opacity .12s ease; }
     .wm-overlay.show .wm-dialog { transform: none; opacity: 1; }

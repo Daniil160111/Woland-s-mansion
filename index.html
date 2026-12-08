@@ -443,7 +443,7 @@ function enterImmersive() {
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ: КУБЫ, ЛЕТЯЩИЕ ОТ КАМЕРЫ (в глубину), ИСЧЕЗАЮТ < 1 ПИКСЕЛЯ ★
+// ★ 3D ТУННЕЛЬ: ИСТИННАЯ 3D-МОДЕЛЬ (КАМЕРА, УГОЛ ОБЗОРА, ГЕНЕРАЦИЯ ЗА КАМЕРОЙ)
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -563,39 +563,58 @@ void main(){
   col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
   col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
 
-  // ★ ==================== 10 КУБОВ ====================
-  // z: 1.5 (далеко, вне поля зрения) → 0 (камера) → -0.5 (за камерой)
-  // Появление: z > 1.2, куб маленький и далеко
-  // Исчезновение: z < 0 ИЛИ размер < 1 пикселя физического экрана
+  // ==================== 10 КУБОВ ====================
+  // Введем 3D-пространство: камера в (0,0,0) смотрит в +Z.
+  // Z-координата: -1.5 (за камерой) → 0 (у камеры) → +1.0 (далеко впереди)
   for(int i=0;i<10;i++){
     float fi=float(i);
     float sd=fi*7.13+1.7;
-
-    // ★ скорость +25% (0.1875 = 0.15 * 1.25); u_speed управляет замедлением/ускорением
+    
+    // Скорость +25%
     float sp = (0.1875 + h11(sd)*0.125) * u_speed;
+    
+    // Z пробегает от -1.5 (далеко за камерой) до 1.0 (далеко впереди)
+    float z = fract(t * sp + h11(sd+3.1)) * 2.5 - 1.5;
+    
+    // ★ ФИЗИЧЕСКИЕ КООРДИНАТЫ КУБА В ПРОСТРАНСТВЕ
+    // Фиксированный угол на орбите (случайный для каждого куба)
+    float ang2 = h11(sd+5.5)*6.2831;
+    // Базовый радиус орбиты (близко к центру, чтобы не было как на краю)
+    float baseR = 0.3 + h11(sd+9.0)*0.2; // 0.3 .. 0.5
+    
+    // Координаты куба (X, Y, Z):
+    // Сначала куб находится далеко за камерой (z = -1.5), где из-за перспективы 
+    // он будет крошечным. Но при движении к 0 он вырастет.
+    // Чтобы он при этом "вылетал" с краев экрана, мы умножаем радиус на -z.
+    // ПРИМЕЧАНИЕ: Отрицательный Z (за камерой) означает, что проекция инвертируется.
+    // Но для простоты мы просто используем положительный Z от 0.1, чтобы избежать 
+    // инверсии. Камера находится в Z = -1.0, смотрит в +Z. 
+    // Проекция: screen = world * (fov / (z + dist))
+    
+    float dist = 1.0; // Расстояние от камеры до плоскости Z=0
+    float z_eye = z + dist; // Z относительно камеры
 
-    // z от -0.5 до 1.5 — куб проходит 2.0 единицы пути
-    // z = 1.5 — появление (далеко за камерой)
-    // z = 0.0 — у камеры
-    // z = -0.5 — за камерой
-    float z = fract(t * sp + h11(sd+3.1)) * 2.0 - 0.5;
+    // Если куб строго за камерой (z_eye <= 0.1), пропускаем его
+    // (он появляется чуть позже, когда его можно отрендерить)
+    if (z_eye < 0.1) continue;
 
-    // ★ РАЗМЕР: гиперболическая перспектива
-    float persp = 1.0 / (z + 0.6);
-    float size = 0.015 * persp;
-
-    // ★ ОТСЕИВАЕМ, ЕСЛИ РАЗМЕР < 1 ФИЗИЧЕСКОГО ПИКСЕЛЯ
-    // 1.0 / u_res.y — размер 1 пикселя в координатах uv
+    // ★ РАЗМЕР: Перспективная проекция.
+    // Размер 0.15 на расстоянии 1.0 (z=0). При приближении к камере (z_eye -> 0) он растёт.
+    float size = 0.08 * (1.0 / z_eye);
+    
+    // Отсеиваем, если меньше пикселя
     if (size * 1.5 < 1.0 / u_res.y) continue;
 
-    // ★ ПОЗИЦИЯ: линейно от 0.6 (далеко) до 1.2 (у камеры)
-    float curRad = 0.6 + (1.5 - z) * 0.6;
-    float ang2 = h11(sd+5.5)*6.2831;
-    vec2 cp = vec2(cos(ang2), sin(ang2)) * curRad;
+    // ★ ПОЗИЦИЯ (X, Y): Куб летит по прямой, параллельной оси Z.
+    // Координаты X, Y фиксированы (угол + базовый радиус).
+    // Но из-за перспективы, когда куб далеко (z_eye большой), X/Y на экране близки к центру.
+    // Когда он близко (z_eye маленький), X/Y разлетаются к краям.
+    vec2 cp = vec2(cos(ang2), sin(ang2)) * baseR * (1.0 / z_eye);
+    
+    // Отсеиваем, если далеко за пределами экрана
+    if (abs(cp.x) > 2.0 || abs(cp.y) > 2.0) continue;
 
-    if (length(uv-cp) > size * 2.5) continue;
-
-    // вращение по 3 осям
+    // Вращение
     vec3 rot = vec3(
       t*(0.4+h11(sd+13.0)*0.8)*u_speed + fi*1.7,
       t*(0.3+h11(sd+19.0)*0.6)*u_speed + fi*2.3,
@@ -612,34 +631,36 @@ void main(){
     else if(pk<0.94) cc=vec3(0.56,0.36,0.18);
     else             cc=vec3(0.30,0.70,0.86);
 
-    // Fade: плавное появление (z 1.5→1.2) и плавное исчезновение (z 0.1→-0.5)
-    float fade = smoothstep(1.5, 1.2, z) * smoothstep(-0.4, 0.1, z);
+    // Fade: появляется из-за камеры (z_eye ~ 0.1..0.2) и плавно уходит вдали
+    float fade = smoothstep(0.1, 0.2, z_eye) * smoothstep(1.0, 0.5, z_eye);
 
     vec3 cube = drawCube3D(uv, cp, size, rot, cc, fade);
     float lum = max(max(cube.r, cube.g), cube.b);
     col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
   }
 
-  // ★ ==================== 6 БЕЛЫХ РАМОК ====================
+  // ★ 6 БЕЛЫХ РАМОК
   for(int j=0;j<6;j++){
     float fj=float(j);
     float sd=fj*13.77+4.2;
     float sp = (0.15 + h11(sd)*0.10) * u_speed;
-    float z = fract(t * sp + h11(sd+2.0)) * 2.0 - 0.5;
+    float z = fract(t * sp + h11(sd+2.0)) * 2.5 - 1.5;
+    
+    float dist = 1.0;
+    float z_eye = z + dist;
+    if (z_eye < 0.1) continue;
 
-    float persp = 1.0 / (z + 0.6);
-    float size = 0.0075 * persp;
-
+    float size = 0.04 * (1.0 / z_eye);
     if (size * 1.5 < 1.0 / u_res.y) continue;
 
-    float curRad = 0.6 + (1.5 - z) * 0.6;
-    float aa2 = h11(sd+4.0)*6.2831;
-    vec2 cp = vec2(cos(aa2), sin(aa2)) * curRad;
-
-    if (length(uv-cp) > size * 2.0) continue;
+    float baseR = 0.3 + h11(sd+9.0)*0.2;
+    float ang2 = h11(sd+5.5)*6.2831;
+    vec2 cp = vec2(cos(ang2), sin(ang2)) * baseR * (1.0 / z_eye);
+    
+    if (abs(cp.x) > 2.0 || abs(cp.y) > 2.0) continue;
 
     float f=frameBox(uv,cp,size,size*0.22,t*0.3+fj);
-    float fade = smoothstep(1.5, 1.2, z) * smoothstep(-0.4, 0.1, z);
+    float fade = smoothstep(0.1, 0.2, z_eye) * smoothstep(1.0, 0.5, z_eye);
     col+=vec3(0.96,1.0,0.98)*f*fade*0.95;
   }
 
@@ -714,7 +735,6 @@ function createTunnel(canvasId) {
       this.speedStart = performance.now();
       L('tunnel-boost', 'ускорение анимации: speed → 1.5 за 1.5с', ['speedTarget = 1.5']);
     },
-    // ★ ПЛАВНЫЙ ВОЗВРАТ ИЗ ОШИБКИ (красное → зелёное, медленно → норма) + УСКОРЕНИЕ
     recover() {
       this.errFrom = this.errCurrent; this.errTarget = 0; this.errStart = performance.now();
       this.speedFrom = this.speedCurrent; this.speedTarget = 1.5; this.speedStart = performance.now();
@@ -920,8 +940,6 @@ function classifyError(e) {
 }
 
 let LOAD_FAILED = false, currentAbort = null;
-
-// ★ новые переменные для автовосстановления
 let LOAD_PAUSED = false, LOAD_PAUSE_TEXT = '', LOAD_RECONNECT_TIMER = null;
 
 function showLoadError(kind, detailUrl) {
@@ -938,7 +956,6 @@ function showLoadError(kind, detailUrl) {
   L('load-error', text + (detailUrl ? ' | файл: ' + detailUrl : ''), ['showLoadError(kind)', 'loading-screen.classList.add(err)'], null, 'error', { kind, url: detailUrl });
 }
 
-// ★ УСПЕШНОЕ ВОССТАНОВЛЕНИЕ (красное → зелёное, медленно → быстро)
 function restoreLoadSuccess() {
   LOAD_PAUSED = false;
   LOAD_PAUSE_TEXT = '';
@@ -949,7 +966,6 @@ function restoreLoadSuccess() {
   L('load-restore-ok', 'соединение восстановлено — продолжаем загрузку', ['restoreLoadSuccess()']);
 }
 
-// ★ ПОПЫТКА ВОССТАНОВИТЬ (3 попытки по 1 секунде)
 function tryReconnect(onSuccess, onFail) {
   let attempts = 0;
   const maxAttempts = 3;
@@ -960,7 +976,6 @@ function tryReconnect(onSuccess, onFail) {
   const tick = async () => {
     attempts++;
     if (l1) l1.textContent = 'Восстанавливаем соединение... (' + attempts + '/' + maxAttempts + ')';
-    // проверяем сеть и реальный запрос к серверу (HEAD)
     let ok = navigator.onLine === true;
     if (ok) {
       try {
@@ -980,7 +995,7 @@ function tryReconnect(onSuccess, onFail) {
       onFail();
     }
   };
-  tick(); // первая попытка сразу
+  tick();
   LOAD_RECONNECT_TIMER = setInterval(tick, 1000);
 }
 
@@ -994,7 +1009,6 @@ window.addEventListener('offline', () => {
 });
 window.addEventListener('online', () => {
   L('net-online', 'соединение восстановлено', ['navigator.onLine === true']);
-  // ★ автопродолжение при появлении интернета
   if (LOAD_PAUSED && !LOAD_FAILED) {
     tryReconnect(restoreLoadSuccess, () => {
       showLoadError('offline', null);
@@ -1027,13 +1041,10 @@ async function fetchWithRetry(url, line2, loadedBytes, totalBytes) {
   let lastErr = null;
   for (let attempt = 1; attempt <= MAX_RETRY; attempt++) {
     if (LOAD_FAILED) return null;
-
-    // ★ если загрузка на паузе (сети нет) — ждём восстановления
     while (LOAD_PAUSED && !LOAD_FAILED) {
       await new Promise(r => setTimeout(r, 300));
     }
     if (LOAD_FAILED) return null;
-
     if (navigator.onLine === false) { lastErr = new Error('offline'); break; }
     try {
       currentAbort = new AbortController();
@@ -1063,16 +1074,13 @@ async function fetchWithRetry(url, line2, loadedBytes, totalBytes) {
       currentAbort = null; lastErr = e;
       const kind = classifyError(e);
       L('asset-retry', url + ' попытка ' + attempt + '/' + MAX_RETRY + ': ' + kind, ['fetch(url)', 'classifyError(e)'], e, 'warn');
-
-      // ★ при сетевой ошибке — ставим на паузу и ждём online
       if (kind === 'offline' || kind === 'net') {
         LOAD_PAUSED = true;
         LOAD_PAUSE_TEXT = 'Продолжаем загрузку...';
         const l1 = $('load-line1');
         if (l1) l1.textContent = LOAD_PAUSE_TEXT;
-        break; // выходим из retry — ждём online
+        break;
       }
-
       if (kind === 'missing' || kind === 'quota' || kind === 'memory') break;
       if (attempt < MAX_RETRY) await new Promise(r => setTimeout(r, 400 * Math.pow(2, attempt - 1)));
     }
@@ -1107,8 +1115,6 @@ async function loadAssets(pre) {
 
   for (let i = 0; i < pre.missing.length; i++) {
     if (LOAD_FAILED) return;
-
-    // ★ ждём, если на паузе
     while (LOAD_PAUSED && !LOAD_FAILED) {
       await new Promise(r => setTimeout(r, 300));
     }
@@ -1461,7 +1467,6 @@ $('disclaimer-screen').addEventListener('click', async () => {
     if (LOAD_FAILED) { L('boot-halted', 'загрузка остановлена из-за ошибки', ['LOAD_FAILED === true'], null, 'error'); return; }
 
     stopLoadMusic(1000);
-    // ★ ускоряем анимацию на 50% по мере усветления экрана
     if (tunnel) tunnel.boost();
     const white = $('white-overlay');
     white.style.transition = 'opacity 1s cubic-bezier(.4,0,.2,1)';

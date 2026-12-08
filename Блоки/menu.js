@@ -40,18 +40,10 @@ export const Menu = {
   },
 
   // ★ БАЗА 1.0 — множитель ползунка живёт ТОЛЬКО в шине (settings-manager) ★
-  getMusicVolume(base = 1.0) {
-    const mult = (Settings.current.masterVolume || 100) / 100;
-    return base * mult;
-  },
-  getEffectsVolume(base = 1.0) {
-    const mult = (Settings.current.effectsVolume || 100) / 100;
-    return base * mult;
-  },
+  getMusicVolume(base = 1.0) { return base; },
+  getEffectsVolume(base = 1.0) { return base; },
 
-  _vibrate(ms) {
-    try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {}
-  },
+  _vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {} },
 
   start(mode = 'title') {
     if (mode !== 'title') mode = 'title';
@@ -175,7 +167,7 @@ export const Menu = {
       pressText.style.opacity = '1';
       pressText.classList.add('show');
       titleScreen.style.pointerEvents = 'auto';
-      L('title-ready', 'титульный экран готов к клику', ["pressText.classList.add('show')", 'titleScreen.style.pointerEvents = auto']);
+      L('title-ready', 'титульный экран готов к клику', ["pressText.classList.add('show')"]);
     }, 3500);
 
     const playThunder = () => {
@@ -266,7 +258,7 @@ export const Menu = {
       if (this.isTransitioning) return;
       this.isTransitioning = true;
       this._vibrate(10);
-      L('button-click', btnInfo.id + ' → ' + btnInfo.action, ['handleButtonClick(btnInfo)', 'this.isTransitioning = true']);
+      L('button-click', btnInfo.id + ' → ' + btnInfo.action, ['handleButtonClick(btnInfo)']);
 
       const isModuleAction = ['start-story', 'start-endless', 'module-settings', 'module-about'].includes(btnInfo.action);
       const eng = window.SoundsEngine;
@@ -316,8 +308,8 @@ export const Menu = {
           } catch (e) {
             mEl.style.opacity = '1';
             this.isTransitioning = false;
-            if (window.SoundsEngine) {
-              const eng2 = window.SoundsEngine;
+            const eng2 = window.SoundsEngine;
+            if (eng2) {
               eng2.currentMusicTrack = null;
               eng2.play('menu_theme', { loop: true, type: 'music', dolby: Settings.current.audioMode === 'dolby', loopEndOffset: 0.41, volume: 1.0, normalize: false });
               eng2.setMasterVolume('music', 0.8);

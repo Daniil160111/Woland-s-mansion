@@ -1,10 +1,11 @@
 // Фон/sounds.js
 // Realitic Atmosphere — звуковой движок (сервисный блок).
-// ★ Шины подключены НАПРЯМУЮ к ctx.destination (без компрессора).
-// ★ play() поднимает ctx из suspended — иначе на Android после fullscreen тишина.
-// ★ Множитель ползунка живёт ТОЛЬКО в шине (settings-manager). Треки играют volume=1.0.
-// Нормализация по флагу normalize: effects → -14 dBFS ±5%, music → gain 1.
-// Логи: только ошибки.
+// Нормализация по флагу normalize: true → RMS к -14 dBFS ±5%, длинные треки AGC;
+// false → как есть. Дефолт: effects → true, music → false.
+// ★ FIX 1: шины подключены НАПРЯМУЮ к ctx.destination (лимитер душил сигнал).
+// ★ FIX 2: play() поднимает ctx из suspended — иначе тишина после fullscreen.
+// ★ FIX 3: stop() отключает цепочку узлов (была утечка).
+// ★ FIX 4: volumes по умолчанию 0.8/0.8 — согласовано с settings-manager.
 class SoundEngine {
     constructor() {
         this.ctx = null;
@@ -14,7 +15,7 @@ class SoundEngine {
         this.activeSounds = new Set();
         this.currentMusicTrack = null;
         this.audioMode = 'stereo';
-        this.volumes = { music: 0.8, effects: 0.8 };
+        this.volumes = { music: 0.8, effects: 0.8 };   // ★ FIX 4
         this.dolbyIntensity = 100;
         this.convolver = null;
         this.reverbGain = null;
@@ -34,6 +35,7 @@ class SoundEngine {
 
     _err(action, message, code, error) {
         try { if (window.WLogs) WLogs.error('sounds', action, message, code, error); } catch (e) {}
+        try { console.error('[sounds]', action, message, code || '', error || ''); } catch (e) {}
     }
 
     // синхронный вызов внутри жеста пользователя
@@ -45,17 +47,17 @@ class SoundEngine {
     }
 
     _createContext() {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) { this._err('init-fail', 'Web Audio API недоступен', ['new AudioContext()']); return null; }
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) { this._err('init-fail', 'Web Audio API недоступен', ['new AudioContext()']); return null; }
         try {
-            this.ctx = new AC();
+            this.ctx = new AudioContext();
         } catch (e) {
             this._err('init-fail', 'не удалось создать AudioContext', ['new AudioContext()'], e);
             return null;
         }
         this.masterMusic = this.ctx.createGain();
         this.masterEffects = this.ctx.createGain();
-        // ★ прямое подключение, без DynamicsCompressor ★
+        // ★ FIX 1: прямое подключение, без DynamicsCompressor
         this.masterMusic.connect(this.ctx.destination);
         this.masterEffects.connect(this.ctx.destination);
 
@@ -79,7 +81,13 @@ class SoundEngine {
     }
 
     async init() {
-        if (!this.ctx) this._createContext();
+        if (this.ctx) {
+            if (this.ctx.state !== 'running') {
+                try { await this.ctx.resume(); } catch (e) {}
+            }
+            return this.ctx;
+        }
+        this._createContext();
         if (this.ctx && this.ctx.state !== 'running') {
             try { await this.ctx.resume(); } catch (e) {}
         }
@@ -124,7 +132,9 @@ class SoundEngine {
         const gains = new Float32Array(frames);
         for (let f = 0; f < frames; f++) {
             const r = rmsArr[f];
-            gains[f] = r > 0.0008 ? Math.min(this.LEVEL_CLAMP[1], Math.max(this.LEVEL_CLAMP[0], med / r)) : 1;
+            gains[f] = r > 0.0008
+                ? Math.min(this.LEVEL_CLAMP[1], Math.max(this.LEVEL_CLAMP[0], med / r))
+                : 1;
         }
         const sm = Math.max(1, Math.round(0.3 * sr / hop));
         const smooth = new Float32Array(frames);
@@ -168,9 +178,10 @@ class SoundEngine {
         gain = Math.min(gain, this.NORM_MAX_GAIN);
         gain = Math.max(gain, this.NORM_MIN_GAIN);
         gain = Math.min(gain, 0.98 / peak);
+        const db = 20 * Math.log10(rms);
         this.normMeta[key] = {
             normalized: true, leveled,
-            dbfs: Math.round(20 * Math.log10(rms) * 10) / 10,
+            dbfs: Math.round(db * 10) / 10,
             gain: Math.round(gain * 100) / 100
         };
         return gain;
@@ -179,21 +190,20 @@ class SoundEngine {
     async loadSound(id, source, meta) {
         if (!this.ctx) this._createContext();
         if (!this.ctx) { this._err('load-fail', id + ': нет AudioContext', ['if (!this.ctx)']); return; }
+        const kind = (meta && meta.kind) || 'effects';
         try {
             let arrayBuffer;
             if (source instanceof Blob) arrayBuffer = await source.arrayBuffer();
             else {
                 const response = await fetch(source);
-                if (!response.ok) throw new Error('HTTP ' + response.status);
+                if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
                 arrayBuffer = await response.arrayBuffer();
             }
             const buffer = await this.ctx.decodeAudioData(arrayBuffer);
             this.loadedBuffers[id] = buffer;
-            // предрасчёт для обоих флагов, чтобы не блокировать play() тяжёлым AGC
-            const kind = (meta && meta.kind) || 'effects';
-            const key = id + '|1';
-            if (kind !== 'music' && this.normGain[key] === undefined) {
-                this.normGain[key] = this._normalize(id, buffer, true);
+            // предрасчёт нормализации, чтобы тяжёлый AGC не блокировал первый play()
+            if (kind !== 'music' && this.normGain[id + '|1'] === undefined) {
+                this.normGain[id + '|1'] = this._normalize(id, buffer, true);
             }
             this.normGain[id + '|0'] = 1;
         } catch (e) {
@@ -210,6 +220,7 @@ class SoundEngine {
         this.normGain[key] = this._normalize(id, buf, normalize);
         return this.normGain[key];
     }
+
     getNormInfo(id, normalize) { return this.normMeta[id + '|' + (normalize ? '1' : '0')] || null; }
 
     _dolbyParams(intensity) {
@@ -306,7 +317,7 @@ class SoundEngine {
             return null;
         }
 
-        // ★ КРИТИЧЕСКОЕ: поднимаем контекст, если он уснул после fullscreen/поворота ★
+        // ★ FIX 2: поднимаем контекст, если он уснул после fullscreen/поворота
         if (this.ctx.state !== 'running') {
             try { this.ctx.resume().catch(() => {}); } catch (e) {}
         }
@@ -429,6 +440,7 @@ class SoundEngine {
         }
     }
 
+    // ★ FIX 3: stop() тоже отключает узлы
     stop(source) {
         if (!source) return;
         try { source.stop(); } catch (e) {}
@@ -470,10 +482,17 @@ class SoundEngine {
             sampleRate: this.ctx ? this.ctx.sampleRate : 0,
             volumes: { ...this.volumes },
             audioMode: this.audioMode,
+            dolbyIntensity: this.dolbyIntensity,
             buffersLoaded: Object.keys(this.loadedBuffers).length,
             activeSounds: this.activeSounds.size,
             dolbyGraphs: this._dolbyGraphs.size
         };
+    }
+
+    listNormalized() {
+        const out = {};
+        for (const k in this.normMeta) out[k] = this.normMeta[k];
+        return out;
     }
 }
 window.SoundsEngine = new SoundEngine();

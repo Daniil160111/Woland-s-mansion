@@ -23,7 +23,7 @@
 html,body{width:100%;height:100%;overflow:hidden;background:#050407;color:#fff;touch-action:none;}
 img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
-/* ★ ТОСТ ONE UI — снизу, как системный ★ */
+/* ТОСТ ONE UI */
 #toast{
   position:fixed;left:50%;bottom:calc(52px + env(safe-area-inset-bottom));
   transform:translateX(-50%) translateY(16px);
@@ -138,6 +138,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .log-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;}
 .log-actions button{flex:1;min-width:150px;padding:11px;background:rgba(255,40,40,.14);border:1px solid #a03030;color:#fff;border-radius:9px;cursor:pointer;font-family:inherit;font-size:12.5px;transition:background .18s;}
 .log-actions button:hover{background:rgba(255,40,40,.26);}
+.log-actions button:disabled{opacity:.5;cursor:wait;}
 
 #game-container{position:fixed;inset:0;z-index:10;display:none;}
 #game-container.active{display:block;}
@@ -385,8 +386,7 @@ try{
 }
 await import('./Фон/sounds.js').catch(e=>L('sounds-import','звуковой движок не загружен',["import('./Фон/sounds.js')"],e,'error'));
 
-// ★ ИСПРАВЛЕНО ★ Блок предзагрузки Загрузка.opus — больше не делаем suspend,
-// а init() теперь async — ждём его.
+// Предзагрузка Загрузка.opus — без suspend, init() теперь async — ждём.
 const LOAD_MUSIC_ID='menu_loading';
 const LOAD_MUSIC_PATH='./Звуки/Меню/Загрузка.opus';
 (async()=>{
@@ -401,7 +401,6 @@ const LOAD_MUSIC_PATH='./Звуки/Меню/Загрузка.opus';
   }catch(e){L('load-music-preload','предзагрузка не удалась (не критично)',['eng.loadSound(...)'],e,'debug');}
 })();
 
-// ★ ИСПРАВЛЕНО ★ enterImmersive теперь вызывает unlock() (синхронный resume в жесте)
 function enterImmersive(){
   try{ window.SoundsEngine?.unlock(); }catch(e){}
   if(!isMobile()&&!isPWA())return;
@@ -411,7 +410,7 @@ function enterImmersive(){
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ — БЕЗ МАССИВОВ ★
+// ★ 3D ТУННЕЛЬ ★
 // ============================================================================
 const TUNNEL_VS=`attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -806,7 +805,7 @@ $('load-retry').addEventListener('click',()=>{L('load-retry','нажата кн�
 window.addEventListener('offline',()=>{L('net-offline','соединение потеряно',['navigator.onLine === false'],null,'warn');if($('loading-screen').classList.contains('active')&&!LOAD_FAILED)showLoadError('offline');});
 window.addEventListener('online',()=>L('net-online','соединение восстановлено',['navigator.onLine === true']));
 
-// ==================== ЗАГРУЗКА: автоповтор 3 раза ====================
+// ==================== ЗАГРУЗКА ====================
 const MAX_RETRY=3;
 
 async function applyCached(items){
@@ -988,7 +987,7 @@ function startDisclaimerDistortion(){
 }
 function stopDisclaimerDistortion(){if(window.WDisplay)WDisplay.unsubscribe('disc-horror');L('disc-distort-stop','искажение остановлено',['WDisplay.unsubscribe(disc-horror)']);}
 
-// ==================== ВОССТАНОВЛЕНИЕ: действия ====================
+// ==================== ВОССТАНОВЛЕНИЕ ====================
 function closeAllPanels(){document.querySelectorAll('.rec-panel').forEach(p=>p.classList.remove('show'));}
 document.querySelectorAll('.rec-back').forEach(b=>b.addEventListener('click',()=>{closeAllPanels();L('rec-panel-back','возврат в меню восстановления',['closeAllPanels()']);}));
 
@@ -1063,58 +1062,66 @@ async function renderMediaList(){
   }
 }
 
-// ==================== ЛОГИ: ПАНЕЛЬ 1 — ВСЯ ИСТОРИЯ ====================
+// ==================== ЛОГИ: ПАНЕЛЬ 1 — ВСЯ ИСТОРИЯ (async, IndexedDB) ====================
 function openLogsPanelAll(){
   $('panel-logs-all').classList.add('show');
   updateLogAllCount();
   L('rec-logs-open-all','панель «вся история» открыта',['openLogsPanelAll()']);
 }
-function updateLogAllCount(){
+async function updateLogAllCount(){
   try{
-    const n=window.WLogs?WLogs.query({}).length:0;
-    $('lg-all-count').textContent='Записей в памяти: '+n+' (вся история — в IndexedDB)';
+    if(!window.WLogs){$('lg-all-count').textContent='Записей: —';return;}
+    const n = (WLogs.stats ? (await WLogs.stats()).db : 0);
+    $('lg-all-count').textContent='Записей в истории: '+n;
   }catch(e){$('lg-all-count').textContent='Записей: —';}
 }
-$('lg-all-download').addEventListener('click',()=>{
-  if(window.WLogs){WLogs.saveAs({},'wm.logs.all.txt');L('rec-logs-download-all','все логи (.txt)',['WLogs.saveAs({}, wm.logs.all.txt)']);}
-});
-$('lg-all-download-json').addEventListener('click',()=>{
-  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON({},'wm.logs.all.json');L('rec-logs-download-all','все логи (.json)',['WLogs.saveJSON({}, wm.logs.all.json)']);}
-});
-$('lg-all-errors-download').addEventListener('click',()=>{
-  if(window.WLogs){WLogs.saveAs({errorsOnly:true},'wm.errors.all.txt');L('rec-logs-download-all-err','все ошибки (.txt)',['WLogs.saveAs({errorsOnly:true})']);}
-});
-$('lg-all-errors-download-json').addEventListener('click',()=>{
-  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON({errorsOnly:true},'wm.errors.all.json');L('rec-logs-download-all-err','все ошибки (.json)',['WLogs.saveJSON({errorsOnly:true})']);}
-});
+function withBusy(btn,fn){
+  return async()=>{
+    if(btn){btn.disabled=true;const t=btn.textContent;btn.textContent='…';}
+    try{await fn();}finally{if(btn){btn.disabled=false;btn.textContent=t||btn.textContent;}}
+  };
+}
+$('lg-all-download').addEventListener('click',withBusy($('lg-all-download'),async()=>{
+  if(window.WLogs){await WLogs.saveAsAsync({},'wm.logs.all.txt');L('rec-logs-download-all','все логи (.txt)',['WLogs.saveAsAsync({}, wm.logs.all.txt)']);}
+}));
+$('lg-all-download-json').addEventListener('click',withBusy($('lg-all-download-json'),async()=>{
+  if(window.WLogs&&WLogs.saveJSONAsync){await WLogs.saveJSONAsync({},'wm.logs.all.json');L('rec-logs-download-all','все логи (.json)',['WLogs.saveJSONAsync({}, wm.logs.all.json)']);}
+}));
+$('lg-all-errors-download').addEventListener('click',withBusy($('lg-all-errors-download'),async()=>{
+  if(window.WLogs){await WLogs.saveAsAsync({errorsOnly:true},'wm.errors.all.txt');L('rec-logs-download-all-err','все ошибки (.txt)',['WLogs.saveAsAsync({errorsOnly:true})']);}
+}));
+$('lg-all-errors-download-json').addEventListener('click',withBusy($('lg-all-errors-download-json'),async()=>{
+  if(window.WLogs&&WLogs.saveJSONAsync){await WLogs.saveJSONAsync({errorsOnly:true},'wm.errors.all.json');L('rec-logs-download-all-err','все ошибки (.json)',['WLogs.saveJSONAsync({errorsOnly:true})']);}
+}));
 
-// ==================== ЛОГИ: ПАНЕЛЬ 2 — ТЕКУЩАЯ СЕССИЯ ====================
+// ==================== ЛОГИ: ПАНЕЛЬ 2 — ТЕКУЩАЯ СЕССИЯ (async, IndexedDB) ====================
 function openLogsPanelSession(){
   $('panel-logs-session').classList.add('show');
   updateLogSessionCount();
   L('rec-logs-open-session','панель «текущая сессия» открыта',['openLogsPanelSession()']);
 }
-function updateLogSessionCount(){
+async function updateLogSessionCount(){
   try{
-    const sid=window.WLogs?WLogs.sessionId:null;
-    const n=(window.WLogs&&sid)?WLogs.query({session:sid}).length:0;
-    $('lg-session-count').textContent='Записей в текущей сессии: '+n+' (session='+(sid||'—')+')';
+    if(!window.WLogs){$('lg-session-count').textContent='Записей: —';return;}
+    const sid=WLogs.sessionId;
+    const rows=await WLogs.queryAsync({session:sid});
+    $('lg-session-count').textContent='Записей в текущей сессии: '+rows.length+' (session='+sid+')';
   }catch(e){$('lg-session-count').textContent='Записей: —';}
 }
-$('lg-session-download').addEventListener('click',()=>{
-  if(window.WLogs){WLogs.saveAs({session:WLogs.sessionId},'wm.logs.session.txt');L('rec-logs-download-session','логи сессии (.txt)',['WLogs.saveAs({session:WLogs.sessionId})']);}
-});
-$('lg-session-download-json').addEventListener('click',()=>{
-  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON({session:WLogs.sessionId},'wm.logs.session.json');L('rec-logs-download-session','логи сессии (.json)',['WLogs.saveJSON({session:WLogs.sessionId})']);}
-});
-$('lg-session-errors-download').addEventListener('click',()=>{
-  if(window.WLogs){WLogs.saveAs({session:WLogs.sessionId,errorsOnly:true},'wm.errors.session.txt');L('rec-logs-download-session-err','ошибки сессии (.txt)',['WLogs.saveAs({session:WLogs.sessionId,errorsOnly:true})']);}
-});
-$('lg-session-errors-download-json').addEventListener('click',()=>{
-  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON({session:WLogs.sessionId,errorsOnly:true},'wm.errors.session.json');L('rec-logs-download-session-err','ошибки сессии (.json)',['WLogs.saveJSON({session:WLogs.sessionId,errorsOnly:true})']);}
-});
+$('lg-session-download').addEventListener('click',withBusy($('lg-session-download'),async()=>{
+  if(window.WLogs){await WLogs.saveAsAsync({session:WLogs.sessionId},'wm.logs.session.txt');L('rec-logs-download-session','логи сессии (.txt)',['WLogs.saveAsAsync({session:WLogs.sessionId})']);}
+}));
+$('lg-session-download-json').addEventListener('click',withBusy($('lg-session-download-json'),async()=>{
+  if(window.WLogs&&WLogs.saveJSONAsync){await WLogs.saveJSONAsync({session:WLogs.sessionId},'wm.logs.session.json');L('rec-logs-download-session','логи сессии (.json)',['WLogs.saveJSONAsync({session:WLogs.sessionId})']);}
+}));
+$('lg-session-errors-download').addEventListener('click',withBusy($('lg-session-errors-download'),async()=>{
+  if(window.WLogs){await WLogs.saveAsAsync({session:WLogs.sessionId,errorsOnly:true},'wm.errors.session.txt');L('rec-logs-download-session-err','ошибки сессии (.txt)',['WLogs.saveAsAsync({session:WLogs.sessionId,errorsOnly:true})']);}
+}));
+$('lg-session-errors-download-json').addEventListener('click',withBusy($('lg-session-errors-download-json'),async()=>{
+  if(window.WLogs&&WLogs.saveJSONAsync){await WLogs.saveJSONAsync({session:WLogs.sessionId,errorsOnly:true},'wm.errors.session.json');L('rec-logs-download-session-err','ошибки сессии (.json)',['WLogs.saveJSONAsync({session:WLogs.sessionId,errorsOnly:true})']);}
+}));
 
-// ==================== ЛОГИ: ПАНЕЛЬ 3 — ДИАПАЗОН ВРЕМЕНИ ====================
+// ==================== ЛОГИ: ПАНЕЛЬ 3 — ДИАПАЗОН ВРЕМЕНИ (async, IndexedDB) ====================
 function openLogsPanelRange(){
   const today=new Date().toISOString().slice(0,10);
   $('lg-range-from-date').value=today;
@@ -1134,25 +1141,26 @@ function logRangeOpts(errorsOnly){
   if(errorsOnly)o.errorsOnly=true;
   return o;
 }
-function updateLogRangeCount(){
+async function updateLogRangeCount(){
   try{
-    const n=window.WLogs?WLogs.query(logRangeOpts(false)).length:0;
-    $('lg-range-count').textContent='Записей в диапазоне: '+n;
+    if(!window.WLogs){$('lg-range-count').textContent='Записей: —';return;}
+    const rows=await WLogs.queryAsync(logRangeOpts(false));
+    $('lg-range-count').textContent='Записей в диапазоне: '+rows.length;
   }catch(e){$('lg-range-count').textContent='Записей: —';}
 }
 ['lg-range-from-date','lg-range-from-time','lg-range-to-date','lg-range-to-time'].forEach(id=>{const el=$(id);if(el)el.addEventListener('change',updateLogRangeCount);});
-$('lg-range-download').addEventListener('click',()=>{
-  if(window.WLogs){WLogs.saveAs(logRangeOpts(false),'wm.logs.range.txt');L('rec-logs-download-range','логи диапазона (.txt)',['WLogs.saveAs(logRangeOpts(false))']);}
-});
-$('lg-range-download-json').addEventListener('click',()=>{
-  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON(logRangeOpts(false),'wm.logs.range.json');L('rec-logs-download-range','логи диапазона (.json)',['WLogs.saveJSON(logRangeOpts(false))']);}
-});
-$('lg-range-errors-download').addEventListener('click',()=>{
-  if(window.WLogs){WLogs.saveAs(logRangeOpts(true),'wm.errors.range.txt');L('rec-logs-download-range-err','ошибки диапазона (.txt)',['WLogs.saveAs(logRangeOpts(true))']);}
-});
-$('lg-range-errors-download-json').addEventListener('click',()=>{
-  if(window.WLogs&&WLogs.saveJSON){WLogs.saveJSON(logRangeOpts(true),'wm.errors.range.json');L('rec-logs-download-range-err','ошибки диапазона (.json)',['WLogs.saveJSON(logRangeOpts(true))']);}
-});
+$('lg-range-download').addEventListener('click',withBusy($('lg-range-download'),async()=>{
+  if(window.WLogs){await WLogs.saveAsAsync(logRangeOpts(false),'wm.logs.range.txt');L('rec-logs-download-range','логи диапазона (.txt)',['WLogs.saveAsAsync(logRangeOpts(false))']);}
+}));
+$('lg-range-download-json').addEventListener('click',withBusy($('lg-range-download-json'),async()=>{
+  if(window.WLogs&&WLogs.saveJSONAsync){await WLogs.saveJSONAsync(logRangeOpts(false),'wm.logs.range.json');L('rec-logs-download-range','логи диапазона (.json)',['WLogs.saveJSONAsync(logRangeOpts(false))']);}
+}));
+$('lg-range-errors-download').addEventListener('click',withBusy($('lg-range-errors-download'),async()=>{
+  if(window.WLogs){await WLogs.saveAsAsync(logRangeOpts(true),'wm.errors.range.txt');L('rec-logs-download-range-err','ошибки диапазона (.txt)',['WLogs.saveAsAsync(logRangeOpts(true))']);}
+}));
+$('lg-range-errors-download-json').addEventListener('click',withBusy($('lg-range-errors-download-json'),async()=>{
+  if(window.WLogs&&WLogs.saveJSONAsync){await WLogs.saveJSONAsync(logRangeOpts(true),'wm.errors.range.json');L('rec-logs-download-range-err','ошибки диапазона (.json)',['WLogs.saveJSONAsync(logRangeOpts(true))']);}
+}));
 
 // ==================== ОСНОВНАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ ====================
 async function startApp(){

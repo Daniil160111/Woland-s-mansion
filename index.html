@@ -351,23 +351,25 @@ try{
 }
 await import('./Фон/sounds.js').catch(e=>L('sounds-import','звуковой движок не загружен',["import('./Фон/sounds.js')"],e,'error'));
 
-// ★ ПРЕДЗАГРУЗКА Загрузка.opus — сразу, вне очереди load.json ★
+// ★ ИСПРАВЛЕНО ★ Блок предзагрузки Загрузка.opus — больше не делаем suspend,
+// а init() теперь async — ждём его.
 const LOAD_MUSIC_ID='menu_loading';
 const LOAD_MUSIC_PATH='./Звуки/Меню/Загрузка.opus';
 (async()=>{
   try{
     const eng=window.SoundsEngine;
     if(!eng)return;
-    if(!eng.ctx){try{eng.init();if(eng.ctx&&eng.ctx.state==='running')eng.ctx.suspend();}catch(e){}}
-    if(eng.ctx&&!eng.loadedBuffers[LOAD_MUSIC_ID]){
+    await eng.init();
+    if(!eng.loadedBuffers[LOAD_MUSIC_ID]){
       await eng.loadSound(LOAD_MUSIC_ID,LOAD_MUSIC_PATH,{kind:'music'});
       L('load-music-preload','Загрузка.opus предзагружена до первого клика',["eng.loadSound('menu_loading','./Звуки/Меню/Загрузка.opus')"]);
     }
   }catch(e){L('load-music-preload','предзагрузка не удалась (не критично)',['eng.loadSound(...)'],e,'debug');}
 })();
 
+// ★ ИСПРАВЛЕНО ★ enterImmersive теперь вызывает unlock() (синхронный resume в жесте)
 function enterImmersive(){
-  try{window.SoundsEngine?.init();}catch(e){}
+  try{ window.SoundsEngine?.unlock(); }catch(e){}
   if(!isMobile()&&!isPWA())return;
   try{const el=document.documentElement;const req=el.requestFullscreen||el.webkitRequestFullscreen;if(req&&!document.fullscreenElement)req.call(el,{navigationUI:'hide'}).catch(()=>{});}catch(e){}
   try{screen.orientation?.lock?.('landscape').catch(()=>{});}catch(e){}
@@ -622,10 +624,20 @@ function fadeSrcGain(src,to,sec){
   }catch(e){}
 }
 
+// ★ ИСПРАВЛЕНО ★ Ждём running перед стартом, иначе source.start() уйдёт в пустоту.
 async function startLoadMusic(){
   const eng=window.SoundsEngine;
   if(!eng)return;
-  eng.init();
+
+  await eng.init();
+  if(eng.ctx && eng.ctx.state !== 'running'){
+    try{ await eng.ctx.resume(); }catch(e){}
+  }
+  if(!eng.ctx || eng.ctx.state !== 'running'){
+    L('load-music-skip','ctx не running — музыка загрузки пропущена',['ctx.state !== running']);
+    return;
+  }
+
   loadMusicStopped=false;
   if(!eng.loadedBuffers[LOAD_MUSIC_ID]){
     try{await eng.loadSound(LOAD_MUSIC_ID,LOAD_MUSIC_PATH,{kind:'music'});}
@@ -1107,8 +1119,13 @@ async function startApp(){
   L('disclaimer-show','дисклеймер показан',['activateScreen(disclaimer-screen)','startDisclaimerDistortion()']);
 }
 
+// ★ ИСПРАВЛЕНО ★ Клик по дисклеймеру: unlock() ПЕРВЫМ делом (синхронно в жесте),
+// и await init() вместо простого init().
 $('disclaimer-screen').addEventListener('click',async()=>{
   if(FROZEN)return;
+
+  try{ window.SoundsEngine?.unlock(); }catch(e){}
+
   L('disclaimer-click','клик по дисклеймеру',["addEventListener('click')",'enterImmersive()']);
   enterImmersive();
   stopDisclaimerDistortion();
@@ -1120,7 +1137,10 @@ $('disclaimer-screen').addEventListener('click',async()=>{
 
   try{
     if(SettingsModule)SettingsModule.apply();
-    if(window.SoundsEngine)window.SoundsEngine.init();
+    if(window.SoundsEngine){
+      try{ window.SoundsEngine.unlock(); }catch(e){}
+      await window.SoundsEngine.init();
+    }
 
     const pre=await precheckPromise;
     const needDownload=pre.missing.length>0;

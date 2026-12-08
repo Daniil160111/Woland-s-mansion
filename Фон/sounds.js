@@ -1,9 +1,5 @@
 // Фон/sounds.js
 // Realitic Atmosphere — звуковой движок (сервисный блок).
-// Нормализация громкости по dBFS внутри движка: эффекты выравниваются к -14 dBFS ±5%,
-// длинные треки (>=6с) сначала выравниваются внутри себя; музыка и короткие джинглы — по %.
-// Шины подключены НАПРЯМУЮ к ctx.destination (без компрессора — он душил сигнал).
-// Логи: только ошибки.
 class SoundEngine {
     constructor() {
         this.ctx = null;
@@ -34,24 +30,28 @@ class SoundEngine {
 
     _err(action, message, code, error) {
         try { if (window.WLogs) WLogs.error('sounds', action, message, code, error); } catch (e) {}
+        try { console.error('[sounds]', action, message, code || '', error || ''); } catch (e) {}
     }
 
-    init() {
-        if (this.ctx) {
-            if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-            return;
+    // ★ СИНХРОННЫЙ вызов внутри пользовательского жеста (click/touch/pointerdown) ★
+    unlock() {
+        if (!this.ctx) this._createContext();
+        if (this.ctx && this.ctx.state === 'suspended') {
+            try { this.ctx.resume().catch(() => {}); } catch (e) {}
         }
+    }
+
+    _createContext() {
         const AudioContext = window.AudioContext || window.webkitAudioContext;
-        if (!AudioContext) { this._err('init-fail', 'Web Audio API недоступен', ['new AudioContext()']); return; }
+        if (!AudioContext) { this._err('init-fail', 'Web Audio API недоступен', ['new AudioContext()']); return null; }
         try {
             this.ctx = new AudioContext();
         } catch (e) {
             this._err('init-fail', 'не удалось создать AudioContext', ['new AudioContext()'], e);
-            return;
+            return null;
         }
         this.masterMusic = this.ctx.createGain();
         this.masterEffects = this.ctx.createGain();
-        // ★ ПРЯМОЕ подключение к destination — как в рабочем коде, БЕЗ компрессора ★
         this.masterMusic.connect(this.ctx.destination);
         this.masterEffects.connect(this.ctx.destination);
         this.convolver = this.ctx.createConvolver();
@@ -69,8 +69,22 @@ class SoundEngine {
         this.reverbGain.gain.value = 0.3;
         this.setMasterVolume('music', this.volumes.music);
         this.setMasterVolume('effects', this.volumes.effects);
-        // сразу пробуем снять suspend (если жест уже был)
-        if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+        return this.ctx;
+    }
+
+    // ★ init() теперь async и ДОЖИДАЕТСЯ resume() ★
+    async init() {
+        if (this.ctx) {
+            if (this.ctx.state === 'suspended') {
+                try { await this.ctx.resume(); } catch (e) {}
+            }
+            return this.ctx;
+        }
+        this._createContext();
+        if (this.ctx && this.ctx.state === 'suspended') {
+            try { await this.ctx.resume(); } catch (e) {}
+        }
+        return this.ctx;
     }
 
     _measure(buffer) {
@@ -267,15 +281,21 @@ class SoundEngine {
         return { apply() {}, destroy: () => nodes.forEach(n => { try { n.disconnect(); } catch (e) {} }) };
     }
 
+    // ★ play(): если ctx не running — не стартуем, возвращаем null ★
     play(id, options = {}) {
         if (!this.ctx || !this.loadedBuffers[id]) {
             this._err('play-miss', 'звук не воспроизведён (нет буфера): ' + id, ['this.loadedBuffers[id]', 'ctx.createBufferSource()']);
             return null;
         }
+        if (this.ctx.state !== 'running') {
+            try { this.ctx.resume().catch(() => {}); } catch (e) {}
+            this._err('play-suspended', 'ctx не running (' + this.ctx.state + ') — звук ' + id + ' пропущен', ['ctx.state !== running'], null);
+            return null;
+        }
+        return this._playNow(id, options);
+    }
 
-        // ★ КРИТИЧЕСКОЕ: снимаем suspend перед каждым запуском ★
-        if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-
+    _playNow(id, options = {}) {
         const {
             loop = false, type = 'effects', volume = 1.0, position = null, pan = 0,
             reverb = false, dolby = false, dolbyMode = 'none',
@@ -377,7 +397,6 @@ class SoundEngine {
 
         source.start(0, offset);
         this.activeSounds.add(source);
-        // _chains нужен для index.html (fadeSrcGain при кроссфейде загрузки)
         this._chains.set(source, { chain: chain, graph: modeGraph, id: id, type: type });
         source.onended = () => {
             this.activeSounds.delete(source);

@@ -10,8 +10,6 @@ const THUNDER_SOUNDS = [
   'storm_4', 'storm_5', 'storm_6', 'storm_7', 'storm_8', 'storm_9'
 ];
 
-const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('menu', a, m, c, e); } catch (x) {} };
-
 export const Menu = {
   isMounted: false,
   lightningTimeout: null,
@@ -40,10 +38,18 @@ export const Menu = {
   },
 
   // ★ БАЗА 1.0 — множитель ползунка живёт ТОЛЬКО в шине (settings-manager) ★
-  getMusicVolume(base = 1.0) { return base; },
-  getEffectsVolume(base = 1.0) { return base; },
+  getMusicVolume(base = 1.0) {
+    const mult = (Settings.current.masterVolume || 100) / 100;
+    return base * mult;
+  },
+  getEffectsVolume(base = 1.0) {
+    const mult = (Settings.current.effectsVolume || 100) / 100;
+    return base * mult;
+  },
 
-  _vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {} },
+  _vibrate(ms) {
+    try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {}
+  },
 
   start(mode = 'title') {
     if (mode !== 'title') mode = 'title';
@@ -125,29 +131,28 @@ export const Menu = {
     const footerEl = container.querySelector('.woland-menu__footer');
     const titleScreen = container.querySelector('.woland-menu__title-screen');
 
-    L('start', 'меню отрисовано, mode=' + mode, ['container.innerHTML = ...', 'this.isMounted = true']);
+    if (window.WLogs) window.WLogs.info('menu', 'start', 'меню отрисовано, mode=' + mode, ['container.innerHTML = ...', 'this.isMounted = true']);
 
     if (window.SoundsEngine) {
-      window.SoundsEngine.unlock();
       window.SoundsEngine.init();
 
       const playMenuMusic = () => {
-        const eng = window.SoundsEngine;
-        if (!eng) return;
-        if (eng.loadedBuffers && eng.loadedBuffers['menu_theme']) {
-          if (eng.currentMusicTrack !== 'menu_theme') {
-            eng.setMasterVolume('music', 0);
+        if (window.SoundsEngine.loadedBuffers && window.SoundsEngine.loadedBuffers['menu_theme']) {
+          if (window.SoundsEngine.currentMusicTrack !== 'menu_theme') {
+            window.SoundsEngine.setMasterVolume('music', 0);
             const finalVol = this.getMusicVolume(1.0);
             const isDolby = Settings.current.audioMode === 'dolby';
-            eng.play('menu_theme', { loop: true, type: 'music', dolby: isDolby, loopEndOffset: 0.41, volume: finalVol, normalize: false });
-            eng.currentMusicTrack = 'menu_theme';
+            window.SoundsEngine.play('menu_theme', {
+              loop: true, type: 'music', dolby: isDolby, loopEndOffset: 0.41, volume: finalVol
+            });
+            window.SoundsEngine.currentMusicTrack = 'menu_theme';
             let vol = 0; const step = finalVol / 20;
             const fadeIn = setInterval(() => {
               vol += step;
               if (vol >= finalVol) { vol = finalVol; clearInterval(fadeIn); }
-              eng.setMasterVolume('music', vol);
+              window.SoundsEngine.setMasterVolume('music', vol);
             }, 50);
-            L('music-start', 'музыка меню, bus=' + finalVol.toFixed(3) + ' track=1.0', ["eng.play('menu_theme',{volume:1.0})", 'fadeIn setInterval']);
+            if (window.WLogs) window.WLogs.info('menu', 'music-start', 'музыка меню запущена, vol=' + finalVol.toFixed(3), ["SoundsEngine.play('menu_theme', ...)", 'fadeIn setInterval']);
           }
         } else setTimeout(playMenuMusic, 100);
       };
@@ -167,24 +172,25 @@ export const Menu = {
       pressText.style.opacity = '1';
       pressText.classList.add('show');
       titleScreen.style.pointerEvents = 'auto';
-      L('title-ready', 'титульный экран готов к клику', ["pressText.classList.add('show')"]);
+      if (window.WLogs) window.WLogs.info('menu', 'title-ready', 'титульный экран готов к клику', ["pressText.classList.add('show')", 'titleScreen.style.pointerEvents = auto']);
     }, 3500);
 
     const playThunder = () => {
-      const eng = window.SoundsEngine;
-      if (!eng) return;
+      if (!window.SoundsEngine) return;
       const mainSound = THUNDER_SOUNDS[Math.floor(Math.random() * THUNDER_SOUNDS.length)];
       const mainPan = Math.random() * 2 - 1;
       const mainVol = Math.random() * 0.5 + 0.5;
       const finalVol = mainVol * this.getEffectsVolume(1.0) * (this.duck ?? 1);
       const isDolby = Settings.current.audioMode === 'dolby';
-      eng.play(mainSound, { type: 'effects', pan: mainPan, volume: finalVol, reverb: true, dolby: isDolby });
+      window.SoundsEngine.play(mainSound, { type: 'effects', pan: mainPan, volume: finalVol, reverb: true, dolby: isDolby });
       if (Math.random() > 0.4) {
         setTimeout(() => {
           const echoSound = THUNDER_SOUNDS[Math.floor(Math.random() * THUNDER_SOUNDS.length)];
-          eng.play(echoSound, { type: 'effects', pan: mainPan > 0 ? -0.9 : 0.9, volume: finalVol * 0.4, reverb: true, dolby: isDolby });
+          const echoVol = finalVol * 0.4;
+          window.SoundsEngine.play(echoSound, { type: 'effects', pan: mainPan > 0 ? -0.9 : 0.9, volume: echoVol, reverb: true, dolby: isDolby });
         }, Math.random() * 600 + 200);
       }
+      if (window.WLogs) window.WLogs.info('menu', 'thunder', 'гром: ' + mainSound + ' vol=' + finalVol.toFixed(3), ['playThunder()', 'SoundsEngine.play(mainSound, ...)']);
     };
 
     const triggerLightning = () => {
@@ -199,17 +205,19 @@ export const Menu = {
       let currentStep = 0;
       const runFlash = () => {
         if (currentStep >= flashSteps.length) { lightningEl.style.opacity = '0'; return; }
-        const sd = flashSteps[currentStep];
-        lightningEl.style.transition = `opacity ${sd.duration / 1000}s ease`;
-        lightningEl.style.opacity = sd.opacity;
+        const stepData = flashSteps[currentStep];
+        lightningEl.style.transition = `opacity ${stepData.duration / 1000}s ease`;
+        lightningEl.style.opacity = stepData.opacity;
         currentStep++;
-        setTimeout(runFlash, sd.duration);
+        setTimeout(runFlash, stepData.duration);
       };
       runFlash();
+      if (window.WLogs) window.WLogs.info('menu', 'lightning', 'вспышка молнии', ['triggerLightning()', 'runFlash()']);
     };
 
     const scheduleLightning = () => {
-      this.lightningTimeout = setTimeout(() => { triggerLightning(); scheduleLightning(); }, Math.random() * 9000 + 6000);
+      const delay = Math.random() * 9000 + 6000;
+      this.lightningTimeout = setTimeout(() => { triggerLightning(); scheduleLightning(); }, delay);
     };
     scheduleLightning();
 
@@ -221,10 +229,11 @@ export const Menu = {
         if (oldButtons.length === 0) return resolve();
         oldButtons.forEach((btn, index) => {
           btn.style.animation = 'none'; void btn.offsetWidth;
-          btn.style.animation = `fall-down 0.4s cubic-bezier(0.4,0,1,1) ${(oldButtons.length - 1 - index) * 0.05}s forwards`;
+          const delay = (oldButtons.length - 1 - index) * 0.05;
+          btn.style.animation = `fall-down 0.4s cubic-bezier(0.4, 0, 1, 1) ${delay}s forwards`;
           btn.style.pointerEvents = 'none';
         });
-        setTimeout(resolve, 400 + oldButtons.length * 50 + 50);
+        setTimeout(resolve, 400 + (oldButtons.length * 50) + 50);
       });
       const renderNew = () => {
         btnContainer.innerHTML = '';
@@ -240,9 +249,9 @@ export const Menu = {
           btnContainer.appendChild(btn);
           if (animateIn) {
             btn.style.opacity = '0';
-            btn.style.animation = `drop-in 0.5s cubic-bezier(0.2,0.8,0.2,1) ${index * 0.1}s forwards`;
+            btn.style.animation = `drop-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) ${index * 0.1}s forwards`;
             btn.style.pointerEvents = 'none';
-            setTimeout(() => { btn.style.pointerEvents = 'auto'; }, 500 + index * 100);
+            setTimeout(() => { btn.style.pointerEvents = 'auto'; }, 500 + (index * 100));
           } else { btn.style.opacity = '1'; btn.style.pointerEvents = 'auto'; }
           btn.onclick = () => { if (this.isTransitioning) return; this.handleButtonClick(btnInfo, containerEl); };
         });
@@ -250,7 +259,7 @@ export const Menu = {
       hideOld().then(() => {
         renderNew();
         this.currentScreen = screenName;
-        L('render-screen', 'экран: ' + screenName, ['renderScreen(screenName)', 'hideOld().then(renderNew)']);
+        if (window.WLogs) window.WLogs.info('menu', 'render-screen', 'экран: ' + screenName, ['renderScreen(screenName)', 'hideOld().then(renderNew)']);
       });
     };
 
@@ -258,12 +267,14 @@ export const Menu = {
       if (this.isTransitioning) return;
       this.isTransitioning = true;
       this._vibrate(10);
-      L('button-click', btnInfo.id + ' → ' + btnInfo.action, ['handleButtonClick(btnInfo)']);
+      if (window.WLogs) window.WLogs.info('menu', 'button-click', 'кнопка: ' + btnInfo.id + ' → ' + btnInfo.action, ['handleButtonClick(btnInfo)', 'this.isTransitioning = true']);
 
-      const isModuleAction = ['start-story', 'start-endless', 'module-settings', 'module-about'].includes(btnInfo.action);
-      const eng = window.SoundsEngine;
-      if (eng && btnInfo.sound && !isModuleAction) {
-        eng.play(btnInfo.sound, { type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * (this.duck ?? 1) });
+      const isModuleAction = btnInfo.action === 'start-story' || btnInfo.action === 'start-endless' ||
+                             btnInfo.action === 'module-settings' || btnInfo.action === 'module-about';
+      if (window.SoundsEngine && btnInfo.sound && !isModuleAction) {
+        window.SoundsEngine.play(btnInfo.sound, {
+          type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * (this.duck ?? 1)
+        });
       }
 
       if (btnInfo.action === 'goto-mode') { this.renderScreen('mode', containerEl); this.isTransitioning = false; }
@@ -271,52 +282,63 @@ export const Menu = {
       else if (btnInfo.action === 'back-main') { this.renderScreen('main', containerEl); this.isTransitioning = false; }
       else if (btnInfo.action === 'back-mode') { this.renderScreen('mode', containerEl); this.isTransitioning = false; }
       else {
-        if (eng && isModuleAction) {
-          eng.play('transition', { type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * (this.duck ?? 1), tailFade: 1.5 });
+        let transitionSource = null;
+        if (window.SoundsEngine && isModuleAction) {
+          transitionSource = window.SoundsEngine.play('transition', {
+            type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * (this.duck ?? 1), tailFade: 1.5
+          });
         }
-        if (eng) {
-          const mFrom = eng.volumes.music, eFrom = eng.volumes.effects;
+        if (window.SoundsEngine) {
+          const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(1.0);
+          const mTo = 0;
+          const eFrom = window.SoundsEngine.volumes.effects || this.getEffectsVolume(1.0);
+          const eTo = 0;
           let k = 0;
           const fadeOut = setInterval(() => {
             k = Math.min(1, k + 1 / 14);
             const e = 1 - Math.pow(1 - k, 3);
-            eng.setMasterVolume('music', mFrom * (1 - e));
-            eng.setMasterVolume('effects', eFrom * (1 - e));
+            window.SoundsEngine.setMasterVolume('music', mFrom + (mTo - mFrom) * e);
+            window.SoundsEngine.setMasterVolume('effects', eFrom + (eTo - eFrom) * e);
             if (k >= 1) clearInterval(fadeOut);
           }, 50);
         }
-        const mEl = containerEl.querySelector('.woland-menu');
-        mEl.style.transition = 'opacity 1.5s ease';
-        mEl.style.opacity = '0';
+        const menuEl = containerEl.querySelector('.woland-menu');
+        menuEl.style.transition = 'opacity 1.5s ease';
+        menuEl.style.opacity = '0';
         setTimeout(async () => {
           if (window.SoundsEngine) window.SoundsEngine.stopAll();
           try {
             if (btnInfo.action === 'start-story') {
               const mod = await import('./select.js');
-              if (mod && mod.Select) mod.Select.start(this.gameMode === 'two' ? 'two_players' : 'one_player');
-            } else if (btnInfo.action === 'start-endless') {
+              if (this.gameMode === 'two') { if (mod && mod.Select) mod.Select.start('two_players'); }
+              else { if (mod && mod.Select) mod.Select.start('one_player'); }
+            }
+            else if (btnInfo.action === 'start-endless') {
               const mod = await import('./endless.js');
-              if (mod && mod.Endless) mod.Endless.start(this.gameMode === 'two' ? 'two_players_endless' : 'one_player_endless');
-            } else if (btnInfo.action === 'module-settings') {
+              if (this.gameMode === 'two') { if (mod && mod.Endless) mod.Endless.start('two_players_endless'); }
+              else { if (mod && mod.Endless) mod.Endless.start('one_player_endless'); }
+            }
+            else if (btnInfo.action === 'module-settings') {
               const mod = await import('./settings.js');
               if (mod && mod.SettingsMenu) mod.SettingsMenu.start();
-            } else if (btnInfo.action === 'module-about') {
+            }
+            else if (btnInfo.action === 'module-about') {
               const mod = await import('./about.js');
               if (mod && mod.About) mod.About.start();
             }
-            L('module-transition', 'переход: ' + btnInfo.action, ["import('./...')", 'mod.start(...)']);
+            if (window.WLogs) window.WLogs.info('menu', 'module-transition', 'переход в модуль: ' + btnInfo.action, ["import('./" + btnInfo.action + ".js')", 'mod.Start(...)']);
           } catch (e) {
-            mEl.style.opacity = '1';
+            console.error('Ошибка перехода:', e);
+            menuEl.style.opacity = '1';
             this.isTransitioning = false;
-            const eng2 = window.SoundsEngine;
-            if (eng2) {
-              eng2.currentMusicTrack = null;
-              eng2.play('menu_theme', { loop: true, type: 'music', dolby: Settings.current.audioMode === 'dolby', loopEndOffset: 0.41, volume: 1.0, normalize: false });
-              eng2.setMasterVolume('music', 0.8);
-              eng2.setMasterVolume('effects', 0.8);
+            if (window.SoundsEngine) {
+              window.SoundsEngine.currentMusicTrack = null;
+              const isDolby = Settings.current.audioMode === 'dolby';
+              window.SoundsEngine.play('menu_theme', {
+                loop: true, type: 'music', dolby: isDolby, loopEndOffset: 0.41, volume: this.getMusicVolume(1.0)
+              });
             }
-            L('module-transition', 'ошибка: ' + btnInfo.action, ["import('./...')"], e, 'error');
-            if (window.WError) WError.blockLoad(btnInfo.action, e);
+            if (window.WLogs) window.WLogs.error('menu', 'module-transition', 'ошибка перехода в модуль: ' + btnInfo.action, ["import('./...')", 'mod.Start(...)'], e);
           }
         }, 1500);
       }
@@ -326,18 +348,21 @@ export const Menu = {
       if (this.isTransitioning || this.currentState === 'menu') return;
       this.isTransitioning = true;
       this.duck = 0.5;
-      this.currentState = 'menu';
       menuEl.classList.add('menu-mode', 'dark-shade');
-      const eng = window.SoundsEngine;
-      if (eng) eng.play('transition', { type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * this.duck });
-      if (eng) {
-        const mFrom = eng.volumes.music, eFrom = eng.volumes.effects;
+      if (window.SoundsEngine) window.SoundsEngine.play('transition', {
+        type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * (this.duck ?? 1)
+      });
+      if (window.SoundsEngine) {
+        const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(1.0);
+        const mTo = this.getMusicVolume(1.0) * 0.5;
+        const eFrom = window.SoundsEngine.volumes.effects || this.getEffectsVolume(1.0);
+        const eTo = this.getEffectsVolume(1.0) * 0.5;
         let k = 0;
         const fadeOut = setInterval(() => {
           k = Math.min(1, k + 1 / 14);
           const e = 1 - Math.pow(1 - k, 3);
-          eng.setMasterVolume('music', mFrom * (1 - 0.5 * e));
-          eng.setMasterVolume('effects', eFrom * (1 - 0.5 * e));
+          window.SoundsEngine.setMasterVolume('music', mFrom + (mTo - mFrom) * e);
+          window.SoundsEngine.setMasterVolume('effects', eFrom + (eTo - eFrom) * e);
           if (k >= 1) clearInterval(fadeOut);
         }, 50);
       }
@@ -347,7 +372,7 @@ export const Menu = {
         backBtn.style.opacity = '1';
         backBtn.style.pointerEvents = 'auto';
         this.isTransitioning = false;
-        L('go-to-menu', 'переход в меню, duck=0.5', ['goToMenu()', 'this.duck = 0.5']);
+        if (window.WLogs) window.WLogs.info('menu', 'go-to-menu', 'переход в главное меню, duck=0.5', ['goToMenu()', 'this.duck = 0.5']);
       }, 1500);
     };
     container.querySelector('.woland-menu__title-screen').onclick = () => goToMenu();
@@ -357,31 +382,34 @@ export const Menu = {
         if (this.isTransitioning) return;
         this.isTransitioning = true;
         this.duck = 1;
-        this.currentState = 'title';
         this._vibrate(8);
-        const eng = window.SoundsEngine;
-        if (eng) eng.play('btn_back', { type: 'effects', dolby: false, volume: 1.0 });
+        if (window.SoundsEngine) window.SoundsEngine.play('btn_back', {
+          type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * (this.duck ?? 1)
+        });
         backBtn.style.opacity = '0';
         backBtn.style.pointerEvents = 'none';
         this.currentScreen = 'main';
-        container.querySelector('#menu-buttons-container').innerHTML = '';
+        const btnContainer = container.querySelector('#menu-buttons-container');
+        btnContainer.innerHTML = '';
         menuEl.classList.remove('menu-mode', 'dark-shade');
-        if (eng) {
-          const mFrom = eng.volumes.music, eFrom = eng.volumes.effects;
-          const mTo = 0.8, eTo = 0.8;
+        if (window.SoundsEngine) {
+          const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(1.0) * 0.5;
+          const mTo = this.getMusicVolume(1.0);
+          const eFrom = window.SoundsEngine.volumes.effects || this.getEffectsVolume(1.0) * 0.5;
+          const eTo = this.getEffectsVolume(1.0);
           let k = 0;
           const fadeIn = setInterval(() => {
             k = Math.min(1, k + 1 / 14);
             const e = 1 - Math.pow(1 - k, 3);
-            eng.setMasterVolume('music', mFrom + (mTo - mFrom) * e);
-            eng.setMasterVolume('effects', eFrom + (eTo - eFrom) * e);
+            window.SoundsEngine.setMasterVolume('music', mFrom + (mTo - mFrom) * e);
+            window.SoundsEngine.setMasterVolume('effects', eFrom + (eTo - eFrom) * e);
             if (k >= 1) clearInterval(fadeIn);
           }, 50);
         }
         pressText.style.opacity = '1';
         pressText.classList.add('show');
         setTimeout(() => { this.isTransitioning = false; }, 1000);
-        L('back-to-title', 'возврат на титул, duck=1', ['backBtn.onclick', 'this.duck = 1']);
+        if (window.WLogs) window.WLogs.info('menu', 'back-to-title', 'возврат на титульный экран, duck=1', ['backBtn.onclick', 'this.duck = 1']);
       };
     }
   }

@@ -1,5 +1,4 @@
 // Блоки/menu.js
-
 import { Settings } from '../Фон/settings-manager.js';
 
 const MENU_BG = './Текстуры/Меню/Фон.jpg';
@@ -7,7 +6,7 @@ const MENU_LIGHTNING = './Текстуры/Меню/Фон-молния.jpg';
 const MENU_LOGO = './Текстуры/Меню/Название.jpg';
 
 const THUNDER_SOUNDS = [
-  'thunder', 'lightning_fx', 'storm_1', 'storm_2', 'storm_3',
+  'storm_1', 'storm_2', 'storm_3',
   'storm_4', 'storm_5', 'storm_6', 'storm_7', 'storm_8', 'storm_9'
 ];
 
@@ -16,7 +15,6 @@ export const Menu = {
   lightningTimeout: null,
   currentState: 'title',
   isTransitioning: false,
-
   currentScreen: 'main',
   gameMode: null,
   duck: 1,
@@ -39,19 +37,23 @@ export const Menu = {
     ]
   },
 
-  getMusicVolume(base = 0.32) {
+  // ★ БАЗА 1.0 — итоговая громкость = шина(0.8) × volume(1.0) = 0.8 (-2 dB) ★
+  getMusicVolume(base = 1.0) {
     const mult = (Settings.current.masterVolume || 100) / 100;
     return base * mult;
   },
-
-  getEffectsVolume(base = 0.8) {
+  getEffectsVolume(base = 1.0) {
     const mult = (Settings.current.effectsVolume || 100) / 100;
     return base * mult;
   },
 
+  // ★ ВИБРАЦИЯ КНОПОК ★
+  _vibrate(ms) {
+    try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {}
+  },
+
   start(mode = 'title') {
     if (mode !== 'title') mode = 'title';
-
     this.currentState = mode;
     this.isTransitioning = false;
     this.currentScreen = 'main';
@@ -59,7 +61,6 @@ export const Menu = {
 
     const container = document.getElementById('game-container');
     if (!container) throw new Error('game-container was not found');
-
     if (this.lightningTimeout) clearTimeout(this.lightningTimeout);
 
     const bg = (window.GameAssets && window.GameAssets.menu_bg) || MENU_BG;
@@ -72,27 +73,21 @@ export const Menu = {
           <div class="woland-menu__bg" style="background-image: url('${bg}')"></div>
           <div class="woland-menu__lightning" style="background-image: url('${lightning}')"></div>
         </div>
-
         <div class="woland-menu__shade"></div>
-
         <div class="woland-menu__title-screen">
           <div class="woland-menu__press-to-continue" style="opacity: 0;">Нажмите на экран!</div>
         </div>
-
         <div class="woland-menu__buttons-screen">
           <div class="woland-menu__content" id="menu-buttons-container"></div>
         </div>
-
         <div class="woland-menu__logo-container">
           <img class="woland-menu__logo" src="${logo}" alt="Woland's Mansion" onerror="this.style.display='none';">
         </div>
-
         <div class="woland-menu__bottom">
           <button class="btn-link" id="btn-title-screen" type="button" style="opacity: 0; pointer-events: none;">Титульный экран</button>
           <div class="woland-menu__footer" style="opacity: 0;">HTML Gaming 2026</div>
         </div>
       </section>
-
       <style>
         .woland-menu { position: absolute; inset: 0; overflow: hidden; background: #000; opacity: 0; transition: opacity 1.5s ease; }
         .woland-menu.active { opacity: 1; }
@@ -102,53 +97,33 @@ export const Menu = {
         .woland-menu__lightning { opacity: 0; pointer-events: none; mix-blend-mode: screen; }
         .woland-menu__shade { position: absolute; inset: 0; z-index: 1; background: rgba(0, 0, 0, 0.3); transition: background 1.5s ease; }
         .woland-menu.menu-mode .woland-menu__shade { background: rgba(0, 0, 0, 0.7); }
-
-        .woland-menu__logo-container {
-          position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%);
-          z-index: 9999; display: flex; justify-content: center; pointer-events: none; width: 100%;
-          transition: top 1.5s cubic-bezier(0.25, 1, 0.5, 1), transform 1.5s cubic-bezier(0.25, 1, 0.5, 1);
-        }
-        .woland-menu__logo {
-          width: min(65vw, 210px); max-height: 32vh; object-fit: contain;
-          filter: drop-shadow(0 0 1px rgba(255, 255, 255, 1)) drop-shadow(0 0 3px rgba(255, 255, 255, 0.9)) drop-shadow(0 0 6px rgba(255, 255, 255, 0.6)) drop-shadow(0 0 12px rgba(255, 255, 255, 0.3));
-          opacity: 0; transform: scaleY(0); transform-origin: bottom center;
-          transition: transform 1.5s cubic-bezier(0, 0.5, 0.3, 1), opacity 1s ease;
-        }
+        .woland-menu__logo-container { position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%); z-index: 9999; display: flex; justify-content: center; pointer-events: none; width: 100%; transition: top 1.5s cubic-bezier(0.25, 1, 0.5, 1), transform 1.5s cubic-bezier(0.25, 1, 0.5, 1); }
+        .woland-menu__logo { width: min(65vw, 210px); max-height: 32vh; object-fit: contain; filter: drop-shadow(0 0 1px rgba(255,255,255,1)) drop-shadow(0 0 3px rgba(255,255,255,.9)) drop-shadow(0 0 6px rgba(255,255,255,.6)) drop-shadow(0 0 12px rgba(255,255,255,.3)); opacity: 0; transform: scaleY(0); transform-origin: bottom center; transition: transform 1.5s cubic-bezier(0, 0.5, 0.3, 1), opacity 1s ease; }
         .woland-menu__logo.animate-in { opacity: 1; transform: scaleY(1); }
         .woland-menu.menu-mode .woland-menu__logo-container { top: 3vh; transform: translate(-50%, 0); }
-        .woland-menu.menu-mode .woland-menu__logo { transform: scale(1.4) scaleY(1); transform-origin: top center; filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.8)) drop-shadow(0 0 3px rgba(255, 255, 255, 0.4)); }
-
+        .woland-menu.menu-mode .woland-menu__logo { transform: scale(1.4) scaleY(1); transform-origin: top center; filter: drop-shadow(0 0 1px rgba(255,255,255,.8)) drop-shadow(0 0 3px rgba(255,255,255,.4)); }
         .woland-menu__title-screen { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 12vh; transition: opacity 0.6s ease, visibility 0.6s; }
         .woland-menu.menu-mode .woland-menu__title-screen { opacity: 0; visibility: hidden; pointer-events: none; }
-
-        .woland-menu__press-to-continue {
-          font-size: clamp(24px, 4.5vh, 48px); color: #ff3333; letter-spacing: 2px;
-          text-shadow: 0 0 5px rgba(255, 100, 100, 0.8), 0 0 15px rgba(255, 0, 0, 0.5);
-          transition: opacity 0.7s ease; font-weight: bold;
-        }
+        .woland-menu__press-to-continue { font-size: clamp(24px, 4.5vh, 48px); color: #ff3333; letter-spacing: 2px; text-shadow: 0 0 5px rgba(255,100,100,.8), 0 0 15px rgba(255,0,0,.5); transition: opacity 0.7s ease; font-weight: bold; }
         .woland-menu__press-to-continue.show { animation: pulse-text 3s infinite ease-in-out; }
-        @keyframes pulse-text { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
-
+        @keyframes pulse-text { 0%{opacity:0;}50%{opacity:1;}100%{opacity:0;} }
         .woland-menu__buttons-screen { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 1.5s ease, visibility 1.5s; }
         .woland-menu.menu-mode .woland-menu__buttons-screen { opacity: 1; visibility: visible; pointer-events: auto; }
         .woland-menu__content { display: flex; flex-direction: column; gap: clamp(10px, 2vh, 16px); width: 100%; max-width: 350px; margin-top: 20vh; position: relative; }
-
-        .btn-folder { position: relative; background: linear-gradient(180deg, #4a1a20 0%, #2a0c10 40%, #110406 100%); border: 2px solid #b33333; color: #ffdddd; font-size: clamp(14px, 2.1vh, 18px); padding: clamp(10px, 1.5vh, 14px) 20px; cursor: pointer; transition: background 0.4s, border 0.4s, box-shadow 0.4s, transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.4s; text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,0.9), inset 0 2px 4px rgba(255,150,150,0.3), inset 0 -2px 4px rgba(0,0,0,0.8); letter-spacing: 2px; text-shadow: 0 1px 3px #000; clip-path: polygon(15px 0%, 100% 0%, calc(100% - 15px) 100%, 0% 100%); transform: scale(1); }
-        .btn-folder::before { content: ''; position: absolute; top: -10px; left: 18px; width: 40%; height: 10px; background: #4a1a20; border: 2px solid #b33333; border-bottom: none; clip-path: polygon(6px 0%, 100% 0%, calc(100% - 6px) 100%, 0% 100%); box-shadow: inset 0 2px 2px rgba(255,150,150,0.3); transition: background 0.4s, border 0.4s; }
-        .btn-folder::after { content: ''; position: absolute; inset: 2px; border: 1px solid rgba(255, 100, 100, 0.2); clip-path: polygon(13px 0%, 100% 0%, calc(100% - 13px) 100%, 0% 100%); pointer-events: none; }
-        .btn-folder:hover, .btn-folder.hovered { background: linear-gradient(180deg, #70252e 0%, #421218 40%, #1a0609 100%); border-color: #ff5555; color: #ffffff; box-shadow: 0 0 30px rgba(255,30,30,0.6), inset 0 2px 6px rgba(255,200,200,0.4); transform: scale(1.05); }
+        .btn-folder { position: relative; background: linear-gradient(180deg, #4a1a20 0%, #2a0c10 40%, #110406 100%); border: 2px solid #b33333; color: #ffdddd; font-size: clamp(14px, 2.1vh, 18px); padding: clamp(10px, 1.5vh, 14px) 20px; cursor: pointer; transition: background 0.4s, border 0.4s, box-shadow 0.4s, transform 0.15s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.4s; text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,.9), inset 0 2px 4px rgba(255,150,150,.3), inset 0 -2px 4px rgba(0,0,0,.8); letter-spacing: 2px; text-shadow: 0 1px 3px #000; clip-path: polygon(15px 0%, 100% 0%, calc(100% - 15px) 100%, 0% 100%); transform: scale(1); }
+        .btn-folder::before { content: ''; position: absolute; top: -10px; left: 18px; width: 40%; height: 10px; background: #4a1a20; border: 2px solid #b33333; border-bottom: none; clip-path: polygon(6px 0%, 100% 0%, calc(100% - 6px) 100%, 0% 100%); box-shadow: inset 0 2px 2px rgba(255,150,150,.3); transition: background 0.4s, border 0.4s; }
+        .btn-folder::after { content: ''; position: absolute; inset: 2px; border: 1px solid rgba(255,100,100,.2); clip-path: polygon(13px 0%, 100% 0%, calc(100% - 13px) 100%, 0% 100%); pointer-events: none; }
+        .btn-folder:hover, .btn-folder.hovered { background: linear-gradient(180deg, #70252e 0%, #421218 40%, #1a0609 100%); border-color: #ff5555; color: #fff; box-shadow: 0 0 30px rgba(255,30,30,.6), inset 0 2px 6px rgba(255,200,200,.4); transform: scale(1.05); }
         .btn-folder:hover::before, .btn-folder.hovered::before { background: #70252e; border-color: #ff5555; }
-        .btn-folder:active { transform: scale(0.98); box-shadow: 0 2px 10px rgba(0,0,0,0.8), inset 0 2px 5px rgba(0,0,0,0.5); }
-
-        @keyframes drop-in { 0% { opacity: 0; transform: translateY(-100px); } 60% { opacity: 1; transform: translateY(5px); } 80% { transform: translateY(-2px); } 100% { opacity: 1; transform: translateY(0); } }
-        @keyframes fall-down { 0% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(100px); } }
-
+        .btn-folder:active { transform: scale(0.96); box-shadow: 0 2px 10px rgba(0,0,0,.8), inset 0 2px 5px rgba(0,0,0,.5); }
+        @keyframes drop-in { 0%{opacity:0;transform:translateY(-100px);}60%{opacity:1;transform:translateY(5px);}80%{transform:translateY(-2px);}100%{opacity:1;transform:translateY(0);} }
+        @keyframes fall-down { 0%{opacity:1;transform:translateY(0);}100%{opacity:0;transform:translateY(100px);} }
         .woland-menu__bottom { position: absolute; bottom: 10px; left: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 5px; z-index: 10; }
         .btn-link { background: transparent; border: none; color: #999; font-size: clamp(11px, 1.6vh, 13px); cursor: pointer; text-decoration: underline; text-underline-offset: 5px; margin-bottom: 5px; transition: color 0.3s, opacity 1s ease; letter-spacing: 1px; opacity: 0; }
         .btn-link:hover { color: #ff4d4d; }
         .woland-menu__footer { color: #666; font-size: 11px; letter-spacing: 1px; transition: opacity 1.5s ease; }
-      </style>
-    `;
+      </style>`;
+
     this.isMounted = true;
 
     const menuEl = container.querySelector('.woland-menu');
@@ -160,6 +135,7 @@ export const Menu = {
 
     if (window.WLogs) window.WLogs.info('menu', 'start', 'меню отрисовано, mode=' + mode, ['container.innerHTML = ...', 'this.isMounted = true']);
 
+    // ★ ЗВУК: принудительный resume перед каждым play ★
     if (window.SoundsEngine) {
       window.SoundsEngine.init();
 
@@ -167,285 +143,134 @@ export const Menu = {
         if (window.SoundsEngine.loadedBuffers && window.SoundsEngine.loadedBuffers['menu_theme']) {
           if (window.SoundsEngine.currentMusicTrack !== 'menu_theme') {
             window.SoundsEngine.setMasterVolume('music', 0);
-
-            const finalVol = this.getMusicVolume(0.32);
+            const finalVol = this.getMusicVolume(1.0);
             const isDolby = Settings.current.audioMode === 'dolby';
-
-            window.SoundsEngine.play('menu_theme', {
-              loop: true,
-              type: 'music',
-              dolby: isDolby,
-              loopEndOffset: 0.41,
-              volume: finalVol
-            });
-
+            window.SoundsEngine.play('menu_theme', { loop: true, type: 'music', dolby: isDolby, loopEndOffset: 0.41, volume: finalVol });
             window.SoundsEngine.currentMusicTrack = 'menu_theme';
-
-            let vol = 0;
-            const step = finalVol / 20;
-            const fadeIn = setInterval(() => {
-              vol += step;
-              if (vol >= finalVol) { vol = finalVol; clearInterval(fadeIn); }
-              window.SoundsEngine.setMasterVolume('music', vol);
-            }, 50);
-            if (window.WLogs) window.WLogs.info('menu', 'music-start', 'музыка меню запущена, vol=' + finalVol.toFixed(3), ["SoundsEngine.play('menu_theme', ...)", 'fadeIn setInterval']);
+            let vol = 0; const step = finalVol / 20;
+            const fadeIn = setInterval(() => { vol += step; if (vol >= finalVol) { vol = finalVol; clearInterval(fadeIn); } window.SoundsEngine.setMasterVolume('music', vol); }, 50);
+            if (window.WLogs) window.WLogs.info('menu', 'music-start', 'музыка меню, vol=' + finalVol.toFixed(3), ["SoundsEngine.play('menu_theme')", 'fadeIn setInterval']);
           }
-        } else {
-          setTimeout(playMenuMusic, 100);
-        }
+        } else setTimeout(playMenuMusic, 100);
       };
 
-      playMenuMusic();
+      // ★ ТАЙМИНГ: музыка на 900ms (во время белого перехода) ★
+      setTimeout(playMenuMusic, 900);
     }
 
-    setTimeout(() => {
-      menuEl.classList.add('active');
-      footerEl.style.opacity = '1';
-    }, 500);
+    // ★ ТАЙМИНГ: меню активно сразу (под белым экраном) ★
+    menuEl.classList.add('active');
+    footerEl.style.opacity = '1';
 
-    setTimeout(() => {
-      logoEl.classList.add('animate-in');
-    }, 2000);
+    // ★ ТАЙМИНГ: логотип на 1300ms ★
+    setTimeout(() => { logoEl.classList.add('animate-in'); }, 1300);
 
+    // ★ ТАЙМИНГ: "Нажмите на экран" на 3500ms ★
     setTimeout(() => {
       pressText.style.opacity = '1';
       pressText.classList.add('show');
       titleScreen.style.pointerEvents = 'auto';
-      if (window.WLogs) window.WLogs.info('menu', 'title-ready', 'титульный экран готов к клику', ["pressText.classList.add('show')", 'titleScreen.style.pointerEvents = auto']);
-    }, 4000);
+      if (window.WLogs) window.WLogs.info('menu', 'title-ready', 'титульный экран готов', ["pressText.classList.add('show')"]);
+    }, 3500);
 
     const playThunder = () => {
       if (!window.SoundsEngine) return;
       const mainSound = THUNDER_SOUNDS[Math.floor(Math.random() * THUNDER_SOUNDS.length)];
       const mainPan = Math.random() * 2 - 1;
       const mainVol = Math.random() * 0.5 + 0.5;
-
       const finalVol = mainVol * this.getEffectsVolume(1.0) * (this.duck ?? 1);
       const isDolby = Settings.current.audioMode === 'dolby';
-
-      window.SoundsEngine.play(mainSound, {
-        type: 'effects',
-        pan: mainPan,
-        volume: finalVol,
-        reverb: true,
-        dolby: isDolby
-      });
-
+      window.SoundsEngine.play(mainSound, { type: 'effects', pan: mainPan, volume: finalVol, reverb: true, dolby: isDolby });
       if (Math.random() > 0.4) {
         setTimeout(() => {
           const echoSound = THUNDER_SOUNDS[Math.floor(Math.random() * THUNDER_SOUNDS.length)];
-          const echoVol = finalVol * 0.4;
-
-          window.SoundsEngine.play(echoSound, {
-            type: 'effects',
-            pan: mainPan > 0 ? -0.9 : 0.9,
-            volume: echoVol,
-            reverb: true,
-            dolby: isDolby
-          });
+          window.SoundsEngine.play(echoSound, { type: 'effects', pan: mainPan > 0 ? -0.9 : 0.9, volume: finalVol * 0.4, reverb: true, dolby: isDolby });
         }, Math.random() * 600 + 200);
       }
-      if (window.WLogs) window.WLogs.info('menu', 'thunder', 'гром: ' + mainSound + ' vol=' + finalVol.toFixed(3), ['playThunder()', 'SoundsEngine.play(mainSound, ...)']);
+      if (window.WLogs) window.WLogs.info('menu', 'thunder', 'гром: ' + mainSound + ' vol=' + finalVol.toFixed(3), ['playThunder()', 'SoundsEngine.play(mainSound)']);
     };
 
     const triggerLightning = () => {
       const lightningEl = container.querySelector('.woland-menu__lightning');
       if (!lightningEl) return;
-      const flashSteps = [
-        { opacity: 0.95, duration: 50 }, { opacity: 0.15, duration: 70 },
-        { opacity: 0.80, duration: 40 }, { opacity: 0.30, duration: 100 },
-        { opacity: 1.00, duration: 60 }, { opacity: 0.00, duration: 500 }
-      ];
+      const flashSteps = [{ opacity: 0.95, duration: 50 }, { opacity: 0.15, duration: 70 }, { opacity: 0.80, duration: 40 }, { opacity: 0.30, duration: 100 }, { opacity: 1.00, duration: 60 }, { opacity: 0.00, duration: 500 }];
       playThunder();
       let currentStep = 0;
-      const runFlash = () => {
-        if (currentStep >= flashSteps.length) { lightningEl.style.opacity = '0'; return; }
-        const stepData = flashSteps[currentStep];
-        lightningEl.style.transition = `opacity ${stepData.duration / 1000}s ease`;
-        lightningEl.style.opacity = stepData.opacity;
-        currentStep++;
-        setTimeout(runFlash, stepData.duration);
-      };
+      const runFlash = () => { if (currentStep >= flashSteps.length) { lightningEl.style.opacity = '0'; return; } const sd = flashSteps[currentStep]; lightningEl.style.transition = `opacity ${sd.duration / 1000}s ease`; lightningEl.style.opacity = sd.opacity; currentStep++; setTimeout(runFlash, sd.duration); };
       runFlash();
       if (window.WLogs) window.WLogs.info('menu', 'lightning', 'вспышка молнии', ['triggerLightning()', 'runFlash()']);
     };
 
-    const scheduleLightning = () => {
-      const delay = Math.random() * 9000 + 6000;
-      this.lightningTimeout = setTimeout(() => { triggerLightning(); scheduleLightning(); }, delay);
-    };
+    const scheduleLightning = () => { this.lightningTimeout = setTimeout(() => { triggerLightning(); scheduleLightning(); }, Math.random() * 9000 + 6000); };
     scheduleLightning();
 
     this.renderScreen = (screenName, containerEl, animateIn = true) => {
       const config = this.buttonsConfig[screenName];
       const btnContainer = containerEl.querySelector('#menu-buttons-container');
       const oldButtons = btnContainer.querySelectorAll('.btn-folder');
-
-      const hideOld = () => {
-        return new Promise(resolve => {
-          if (oldButtons.length === 0) return resolve();
-          oldButtons.forEach((btn, index) => {
-            btn.style.animation = 'none';
-            void btn.offsetWidth;
-            const delay = (oldButtons.length - 1 - index) * 0.05;
-            btn.style.animation = `fall-down 0.4s cubic-bezier(0.4, 0, 1, 1) ${delay}s forwards`;
-            btn.style.pointerEvents = 'none';
-          });
-          setTimeout(resolve, 400 + (oldButtons.length * 50) + 50);
-        });
-      };
-
+      const hideOld = () => new Promise(resolve => {
+        if (oldButtons.length === 0) return resolve();
+        oldButtons.forEach((btn, index) => { btn.style.animation = 'none'; void btn.offsetWidth; btn.style.animation = `fall-down 0.4s cubic-bezier(0.4,0,1,1) ${(oldButtons.length - 1 - index) * 0.05}s forwards`; btn.style.pointerEvents = 'none'; });
+        setTimeout(resolve, 400 + oldButtons.length * 50 + 50);
+      });
       const renderNew = () => {
         btnContainer.innerHTML = '';
         config.forEach((btnInfo, index) => {
           const btn = document.createElement('button');
-          btn.className = 'btn-folder';
-          btn.id = btnInfo.id;
+          btn.className = 'btn-folder'; btn.id = btnInfo.id;
           btn.innerHTML = `<span>${btnInfo.text}</span>`;
-
           btn.addEventListener('pointerenter', () => btn.classList.add('hovered'));
           btn.addEventListener('pointerleave', () => btn.classList.remove('hovered'));
-          btn.addEventListener('pointerdown', () => btn.classList.add('hovered'));
+          btn.addEventListener('pointerdown', () => { btn.classList.add('hovered'); this._vibrate(8); });
           btn.addEventListener('pointerup', () => btn.classList.remove('hovered'));
           btn.addEventListener('touchcancel', () => btn.classList.remove('hovered'));
-
           btnContainer.appendChild(btn);
-
-          if (animateIn) {
-            btn.style.opacity = '0';
-            btn.style.animation = `drop-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) ${index * 0.1}s forwards`;
-
-            btn.style.pointerEvents = 'none';
-            setTimeout(() => {
-              btn.style.pointerEvents = 'auto';
-            }, 500 + (index * 100));
-
-          } else {
-            btn.style.opacity = '1';
-            btn.style.pointerEvents = 'auto';
-          }
-
-          btn.onclick = () => {
-            if (this.isTransitioning) return;
-            this.handleButtonClick(btnInfo, containerEl);
-          };
+          if (animateIn) { btn.style.opacity = '0'; btn.style.animation = `drop-in 0.5s cubic-bezier(0.2,0.8,0.2,1) ${index * 0.1}s forwards`; btn.style.pointerEvents = 'none'; setTimeout(() => { btn.style.pointerEvents = 'auto'; }, 500 + index * 100); }
+          else { btn.style.opacity = '1'; btn.style.pointerEvents = 'auto'; }
+          btn.onclick = () => { if (this.isTransitioning) return; this.handleButtonClick(btnInfo, containerEl); };
         });
       };
-
-      hideOld().then(() => {
-        renderNew();
-        this.currentScreen = screenName;
-        if (window.WLogs) window.WLogs.info('menu', 'render-screen', 'экран: ' + screenName, ['renderScreen(screenName)', 'hideOld().then(renderNew)']);
-      });
+      hideOld().then(() => { renderNew(); this.currentScreen = screenName; if (window.WLogs) window.WLogs.info('menu', 'render-screen', 'экран: ' + screenName, ['renderScreen(screenName)', 'hideOld().then(renderNew)']); });
     };
 
     this.handleButtonClick = (btnInfo, containerEl) => {
       if (this.isTransitioning) return;
       this.isTransitioning = true;
+      if (window.WLogs) window.WLogs.info('menu', 'button-click', btnInfo.id + ' → ' + btnInfo.action, ['handleButtonClick(btnInfo)']);
 
-      if (window.WLogs) window.WLogs.info('menu', 'button-click', 'кнопка: ' + btnInfo.id + ' → ' + btnInfo.action, ['handleButtonClick(btnInfo)', 'this.isTransitioning = true']);
-
-      // ★ ОДИН ЗВУК ПРИ ПЕРЕХОДЕ: для действий перехода в модуль — только transition (без btn_click) ★
-      const isModuleAction = btnInfo.action === 'start-story' || btnInfo.action === 'start-endless' ||
-                             btnInfo.action === 'module-settings' || btnInfo.action === 'module-about';
+      const isModuleAction = ['start-story', 'start-endless', 'module-settings', 'module-about'].includes(btnInfo.action);
       if (window.SoundsEngine && btnInfo.sound && !isModuleAction) {
-        window.SoundsEngine.play(btnInfo.sound, {
-          type: 'effects',
-          dolby: false,
-          volume: this.getEffectsVolume(1.0) * (this.duck ?? 1)
-        });
+        window.SoundsEngine.play(btnInfo.sound, { type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * (this.duck ?? 1) });
       }
 
-      if (btnInfo.action === 'goto-mode') {
-        this.renderScreen('mode', containerEl);
-        this.isTransitioning = false;
-      }
-      else if (btnInfo.action === 'goto-type') {
-        this.gameMode = btnInfo.mode;
-        this.renderScreen('type', containerEl);
-        this.isTransitioning = false;
-      }
-      else if (btnInfo.action === 'back-main') {
-        this.renderScreen('main', containerEl);
-        this.isTransitioning = false;
-      }
-      else if (btnInfo.action === 'back-mode') {
-        this.renderScreen('mode', containerEl);
-        this.isTransitioning = false;
-      }
+      if (btnInfo.action === 'goto-mode') { this.renderScreen('mode', containerEl); this.isTransitioning = false; }
+      else if (btnInfo.action === 'goto-type') { this.gameMode = btnInfo.mode; this.renderScreen('type', containerEl); this.isTransitioning = false; }
+      else if (btnInfo.action === 'back-main') { this.renderScreen('main', containerEl); this.isTransitioning = false; }
+      else if (btnInfo.action === 'back-mode') { this.renderScreen('mode', containerEl); this.isTransitioning = false; }
       else {
-        // ★ ЗВУК ПЕРЕХОДА ЗАТИХАЕТ ВМЕСТЕ С ЭКРАНОМ ★
-        let transitionSource = null;
         if (window.SoundsEngine && isModuleAction) {
-          transitionSource = window.SoundsEngine.play('transition', {
-            type: 'effects',
-            dolby: false,
-            volume: this.getEffectsVolume(1.0) * (this.duck ?? 1),
-            tailFade: 1.5
-          });
+          window.SoundsEngine.play('transition', { type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * (this.duck ?? 1), tailFade: 1.5 });
         }
-
         if (window.SoundsEngine) {
-          const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(0.32);
-          const mTo = 0;
-          const eFrom = window.SoundsEngine.volumes.effects || this.getEffectsVolume(0.8);
-          const eTo = 0;
+          const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(1.0);
+          const eFrom = window.SoundsEngine.volumes.effects || this.getEffectsVolume(1.0);
           let k = 0;
-          const fadeOut = setInterval(() => {
-            k = Math.min(1, k + 1 / 14);
-            const e = 1 - Math.pow(1 - k, 3);
-            window.SoundsEngine.setMasterVolume('music', mFrom + (mTo - mFrom) * e);
-            window.SoundsEngine.setMasterVolume('effects', eFrom + (eTo - eFrom) * e);
-            if (k >= 1) clearInterval(fadeOut);
-          }, 50);
+          const fadeOut = setInterval(() => { k = Math.min(1, k + 1 / 14); const e = 1 - Math.pow(1 - k, 3); window.SoundsEngine.setMasterVolume('music', mFrom * (1 - e)); window.SoundsEngine.setMasterVolume('effects', eFrom * (1 - e)); if (k >= 1) clearInterval(fadeOut); }, 50);
         }
-
         const menuEl = containerEl.querySelector('.woland-menu');
-        menuEl.style.transition = 'opacity 1.5s ease';
-        menuEl.style.opacity = '0';
-
+        menuEl.style.transition = 'opacity 1.5s ease'; menuEl.style.opacity = '0';
         setTimeout(async () => {
           if (window.SoundsEngine) window.SoundsEngine.stopAll();
-
           try {
-            if (btnInfo.action === 'start-story') {
-              const mod = await import('./select.js');
-              if (this.gameMode === 'two') {
-                if (mod && mod.Select) mod.Select.start('two_players');
-              } else {
-                if (mod && mod.Select) mod.Select.start('one_player');
-              }
-            }
-            else if (btnInfo.action === 'start-endless') {
-              const mod = await import('./endless.js');
-              if (this.gameMode === 'two') {
-                if (mod && mod.Endless) mod.Endless.start('two_players_endless');
-              } else {
-                if (mod && mod.Endless) mod.Endless.start('one_player_endless');
-              }
-            }
-            else if (btnInfo.action === 'module-settings') {
-              const mod = await import('./settings.js');
-              if (mod && mod.SettingsMenu) mod.SettingsMenu.start();
-            }
-            else if (btnInfo.action === 'module-about') {
-              const mod = await import('./about.js');
-              if (mod && mod.About) mod.About.start();
-            }
-            if (window.WLogs) window.WLogs.info('menu', 'module-transition', 'переход в модуль: ' + btnInfo.action, ["import('./" + btnInfo.action + ".js')", 'mod.Start(...)']);
+            if (btnInfo.action === 'start-story') { const mod = await import('./select.js'); if (mod?.Select) mod.Select.start(this.gameMode === 'two' ? 'two_players' : 'one_player'); }
+            else if (btnInfo.action === 'start-endless') { const mod = await import('./endless.js'); if (mod?.Endless) mod.Endless.start(this.gameMode === 'two' ? 'two_players_endless' : 'one_player_endless'); }
+            else if (btnInfo.action === 'module-settings') { const mod = await import('./settings.js'); if (mod?.SettingsMenu) mod.SettingsMenu.start(); }
+            else if (btnInfo.action === 'module-about') { const mod = await import('./about.js'); if (mod?.About) mod.About.start(); }
+            if (window.WLogs) window.WLogs.info('menu', 'module-transition', 'переход: ' + btnInfo.action, ["import('./...')", 'mod.Start(...)']);
           } catch (e) {
-            console.error('Ошибка перехода:', e);
-            menuEl.style.opacity = '1';
-            this.isTransitioning = false;
-
-            if (window.SoundsEngine) {
-              window.SoundsEngine.currentMusicTrack = null;
-              const isDolby = Settings.current.audioMode === 'dolby';
-              window.SoundsEngine.play('menu_theme', {
-                loop: true, type: 'music', dolby: isDolby, loopEndOffset: 0.41, volume: this.getMusicVolume(0.32)
-              });
-            }
-            if (window.WLogs) window.WLogs.error('menu', 'module-transition', 'ошибка перехода в модуль: ' + btnInfo.action, ["import('./...')", 'mod.Start(...)'], e);
+            menuEl.style.opacity = '1'; this.isTransitioning = false;
+            if (window.SoundsEngine) { window.SoundsEngine.currentMusicTrack = null; window.SoundsEngine.play('menu_theme', { loop: true, type: 'music', dolby: Settings.current.audioMode === 'dolby', loopEndOffset: 0.41, volume: this.getMusicVolume(1.0) }); }
+            if (window.WLogs) window.WLogs.error('menu', 'module-transition', 'ошибка: ' + btnInfo.action, ["import('./...')"], e);
           }
         }, 1500);
       }
@@ -453,88 +278,40 @@ export const Menu = {
 
     const goToMenu = () => {
       if (this.isTransitioning || this.currentState === 'menu') return;
-      this.isTransitioning = true;
-      this.duck = 0.5;
-
+      this.isTransitioning = true; this.duck = 0.5;
       menuEl.classList.add('menu-mode', 'dark-shade');
-
-      if (window.SoundsEngine) window.SoundsEngine.play('transition', {
-        type: 'effects',
-        dolby: false,
-        volume: this.getEffectsVolume(1.0) * (this.duck ?? 1)
-      });
-
+      if (window.SoundsEngine) window.SoundsEngine.play('transition', { type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * this.duck });
       if (window.SoundsEngine) {
-        const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(0.32);
-        const mTo = this.getMusicVolume(0.32) * 0.5;
-        const eFrom = window.SoundsEngine.volumes.effects || this.getEffectsVolume(0.8);
-        const eTo = this.getEffectsVolume(0.8) * 0.5;
+        const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(1.0);
+        const eFrom = window.SoundsEngine.volumes.effects || this.getEffectsVolume(1.0);
         let k = 0;
-        const fadeOut = setInterval(() => {
-          k = Math.min(1, k + 1 / 14);
-          const e = 1 - Math.pow(1 - k, 3);
-          window.SoundsEngine.setMasterVolume('music', mFrom + (mTo - mFrom) * e);
-          window.SoundsEngine.setMasterVolume('effects', eFrom + (eTo - eFrom) * e);
-          if (k >= 1) clearInterval(fadeOut);
-        }, 50);
+        const fadeOut = setInterval(() => { k = Math.min(1, k + 1 / 14); const e = 1 - Math.pow(1 - k, 3); window.SoundsEngine.setMasterVolume('music', mFrom * (1 - 0.5 * e)); window.SoundsEngine.setMasterVolume('effects', eFrom * (1 - 0.5 * e)); if (k >= 1) clearInterval(fadeOut); }, 50);
       }
-
-      setTimeout(() => {
-        this.renderScreen('main', container, true);
-      }, 100);
-
-      setTimeout(() => {
-        backBtn.style.transition = 'opacity 1s ease';
-        backBtn.style.opacity = '1';
-        backBtn.style.pointerEvents = 'auto';
-        this.isTransitioning = false;
-        if (window.WLogs) window.WLogs.info('menu', 'go-to-menu', 'переход в главное меню, duck=0.5', ['goToMenu()', 'this.duck = 0.5']);
-      }, 1500);
+      setTimeout(() => { this.renderScreen('main', container, true); }, 100);
+      setTimeout(() => { backBtn.style.transition = 'opacity 1s ease'; backBtn.style.opacity = '1'; backBtn.style.pointerEvents = 'auto'; this.isTransitioning = false; if (window.WLogs) window.WLogs.info('menu', 'go-to-menu', 'переход в меню, duck=0.5', ['goToMenu()', 'this.duck = 0.5']); }, 1500);
     };
-
     container.querySelector('.woland-menu__title-screen').onclick = () => goToMenu();
 
     if (backBtn) {
       backBtn.onclick = () => {
         if (this.isTransitioning) return;
-        this.isTransitioning = true;
-        this.duck = 1;
-
-        if (window.SoundsEngine) window.SoundsEngine.play('btn_back', {
-          type: 'effects',
-          dolby: false,
-          volume: this.getEffectsVolume(1.0) * (this.duck ?? 1)
-        });
-
-        backBtn.style.opacity = '0';
-        backBtn.style.pointerEvents = 'none';
-
+        this.isTransitioning = true; this.duck = 1;
+        this._vibrate(8);
+        if (window.SoundsEngine) window.SoundsEngine.play('btn_back', { type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) });
+        backBtn.style.opacity = '0'; backBtn.style.pointerEvents = 'none';
         this.currentScreen = 'main';
-        const btnContainer = container.querySelector('#menu-buttons-container');
-        btnContainer.innerHTML = '';
-
+        container.querySelector('#menu-buttons-container').innerHTML = '';
         menuEl.classList.remove('menu-mode', 'dark-shade');
-
         if (window.SoundsEngine) {
-          const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(0.32) * 0.5;
-          const mTo = this.getMusicVolume(0.32);
-          const eFrom = window.SoundsEngine.volumes.effects || this.getEffectsVolume(0.8) * 0.5;
-          const eTo = this.getEffectsVolume(0.8);
+          const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(1.0) * 0.5;
+          const eFrom = window.SoundsEngine.volumes.effects || this.getEffectsVolume(1.0) * 0.5;
+          const mTo = this.getMusicVolume(1.0), eTo = this.getEffectsVolume(1.0);
           let k = 0;
-          const fadeIn = setInterval(() => {
-            k = Math.min(1, k + 1 / 14);
-            const e = 1 - Math.pow(1 - k, 3);
-            window.SoundsEngine.setMasterVolume('music', mFrom + (mTo - mFrom) * e);
-            window.SoundsEngine.setMasterVolume('effects', eFrom + (eTo - eFrom) * e);
-            if (k >= 1) clearInterval(fadeIn);
-          }, 50);
+          const fadeIn = setInterval(() => { k = Math.min(1, k + 1 / 14); const e = 1 - Math.pow(1 - k, 3); window.SoundsEngine.setMasterVolume('music', mFrom + (mTo - mFrom) * e); window.SoundsEngine.setMasterVolume('effects', eFrom + (eTo - eFrom) * e); if (k >= 1) clearInterval(fadeIn); }, 50);
         }
-
-        pressText.style.opacity = '1';
-        pressText.classList.add('show');
-
+        pressText.style.opacity = '1'; pressText.classList.add('show');
         setTimeout(() => { this.isTransitioning = false; }, 1000);
-        if (window.WLogs) window.WLogs.info('menu', 'back-to-title', 'возврат на титульный экран, duck=1', ['backBtn.onclick', 'this.duck = 1']);
+        if (window.WLogs) window.WLogs.info('menu', 'back-to-title', 'возврат на титул, duck=1', ['backBtn.onclick', 'this.duck = 1']);
       };
     }
   }

@@ -1,5 +1,9 @@
 // Фон/sounds.js
 // Realitic Atmosphere — звуковой движок (сервисный блок).
+// Нормализация по флагу normalize: true → RMS к -14 dBFS ±5%, длинные треки AGC;
+// false → как есть. Дефолт: effects → true, music → false.
+// ★ play() НЕ проверяет ctx.state — если ctx suspended, source.start() ставит
+//   звук в очередь и он заиграет после resume() (работает на Android/Desktop).
 class SoundEngine {
     constructor() {
         this.ctx = null;
@@ -9,7 +13,7 @@ class SoundEngine {
         this.activeSounds = new Set();
         this.currentMusicTrack = null;
         this.audioMode = 'stereo';
-        this.volumes = { music: 0.8, effects: 0.8 };
+        this.volumes = { music: 0.32, effects: 0.8 };
         this.dolbyIntensity = 100;
         this.convolver = null;
         this.reverbGain = null;
@@ -25,7 +29,6 @@ class SoundEngine {
         this.NORM_MIN_GAIN = 0.2;
         this.LEVEL_MIN = 6.0;
         this.LEVEL_CLAMP = [0.5, 2.0];
-        this.SHORT_MUSIC_LIMIT = 4.0;
     }
 
     _err(action, message, code, error) {
@@ -33,7 +36,7 @@ class SoundEngine {
         try { console.error('[sounds]', action, message, code || '', error || ''); } catch (e) {}
     }
 
-    // ★ СИНХРОННЫЙ вызов внутри пользовательского жеста (click/touch/pointerdown) ★
+    // ★ СИНХРОННЫЙ вызов внутри жеста ★
     unlock() {
         if (!this.ctx) this._createContext();
         if (this.ctx && this.ctx.state === 'suspended') {
@@ -72,7 +75,6 @@ class SoundEngine {
         return this.ctx;
     }
 
-    // ★ init() теперь async и ДОЖИДАЕТСЯ resume() ★
     async init() {
         if (this.ctx) {
             if (this.ctx.state === 'suspended') {
@@ -125,7 +127,9 @@ class SoundEngine {
         const gains = new Float32Array(frames);
         for (let f = 0; f < frames; f++) {
             const r = rmsArr[f];
-            gains[f] = r > 0.0008 ? Math.min(this.LEVEL_CLAMP[1], Math.max(this.LEVEL_CLAMP[0], med / r)) : 1;
+            gains[f] = r > 0.0008
+                ? Math.min(this.LEVEL_CLAMP[1], Math.max(this.LEVEL_CLAMP[0], med / r))
+                : 1;
         }
         const sm = Math.max(1, Math.round(0.3 * sr / hop));
         const smooth = new Float32Array(frames);
@@ -147,19 +151,17 @@ class SoundEngine {
         return true;
     }
 
-    _normalize(id, buffer, kind) {
-        const isMusic = kind === 'music';
-        if (isMusic && buffer.duration < this.SHORT_MUSIC_LIMIT) {
-            this.normGain[id] = 1;
-            this.normMeta[id] = { normalized: false, leveled: false, dbfs: null, gain: 1, reason: 'short-music' };
+    _normalize(id, buffer, flag) {
+        const key = id + '|' + (flag ? '1' : '0');
+        if (!flag) {
+            this.normMeta[key] = { normalized: false, leveled: false, dbfs: null, gain: 1 };
             return 1;
         }
         let leveled = false;
         if (buffer.duration >= this.LEVEL_MIN) leveled = this._levelTrack(buffer);
         const { rms, peak } = this._measure(buffer);
         if (rms < 1e-4 || peak < 1e-4) {
-            this.normGain[id] = 1;
-            this.normMeta[id] = { normalized: false, leveled, dbfs: null, gain: 1, reason: 'silence' };
+            this.normMeta[key] = { normalized: true, leveled, dbfs: null, gain: 1 };
             return 1;
         }
         const target = Math.pow(10, this.NORM_TARGET_DB / 20);
@@ -172,14 +174,13 @@ class SoundEngine {
         gain = Math.max(gain, this.NORM_MIN_GAIN);
         gain = Math.min(gain, 0.98 / peak);
         const db = 20 * Math.log10(rms);
-        this.normGain[id] = gain;
-        this.normMeta[id] = { normalized: true, leveled, dbfs: Math.round(db * 10) / 10, gain: Math.round(gain * 100) / 100, reason: 'band' };
+        this.normMeta[key] = { normalized: true, leveled, dbfs: Math.round(db * 10) / 10, gain: Math.round(gain * 100) / 100 };
+        try { console.info('[Sounds] norm ' + id + ': ' + db.toFixed(1) + ' dBFS' + (leveled ? ' (AGC)' : '') + ' → ×' + gain.toFixed(2)); } catch (e) {}
         return gain;
     }
 
-    async loadSound(id, source, meta) {
+    async loadSound(id, source) {
         if (!this.ctx) { this._err('load-fail', id + ': нет AudioContext', ['if (!this.ctx)']); return; }
-        const kind = (meta && meta.kind) || 'effects';
         try {
             let arrayBuffer;
             if (source instanceof Blob) arrayBuffer = await source.arrayBuffer();
@@ -188,15 +189,21 @@ class SoundEngine {
                 if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
                 arrayBuffer = await response.arrayBuffer();
             }
-            const buffer = await this.ctx.decodeAudioData(arrayBuffer);
-            this.loadedBuffers[id] = buffer;
-            this._normalize(id, buffer, kind);
+            this.loadedBuffers[id] = await this.ctx.decodeAudioData(arrayBuffer);
         } catch (e) {
             this._err('load-sound', 'не удалось загрузить/декодировать: ' + id, ['fetch(source)', 'ctx.decodeAudioData(arrayBuffer)'], e);
         }
     }
 
-    getNormGain(id) { return this.normGain[id] ?? 1; }
+    getNormGain(id, normalize) {
+        const key = id + '|' + (normalize ? '1' : '0');
+        if (this.normGain[key] !== undefined) return this.normGain[key];
+        const buf = this.loadedBuffers[id];
+        if (!buf) return 1;
+        this.normGain[key] = this._normalize(id, buf, normalize);
+        return this.normGain[key];
+    }
+    getNormInfo(id, normalize) { return this.normMeta[id + '|' + (normalize ? '1' : '0')] || null; }
 
     _dolbyParams(intensity) {
         const i = intensity / 100;
@@ -248,7 +255,8 @@ class SoundEngine {
         topGain.connect(apTop); apTop.connect(merger, 0, 0);
         bottomGain.connect(apBot); apBot.connect(merger, 0, 1);
         merger.connect(output);
-        const nodes = [splitter, merger, midGain, sideGain, inv, topShelf, bottomShelf, topDelay, bottomDelay, topGain, bottomGain, surroundSend, convolver, apTop, apBot];
+        const nodes = [splitter, merger, midGain, sideGain, inv, topShelf, bottomShelf,
+                       topDelay, bottomDelay, topGain, bottomGain, surroundSend, convolver, apTop, apBot];
         const graph = {
             apply: (intensity) => {
                 const q = this._dolbyParams(intensity);
@@ -281,27 +289,19 @@ class SoundEngine {
         return { apply() {}, destroy: () => nodes.forEach(n => { try { n.disconnect(); } catch (e) {} }) };
     }
 
-    // ★ play(): если ctx не running — не стартуем, возвращаем null ★
+    // ★ play() — БЕЗ проверки ctx.state. Если suspended — звук встанет в очередь.
     play(id, options = {}) {
         if (!this.ctx || !this.loadedBuffers[id]) {
             this._err('play-miss', 'звук не воспроизведён (нет буфера): ' + id, ['this.loadedBuffers[id]', 'ctx.createBufferSource()']);
             return null;
         }
-        if (this.ctx.state !== 'running') {
-            try { this.ctx.resume().catch(() => {}); } catch (e) {}
-            this._err('play-suspended', 'ctx не running (' + this.ctx.state + ') — звук ' + id + ' пропущен', ['ctx.state !== running'], null);
-            return null;
-        }
-        return this._playNow(id, options);
-    }
-
-    _playNow(id, options = {}) {
         const {
             loop = false, type = 'effects', volume = 1.0, position = null, pan = 0,
             reverb = false, dolby = false, dolbyMode = 'none',
             modeOverride = null, panSweep = false, channelGains = null,
             tailFade = 0, cutTo = 0,
-            loopEndOffset = 0, offset = 0
+            loopEndOffset = 0, offset = 0,
+            normalize = (type === 'effects')
         } = options;
 
         const buffer = this.loadedBuffers[id];
@@ -314,7 +314,7 @@ class SoundEngine {
         }
 
         const gainNode = this.ctx.createGain();
-        gainNode.gain.value = volume * this.getNormGain(id);
+        gainNode.gain.value = volume * this.getNormGain(id, normalize);
         const targetBus = type === 'music' ? this.masterMusic : this.masterEffects;
         const chain = [gainNode];
         const t0 = this.ctx.currentTime;
@@ -409,33 +409,27 @@ class SoundEngine {
     }
 
     stop(source) { if (source) { try { source.stop(); this.activeSounds.delete(source); } catch (e) {} } }
-
     stopAll() {
         this.activeSounds.forEach(s => { try { s.stop(); } catch (e) {} });
         this.activeSounds.clear();
         this._dolbyGraphs.forEach(g => g.destroy());
         this.currentMusicTrack = null;
     }
-
     setMasterVolume(type, value) {
         this.volumes[type] = value;
         if (!this.ctx) return;
         const bus = type === 'music' ? this.masterMusic : this.masterEffects;
         if (bus && bus.gain) bus.gain.setTargetAtTime(value, this.ctx.currentTime, 0.05);
     }
-
     setAudioMode(mode) {
         if (mode === 'surround' || mode === 'dolby-vertical') mode = 'dolby';
         this.audioMode = mode;
     }
-
     setDolbyIntensity(value) {
         this.dolbyIntensity = Math.max(0, Math.min(100, Number(value) || 0));
         this._dolbyGraphs.forEach(g => g.apply(this.dolbyIntensity));
     }
-
     isReady() { return !!this.ctx && this.ctx.state === 'running'; }
-
     stats() {
         return {
             ready: this.isReady(),

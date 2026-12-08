@@ -8,7 +8,6 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Woland's Mansion</title>
 
-<!-- ★ shaders.js УДАЛЁН. display.js остаётся (spring, subscribe, detect). ★ -->
 <script src="./Фон/logs.js"></script>
 <script src="./Фон/Error.js"></script>
 <script src="./Фон/display.js"></script>
@@ -56,7 +55,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #install-btn{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
 
-/* ★ ДИСКЛЕЙМЕР — CSS-ИСКАЖЕНИЕ (shaders.js удалён) ★ */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease, transform .3s ease;}
 #disclaimer-gl{display:none;}
@@ -100,7 +98,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;transition:opacity 1s cubic-bezier(.4,0,.2,1);}
 
-/* 3D ЗАГРУЗКА */
 #loading-screen{background:#000;z-index:90;padding:0;overflow:hidden;opacity:0;transition:opacity .9s cubic-bezier(.4,0,.2,1);}
 #loading-screen.active{opacity:1;}
 #load-gl{position:absolute;inset:0;width:100%;height:100%;z-index:0;display:block;}
@@ -117,7 +114,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #loading-screen.err #load-line3{display:block;}
 #loading-screen.err #load-retry-wrap{display:block;}
 
-/* ВОССТАНОВЛЕНИЕ */
 #recovery-screen{background:rgba(5,4,7,.985);z-index:9500;justify-content:flex-start;padding:0;overflow:hidden;}
 .rec-head{width:100%;padding:calc(16px + env(safe-area-inset-top)) 20px 12px;background:linear-gradient(180deg,rgba(60,0,0,.6),transparent);border-bottom:1px solid #4a1515;flex-shrink:0;}
 .rec-title{font-size:19px;color:#ff7777;letter-spacing:3px;text-shadow:0 0 14px rgba(255,0,0,.6);}
@@ -447,7 +443,8 @@ function enterImmersive() {
 }
 
 // ============================================================================
-// 3D ТУННЕЛЬ (прямой WebGL, без shaders.js)
+// ★ 3D ТУННЕЛЬ: настоящие 3D-кубы, летящие к камере, вращение по 3 осям,
+//   замедление при ошибке (-40%), ускорение при усветлении (+50%)
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -462,6 +459,7 @@ varying vec2 v_uv;
 uniform float u_time;
 uniform vec2  u_res;
 uniform float u_err;
+uniform float u_speed;
 
 float h11(float p){return fract(sin(p*127.1)*43758.5453);}
 
@@ -473,37 +471,65 @@ vec3 bloodify(vec3 c,float e){
 
 vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}
 
-float edgeD(vec2 p,vec2 a,vec2 b){
-  vec2 e=b-a;
-  vec2 n=vec2(-e.y,e.x)/max(length(e),0.0001);
-  return dot(p-a,n);
-}
-float quadD(vec2 p,vec2 a,vec2 b,vec2 c,vec2 d){
-  float s=edgeD(p,a,b);
-  s=min(s,edgeD(p,b,c));
-  s=min(s,edgeD(p,c,d));
-  s=min(s,edgeD(p,d,a));
-  return s;
-}
+// ★ НАСТОЯЩИЙ 3D-КУБ: 6 граней, вращение по 3 осям, Lambert-затенение
+vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
+  vec2 p = (uv - ctr) / size;
+  if (abs(p.x) > 1.4 || abs(p.y) > 1.4) return vec3(0.0);
 
-vec3 drawCube(vec2 uv,vec2 ctr,float s,float rot,vec3 base,float fade){
-  vec2 q=rot2(uv-ctr,-rot);
-  float w=s*0.866,h=s*0.5,d=s*1.0;
-  float aa=0.004;
-  if(abs(q.x)>w+aa*2.0||q.y<-h-aa*2.0||q.y>h+d+aa*2.0)return vec3(0.0);
-  vec3 Ldir=vec3(-0.447,-0.782,0.434);
-  float shTop=0.35+0.65*max(0.0,dot(vec3(0.0,-0.958,0.287),Ldir));
-  float shLeft=0.35+0.65*max(0.0,dot(vec3(-0.911,0.341,0.230),Ldir));
-  float shRight=0.35+0.65*max(0.0,dot(vec3(0.911,0.341,0.230),Ldir));
-  vec3 col=vec3(0.0);
-  float dr=quadD(q,vec2(w,0.0),vec2(w,d),vec2(0.0,h+d),vec2(0.0,h));
-  col=mix(col,base*shRight,smoothstep(-aa,aa,dr));
-  float dl=quadD(q,vec2(-w,0.0),vec2(0.0,h),vec2(0.0,h+d),vec2(-w,d));
-  col=mix(col,base*shLeft,smoothstep(-aa,aa,dl));
-  float dt=quadD(q,vec2(0.0,-h),vec2(w,0.0),vec2(0.0,h),vec2(-w,0.0));
-  col=mix(col,base*shTop,smoothstep(-aa,aa,dt));
-  col+=vec3(0.10,0.12,0.10)*smoothstep(aa*2.0,0.0,abs(dt))*0.5;
-  return col*fade;
+  float cx = cos(rot.x), sx = sin(rot.x);
+  float cy = cos(rot.y), sy = sin(rot.y);
+  float cz = cos(rot.z), sz = sin(rot.z);
+
+  mat3 Rx = mat3(1.0, 0.0, 0.0,  0.0, cx, -sx,  0.0, sx, cx);
+  mat3 Ry = mat3(cy, 0.0, sy,   0.0, 1.0, 0.0,  -sy, 0.0, cy);
+  mat3 Rz = mat3(cz, -sz, 0.0,  sz, cz, 0.0,    0.0, 0.0, 1.0);
+  mat3 R = Rz * Ry * Rx;
+
+  float bestZ = -10.0;
+  vec3 bestCol = vec3(0.0);
+  float found = 0.0;
+
+  for (int i = 0; i < 6; i++) {
+    vec3 n;
+    vec3 v0, v1, v2, v3;
+    if (i == 0) { n=vec3( 1.0,0.0,0.0); v0=vec3( 1,-1,-1); v1=vec3( 1, 1,-1); v2=vec3( 1, 1, 1); v3=vec3( 1,-1, 1); }
+    else if (i==1) { n=vec3(-1.0,0.0,0.0); v0=vec3(-1,-1,-1); v1=vec3(-1,-1, 1); v2=vec3(-1, 1, 1); v3=vec3(-1, 1,-1); }
+    else if (i==2) { n=vec3(0.0, 1.0,0.0); v0=vec3(-1, 1,-1); v1=vec3(-1, 1, 1); v2=vec3( 1, 1, 1); v3=vec3( 1, 1,-1); }
+    else if (i==3) { n=vec3(0.0,-1.0,0.0); v0=vec3(-1,-1,-1); v1=vec3( 1,-1,-1); v2=vec3( 1,-1, 1); v3=vec3(-1,-1, 1); }
+    else if (i==4) { n=vec3(0.0,0.0, 1.0); v0=vec3(-1,-1, 1); v1=vec3( 1,-1, 1); v2=vec3( 1, 1, 1); v3=vec3(-1, 1, 1); }
+    else           { n=vec3(0.0,0.0,-1.0); v0=vec3( 1,-1,-1); v1=vec3(-1,-1,-1); v2=vec3(-1, 1,-1); v3=vec3( 1, 1,-1); }
+
+    vec3 rn = R * n;
+    vec3 rv0 = R * v0, rv1 = R * v1, rv2 = R * v2, rv3 = R * v3;
+
+    if (rn.z < -0.05) continue;
+
+    vec2 s0 = rv0.xy, s1 = rv1.xy, s2 = rv2.xy, s3 = rv3.xy;
+
+    float d1 = sign((s1.x-s0.x)*(p.y-s0.y) - (s1.y-s0.y)*(p.x-s0.x));
+    float d2 = sign((s2.x-s1.x)*(p.y-s1.y) - (s2.y-s1.y)*(p.x-s1.x));
+    float d3 = sign((s0.x-s2.x)*(p.y-s2.y) - (s0.y-s2.y)*(p.x-s2.x));
+    float inside1 = (d1 == d2 && d2 == d3) ? 1.0 : 0.0;
+
+    float e1 = sign((s2.x-s0.x)*(p.y-s0.y) - (s2.y-s0.y)*(p.x-s0.x));
+    float e2 = sign((s3.x-s2.x)*(p.y-s2.y) - (s3.y-s2.y)*(p.x-s2.x));
+    float e3 = sign((s0.x-s3.x)*(p.y-s3.y) - (s0.y-s3.y)*(p.x-s3.x));
+    float inside2 = (e1 == e2 && e2 == e3) ? 1.0 : 0.0;
+
+    float inside = max(inside1, inside2);
+
+    if (inside > 0.5) {
+      vec3 Ld = normalize(vec3(-0.4, -0.6, 0.7));
+      float lam = max(0.0, dot(rn, Ld)) * 0.7 + 0.3;
+      vec3 c = base * lam;
+      c += vec3(0.15, 0.15, 0.15) * pow(max(0.0, dot(rn, vec3(0.0,0.0,1.0))), 4.0);
+      float zAvg = (rv0.z + rv1.z + rv2.z + rv3.z) * 0.25;
+      if (zAvg > bestZ) { bestZ = zAvg; bestCol = c; }
+      found = 1.0;
+    }
+  }
+
+  return bestCol * found * fade;
 }
 
 float frameBox(vec2 p,vec2 c,float s,float w,float rot){
@@ -527,37 +553,43 @@ void main(){
   float phase=fract(dmod*1.15-t*0.75);
   float band=clamp(1.0-min(1.0,abs(phase-0.5)*2.0/0.62),0.0,1.0);
   band=pow(band,1.25);
-
   float steps=fract(dmod*2.3-t*1.5);
   float stepEdge=smoothstep(0.0,0.12,steps)*smoothstep(1.0,0.88,steps);
   band*=0.65+0.35*stepEdge;
-
   float nearFade=smoothstep(2.1,0.30,r);
   float coreHole=smoothstep(0.015,0.16,r);
-
   vec3 gDark=vec3(0.012,0.085,0.028);
   vec3 gMid =vec3(0.06,0.60,0.16);
   vec3 gHot =vec3(0.50,1.0,0.45);
-
   vec3 col=mix(gDark,gMid,band);
   col=mix(col,gHot,pow(band,3.0)*0.9);
   col*=nearFade*coreHole;
-
   col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
   col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
 
+  // ★ 10 КУБОВ, ЛЕТЯЩИХ К КАМЕРЕ (z=0 далеко → z=1 близко) ★
   for(int i=0;i<10;i++){
     float fi=float(i);
     float sd=fi*7.13+1.7;
     float sp=0.22+h11(sd)*0.18;
-    float z=fract(t*sp+h11(sd+3.1));
-    float aa2=h11(sd+5.5)*6.2831+t*(0.09+h11(sd+9.0)*0.14);
+    float z=fract(t*sp*u_speed+h11(sd+3.1));
+
+    // размер РАСТЁТ к камере
+    float size = 0.06 + z*z*0.55;
+
+    // позиция: круговое движение + перспектива
+    float aa2=h11(sd+5.5)*6.2831+t*(0.09+h11(sd+9.0)*0.14)*u_speed;
     float rad3=0.16+h11(sd+11.0)*0.34;
-    float persp=z*z*1.45+0.06;
-    vec2 cp=vec2(cos(aa2),sin(aa2))*rad3*persp;
-    float size=0.020+z*z*0.130;
-    if(length(uv-cp)>size*2.6)continue;
-    float rot=t*(0.45+h11(sd+13.0)*0.9)+fi;
+    vec2 cp = vec2(cos(aa2), sin(aa2)) * rad3 * (0.3 + z*1.5);
+
+    if (length(uv-cp) > size*2.2) continue;
+
+    // вращение по 3 осям
+    vec3 rot = vec3(
+      t*(0.4+h11(sd+13.0)*0.8)*u_speed,
+      t*(0.3+h11(sd+19.0)*0.6)*u_speed,
+      t*(0.2+h11(sd+23.0)*0.5)*u_speed
+    );
 
     vec3 cc;
     float pk=h11(sd+17.0);
@@ -569,17 +601,19 @@ void main(){
     else if(pk<0.94) cc=vec3(0.56,0.36,0.18);
     else             cc=vec3(0.30,0.70,0.86);
 
-    float fade=smoothstep(0.0,0.09,z)*smoothstep(1.0,0.88,z);
-    vec3 cube=drawCube(uv,cp,size,rot,cc,fade);
-    float lum=max(max(cube.r,cube.g),cube.b);
-    col=mix(col,cube,clamp(lum*3.0,0.0,1.0));
+    float fade = smoothstep(0.0, 0.08, z) * smoothstep(1.0, 0.92, z);
+
+    vec3 cube = drawCube3D(uv, cp, size, rot, cc, fade);
+    float lum = max(max(cube.r, cube.g), cube.b);
+    col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
   }
 
+  // 6 белых рамок
   for(int j=0;j<6;j++){
     float fj=float(j);
     float sd=fj*13.77+4.2;
-    float z=fract(t*(0.19+h11(sd)*0.15)+h11(sd+2.0));
-    float aa2=h11(sd+4.0)*6.2831+t*0.07;
+    float z=fract(t*(0.19+h11(sd)*0.15)*u_speed+h11(sd+2.0));
+    float aa2=h11(sd+4.0)*6.2831+t*0.07*u_speed;
     float persp=z*z*1.35+0.08;
     vec2 cp=vec2(cos(aa2),sin(aa2))*(0.20+h11(sd+6.0)*0.30)*persp;
     float s=0.022+z*z*0.105;
@@ -627,11 +661,15 @@ function createTunnel(canvasId) {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
   const aPos = gl.getAttribLocation(prog, 'a_pos');
   gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-  const uTime = gl.getUniformLocation(prog, 'u_time'), uRes = gl.getUniformLocation(prog, 'u_res'), uErr = gl.getUniformLocation(prog, 'u_err');
+  const uTime = gl.getUniformLocation(prog, 'u_time');
+  const uRes = gl.getUniformLocation(prog, 'u_res');
+  const uErr = gl.getUniformLocation(prog, 'u_err');
+  const uSpeed = gl.getUniformLocation(prog, 'u_speed');
 
   return {
     running: false, raf: null, t0: performance.now(), lastFrame: 0,
     errTarget: 0, errCurrent: 0, errStart: 0, errFrom: 0,
+    speedCurrent: 1.0, speedTarget: 1.0, speedStart: 0, speedFrom: 1.0,
     resize() {
       const hh = 480;
       const rect = canvas.getBoundingClientRect();
@@ -645,7 +683,18 @@ function createTunnel(canvasId) {
     },
     setError(on) {
       this.errFrom = this.errCurrent; this.errTarget = on ? 1 : 0; this.errStart = performance.now();
-      L('tunnel-error', 'покраснение → ' + this.errTarget + ' за 1.5с', ['errTarget', 'smoothstep 1500ms']);
+      // ★ при ошибке анимации замедляются на 40% (speed → 0.6)
+      this.speedFrom = this.speedCurrent;
+      this.speedTarget = on ? 0.6 : 1.0;
+      this.speedStart = performance.now();
+      L('tunnel-error', 'покраснение → ' + this.errTarget + ', speed → ' + this.speedTarget + ' за 1.5с', ['errTarget', 'speedTarget']);
+    },
+    // ★ ускорение на 50% (speed → 1.5) при «усветлении» экрана
+    boost() {
+      this.speedFrom = this.speedCurrent;
+      this.speedTarget = 1.5;
+      this.speedStart = performance.now();
+      L('tunnel-boost', 'ускорение анимации: speed → 1.5 за 1.5с', ['speedTarget = 1.5']);
     },
     frame(now) {
       if (!this.running) return;
@@ -653,22 +702,33 @@ function createTunnel(canvasId) {
       const dt = now - (this.lastFrame || now); this.lastFrame = now;
       if (dt < 6) return;
       this.resize();
+
+      // покраснение (ошибка)
       if (this.errCurrent !== this.errTarget) {
         const k = Math.min(1, (now - this.errStart) / 1500), e = k * k * (3 - 2 * k);
         this.errCurrent = this.errFrom + (this.errTarget - this.errFrom) * e;
         if (k >= 1) this.errCurrent = this.errTarget;
       }
+
+      // скорость: плавный переход к speedTarget
+      if (this.speedCurrent !== this.speedTarget) {
+        const k = Math.min(1, (now - this.speedStart) / 1500), e = k * k * (3 - 2 * k);
+        this.speedCurrent = this.speedFrom + (this.speedTarget - this.speedFrom) * e;
+        if (k >= 1) this.speedCurrent = this.speedTarget;
+      }
+
       gl.useProgram(prog);
       gl.uniform1f(uTime, (now - this.t0) / 1000);
       gl.uniform2f(uRes, canvas.width, canvas.height);
       gl.uniform1f(uErr, this.errCurrent);
+      gl.uniform1f(uSpeed, this.speedCurrent);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     },
     start() {
       if (this.running) return;
       this.running = true; this.t0 = performance.now(); this.lastFrame = 0;
       this.resize(); this.raf = requestAnimationFrame(this.frame.bind(this));
-      L('tunnel-start', '3D-туннель запущен (без массивов, 480p)', ['requestAnimationFrame(frame)', 'gl.drawArrays(TRIANGLES)']);
+      L('tunnel-start', '3D-туннель запущен (6-гранные кубы, 480p)', ['requestAnimationFrame(frame)', 'gl.drawArrays(TRIANGLES)']);
     },
     stop() {
       this.running = false; if (this.raf) cancelAnimationFrame(this.raf); this.raf = null;
@@ -1303,10 +1363,12 @@ $('disclaimer-screen').addEventListener('click', async () => {
     if (LOAD_FAILED) { L('boot-halted', 'загрузка остановлена из-за ошибки', ['LOAD_FAILED === true'], null, 'error'); return; }
 
     stopLoadMusic(1000);
+    // ★ ускоряем анимацию на 50% по мере усветления экрана
+    if (tunnel) tunnel.boost();
     const white = $('white-overlay');
     white.style.transition = 'opacity 1s cubic-bezier(.4,0,.2,1)';
     white.style.opacity = '1';
-    L('finish-white', 'экран белеет 1с, музыка затихает 1с', ['stopLoadMusic(1000)', 'white-overlay.opacity = 1']);
+    L('finish-white', 'экран белеет 1с, музыка затихает 1с, анимация +50%', ['stopLoadMusic(1000)', 'tunnel.boost()', 'white-overlay.opacity = 1']);
     await pause(1000);
     if (tunnel) tunnel.stop();
     await pause(500);

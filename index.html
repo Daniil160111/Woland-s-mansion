@@ -508,7 +508,7 @@ function enterImmersive() {
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ: ОПТИМИЗИРОВАННЫЙ (60/120 FPS)
+// ★ 3D ТУННЕЛЬ: ОПТИМИЗИРОВАННЫЙ (60/120 FPS) + КУБЫ + РАМКИ
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -533,6 +533,25 @@ vec3 bloodify(vec3 c,float e){
   return mix(c,red,e);
 }
 
+vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}
+
+// Оптимизированный куб (без тяжелых циклов)
+vec3 drawCubeFast(vec2 uv, vec2 ctr, float size, float rot, vec3 base, float fade){
+  vec2 p = rot2(uv - ctr, -rot) / size;
+  float d = max(abs(p.x), abs(p.y));
+  if (d > 1.2) return vec3(0.0);
+  
+  // Простая имитация 3D через яркость
+  float light = 1.0 - d * 0.3;
+  return base * light * fade;
+}
+
+float frameBox(vec2 p,vec2 c,float s,float w,float rot){
+  vec2 q=rot2(p-c,-rot);
+  float outer=max(abs(q.x),abs(q.y));
+  return smoothstep(w,w*0.30,abs(outer-s));
+}
+
 void main(){
   vec2 uv=(v_uv-0.5)*2.0;
   uv.x*=u_res.x/max(u_res.y,1.0);
@@ -541,23 +560,79 @@ void main(){
   float r=length(uv);
   float ang=atan(uv.y,uv.x);
   
-  // Оптимизированный туннель без тяжелых циклов
+  // Фон туннеля
   float depth = 1.0 / max(r, 0.01);
   float star = 1.0 + 0.2 * sin(ang * 6.0 + depth * 0.5);
-  
   float phase = fract(depth * 0.1 - t * 0.2);
   float band = smoothstep(0.0, 0.1, phase) * smoothstep(0.2, 0.1, phase);
   
   vec3 col = vec3(0.02, 0.1, 0.05) * band;
   col += vec3(0.1, 0.8, 0.2) * exp(-r * 4.0) * 0.5;
-  
-  // Простые кубы через шум (быстро)
-  float noise = h11(depth * 10.0 + t * 2.0);
-  if (noise > 0.95) {
-    col += vec3(0.8, 0.1, 0.1) * 0.5;
+
+  // ==================== 10 КУБОВ (Оптимизировано) ====================
+  // Дальность увеличена на 30% (путь 6.5)
+  for(int i=0;i<10;i++){
+    float fi=float(i);
+    float sd=fi*7.13+1.7;
+    
+    float sp = (0.1875 + h11(sd)*0.125);
+    float z = fract(t * sp + h11(sd+3.1)) * 6.5 - 6.4;
+    float z_eye = z + 6.5;
+    
+    if (z_eye < 0.1) continue;
+
+    // Размер увеличен на 20% (0.024)
+    float size = 0.024 * (1.0 / z_eye);
+    if (size * 1.5 < 1.0 / u_res.y) continue;
+
+    float baseR = 0.3 + h11(sd+9.0)*0.2;
+    float ang2 = h11(sd+5.5)*6.2831;
+    vec2 cp = vec2(cos(ang2), sin(ang2)) * baseR * (1.0 / z_eye);
+    
+    if (abs(cp.x) > 3.0 || abs(cp.y) > 3.0) continue;
+
+    float rot = t*(0.4+h11(sd+13.0)*0.8) + fi*1.7;
+    
+    vec3 cc;
+    float pk=h11(sd+17.0);
+    if(pk<0.16)      cc=vec3(0.86,0.10,0.10);
+    else if(pk<0.32) cc=vec3(0.12,0.32,0.88);
+    else if(pk<0.56) cc=vec3(0.10,0.74,0.22);
+    else if(pk<0.70) cc=vec3(0.86,0.70,0.12);
+    else             cc=vec3(0.30,0.70,0.86);
+
+    float fade = smoothstep(6.4, 6.3, z_eye) * smoothstep(0.1, 0.2, z_eye);
+    
+    vec3 cube = drawCubeFast(uv, cp, size, rot, cc, fade);
+    float lum = max(max(cube.r, cube.g), cube.b);
+    col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
   }
 
-  col = bloodify(col, u_err);
+  // ==================== 6 БЕЛЫХ РАМОК ====================
+  for(int j=0;j<6;j++){
+    float fj=float(j);
+    float sd=fj*13.77+4.2;
+    float sp = (0.15 + h11(sd)*0.10);
+    float z = fract(t * sp + h11(sd+2.0)) * 6.5 - 6.4;
+    float z_eye = z + 6.5;
+    if (z_eye < 0.1) continue;
+
+    float size = 0.018 * (1.0 / z_eye);
+    if (size * 1.5 < 1.0 / u_res.y) continue;
+
+    float baseR = 0.3 + h11(sd+9.0)*0.2;
+    float ang2 = h11(sd+5.5)*6.2831;
+    vec2 cp = vec2(cos(ang2), sin(ang2)) * baseR * (1.0 / z_eye);
+    
+    if (abs(cp.x) > 3.0 || abs(cp.y) > 3.0) continue;
+
+    float f=frameBox(uv,cp,size,size*0.22,t*0.3+fj);
+    float fade = smoothstep(6.4, 6.3, z_eye) * smoothstep(0.1, 0.2, z_eye);
+    col+=vec3(0.96,1.0,0.98)*f*fade*0.95;
+  }
+
+  col*=0.92+0.08*sin(t*1.6);
+  col=bloodify(col,u_err);
   gl_FragColor=vec4(col,1.0);
 }`;
 
@@ -631,7 +706,7 @@ function createTunnel(canvasId) {
     frame(now) {
       if (!this.running) return;
       
-      // Используем requestVideoFrameCallback для 120Hz если доступно, иначе RAF
+      // Синхронизация с частотой экрана (120Hz fix)
       const nextFrame = window.requestVideoFrameCallback 
         ? (cb) => window.requestVideoFrameCallback(() => cb(performance.now()))
         : requestAnimationFrame;
@@ -639,7 +714,8 @@ function createTunnel(canvasId) {
       this.raf = nextFrame(this.frame.bind(this));
       
       const dt = now - (this.lastFrame || now); this.lastFrame = now;
-      if (dt < 6) return; // Минимальный порог для экономии батареи
+      if (dt < 8) return; // Оптимизация: пропуск если слишком часто
+      
       this.resize();
 
       if (this.errCurrent !== this.errTarget) {
@@ -669,7 +745,7 @@ function createTunnel(canvasId) {
         ? (cb) => window.requestVideoFrameCallback(() => cb(performance.now()))
         : requestAnimationFrame;
       this.raf = nextFrame(this.frame.bind(this));
-      L('tunnel-start', '3D-туннель запущен (Optimized)', ['requestAnimationFrame(frame)']);
+      L('tunnel-start', '3D-туннель запущен (Optimized + Cubes)', ['requestAnimationFrame(frame)']);
     },
     stop() {
       this.running = false; if (this.raf) cancelAnimationFrame(this.raf); this.raf = null;

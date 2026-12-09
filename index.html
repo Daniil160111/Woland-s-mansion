@@ -107,6 +107,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #load-line1,#load-line2{display:block;font-weight:bold;}
 #load-line3{display:none;color:#ff5555;font-weight:bold;}
 #load-line4{display:none;color:#88ccff;font-size:11px;margin-top:4px;}
+#load-eta{display:none;color:#aaa;font-size:10px;margin-top:2px;font-style:italic;}
 #load-retry-wrap{display:none;margin-top:10px;}
 #load-retry{background:rgba(120,0,0,.8);border:2px solid #ff3333;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:13px;font-weight:bold;letter-spacing:1px;transition:background .2s,transform .1s;pointer-events:auto;}
 #load-retry:hover{background:rgba(180,0,0,.9);}
@@ -205,6 +206,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
     <span id="load-line2"></span>
     <span id="load-line3"></span>
     <span id="load-line4"></span>
+    <span id="load-eta"></span>
     <span id="load-retry-wrap"><button id="load-retry" type="button">Повторить</button></span>
   </div>
 </section>
@@ -454,17 +456,59 @@ let loadMusicDecoded = false;
   }
 })();
 
+// ==================== IOS FIX: VIBRATION & ORIENTATION ====================
+function triggerVibration(pattern = [50]) {
+  if (navigator.vibrate) {
+    navigator.vibrate(pattern);
+  } else if (window.AudioContext || window.webkitAudioContext) {
+    // Fallback for iOS: short beep
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = 100;
+      gain.gain.value = 0.1;
+      osc.start();
+      osc.stop(ctx.currentTime + 0.05);
+      setTimeout(() => ctx.close(), 100);
+    } catch (e) {}
+  }
+}
+
+function forceLandscape() {
+  if (screen.orientation && screen.orientation.lock) {
+    screen.orientation.lock('landscape').catch(e => L('orient-lock', 'lock failed', [], e, 'warn'));
+  } else {
+    // iOS Hack: Create invisible video to trigger native controls/orientation hint
+    const v = document.createElement('video');
+    v.style.position = 'fixed';
+    v.style.top = '-1000px';
+    v.src = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAACKBtZGF0AAAC';
+    v.play().catch(() => {});
+    setTimeout(() => v.remove(), 2000);
+  }
+}
+
 function enterImmersive() {
   try { if (window.SoundsEngine && window.SoundsEngine.unlock) window.SoundsEngine.unlock(); } catch (e) {}
   try { if (window.SoundsEngine) window.SoundsEngine.init(); } catch (e) {}
   if (!isMobile() && !isPWA()) return;
-  try { const el = document.documentElement; const req = el.requestFullscreen || el.webkitRequestFullscreen; if (req && !document.fullscreenElement) req.call(el, { navigationUI: 'hide' }).catch(() => {}); } catch (e) {}
-  try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) {}
+  
+  forceLandscape();
+  
+  try { 
+    const el = document.documentElement; 
+    const req = el.requestFullscreen || el.webkitRequestFullscreen; 
+    if (req && !document.fullscreenElement) req.call(el, { navigationUI: 'hide' }).catch(() => {}); 
+  } catch (e) {}
+  
   L('enter-immersive', 'fullscreen + landscape + unlock()', ['requestFullscreen()', 'orientation.lock(landscape)', 'SoundsEngine.unlock()']);
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ: УВЕЛИЧЕННЫЕ КУБЫ (+20%), ДАЛЬНОСТЬ (+30%)
+// ★ 3D ТУННЕЛЬ: ОПТИМИЗИРОВАННЫЙ (60/120 FPS)
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -489,175 +533,31 @@ vec3 bloodify(vec3 c,float e){
   return mix(c,red,e);
 }
 
-vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}
-
-vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
-  vec2 p = (uv - ctr) / size;
-  if (abs(p.x) > 1.35 || abs(p.y) > 1.35) return vec3(0.0);
-
-  float cx = cos(rot.x), sx = sin(rot.x);
-  float cy = cos(rot.y), sy = sin(rot.y);
-  float cz = cos(rot.z), sz = sin(rot.z);
-  mat3 Rx = mat3(1.0, 0.0, 0.0,  0.0, cx, -sx,  0.0, sx, cx);
-  mat3 Ry = mat3(cy, 0.0, sy,   0.0, 1.0, 0.0,  -sy, 0.0, cy);
-  mat3 Rz = mat3(cz, -sz, 0.0,  sz, cz, 0.0,    0.0, 0.0, 1.0);
-  mat3 R = Rz * Ry * Rx;
-
-  float bestZ = -10.0;
-  vec3 bestCol = vec3(0.0);
-  float found = 0.0;
-
-  for (int i = 0; i < 6; i++) {
-    vec3 n; vec3 v0, v1, v2, v3;
-    if (i == 0) { n=vec3( 1.0,0.0,0.0); v0=vec3( 1,-1,-1); v1=vec3( 1, 1,-1); v2=vec3( 1, 1, 1); v3=vec3( 1,-1, 1); }
-    else if (i==1) { n=vec3(-1.0,0.0,0.0); v0=vec3(-1,-1,-1); v1=vec3(-1,-1, 1); v2=vec3(-1, 1, 1); v3=vec3(-1, 1,-1); }
-    else if (i==2) { n=vec3(0.0, 1.0,0.0); v0=vec3(-1, 1,-1); v1=vec3(-1, 1, 1); v2=vec3( 1, 1, 1); v3=vec3( 1, 1,-1); }
-    else if (i==3) { n=vec3(0.0,-1.0,0.0); v0=vec3(-1,-1,-1); v1=vec3( 1,-1,-1); v2=vec3( 1,-1, 1); v3=vec3(-1,-1, 1); }
-    else if (i==4) { n=vec3(0.0,0.0, 1.0); v0=vec3(-1,-1, 1); v1=vec3( 1,-1, 1); v2=vec3( 1, 1, 1); v3=vec3(-1, 1, 1); }
-    else           { n=vec3(0.0,0.0,-1.0); v0=vec3( 1,-1,-1); v1=vec3(-1,-1,-1); v2=vec3(-1, 1,-1); v3=vec3( 1, 1,-1); }
-
-    vec3 rn = R * n;
-    vec3 rv0 = R * v0, rv1 = R * v1, rv2 = R * v2, rv3 = R * v3;
-    if (rn.z < -0.05) continue;
-
-    vec2 s0 = rv0.xy, s1 = rv1.xy, s2 = rv2.xy, s3 = rv3.xy;
-
-    float d1 = sign((s1.x-s0.x)*(p.y-s0.y) - (s1.y-s0.y)*(p.x-s0.x));
-    float d2 = sign((s2.x-s1.x)*(p.y-s1.y) - (s2.y-s1.y)*(p.x-s1.x));
-    float d3 = sign((s0.x-s2.x)*(p.y-s2.y) - (s0.y-s2.y)*(p.x-s2.x));
-    float inside1 = (d1 == d2 && d2 == d3) ? 1.0 : 0.0;
-
-    float e1 = sign((s2.x-s0.x)*(p.y-s0.y) - (s2.y-s0.y)*(p.x-s0.x));
-    float e2 = sign((s3.x-s2.x)*(p.y-s2.y) - (s3.y-s2.y)*(p.x-s2.x));
-    float e3 = sign((s0.x-s3.x)*(p.y-s3.y) - (s0.y-s3.y)*(p.x-s3.x));
-    float inside2 = (e1 == e2 && e2 == e3) ? 1.0 : 0.0;
-
-    float inside = max(inside1, inside2);
-
-    if (inside > 0.5) {
-      vec3 Ld = normalize(vec3(-0.4, -0.6, 0.7));
-      float lam = max(0.0, dot(rn, Ld)) * 0.7 + 0.3;
-      vec3 c = base * lam;
-      c += vec3(0.15, 0.15, 0.15) * pow(max(0.0, dot(rn, vec3(0.0,0.0,1.0))), 4.0);
-      float zAvg = (rv0.z + rv1.z + rv2.z + rv3.z) * 0.25;
-      if (zAvg > bestZ) { bestZ = zAvg; bestCol = c; }
-      found = 1.0;
-    }
-  }
-  return bestCol * found * fade;
-}
-
-float frameBox(vec2 p,vec2 c,float s,float w,float rot){
-  vec2 q=rot2(p-c,-rot);
-  float outer=max(abs(q.x),abs(q.y));
-  return smoothstep(w,w*0.30,abs(outer-s));
-}
-
 void main(){
   vec2 uv=(v_uv-0.5)*2.0;
   uv.x*=u_res.x/max(u_res.y,1.0);
-  float t=u_time;
+  float t=u_time * u_speed;
 
   float r=length(uv);
   float ang=atan(uv.y,uv.x);
-  float rr=max(r,0.0009);
-  float depth=0.26/rr;
-
-  float star=1.0+0.22*sin((ang+depth*0.55)*6.0);
-  float dmod=depth*star;
-  float phase=fract(dmod*1.15-t*0.75);
-  float band=clamp(1.0-min(1.0,abs(phase-0.5)*2.0/0.62),0.0,1.0);
-  band=pow(band,1.25);
-  float steps=fract(dmod*2.3-t*1.5);
-  float stepEdge=smoothstep(0.0,0.12,steps)*smoothstep(1.0,0.88,steps);
-  band*=0.65+0.35*stepEdge;
-  float nearFade=smoothstep(2.1,0.30,r);
-  float coreHole=smoothstep(0.015,0.16,r);
-  vec3 gDark=vec3(0.012,0.085,0.028);
-  vec3 gMid =vec3(0.06,0.60,0.16);
-  vec3 gHot =vec3(0.50,1.0,0.45);
-  vec3 col=mix(gDark,gMid,band);
-  col=mix(col,gHot,pow(band,3.0)*0.9);
-  col*=nearFade*coreHole;
-  col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
-  col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
-
-  // ==================== 10 КУБОВ ====================
-  // ★ ДАЛЬНОСТЬ УВЕЛИЧЕНА НА 30%: путь 6.5 вместо 5.0
-  for(int i=0;i<10;i++){
-    float fi=float(i);
-    float sd=fi*7.13+1.7;
-    
-    float sp = (0.1875 + h11(sd)*0.125) * u_speed;
-    
-    // Z: от -6.4 (далеко) до 0.1 (у камеры)
-    float z = fract(t * sp + h11(sd+3.1)) * 6.5 - 6.4;
-    
-    float z_eye = z + 6.5;
-    
-    if (z_eye < 0.1) continue;
-
-    // ★ РАЗМЕР УВЕЛИЧЕН НА 20%: 0.024 вместо 0.02
-    float size = 0.024 * (1.0 / z_eye);
-    
-    if (size * 1.5 < 1.0 / u_res.y) continue;
-
-    float baseR = 0.3 + h11(sd+9.0)*0.2;
-    float ang2 = h11(sd+5.5)*6.2831;
-    vec2 cp = vec2(cos(ang2), sin(ang2)) * baseR * (1.0 / z_eye);
-    
-    if (abs(cp.x) > 3.0 || abs(cp.y) > 3.0) continue;
-
-    vec3 rot = vec3(
-      t*(0.4+h11(sd+13.0)*0.8)*u_speed + fi*1.7,
-      t*(0.3+h11(sd+19.0)*0.6)*u_speed + fi*2.3,
-      t*(0.2+h11(sd+23.0)*0.5)*u_speed + fi*0.9
-    );
-
-    vec3 cc;
-    float pk=h11(sd+17.0);
-    if(pk<0.16)      cc=vec3(0.86,0.10,0.10);
-    else if(pk<0.32) cc=vec3(0.12,0.32,0.88);
-    else if(pk<0.56) cc=vec3(0.10,0.74,0.22);
-    else if(pk<0.70) cc=vec3(0.86,0.70,0.12);
-    else if(pk<0.84) cc=vec3(0.64,0.64,0.68);
-    else if(pk<0.94) cc=vec3(0.56,0.36,0.18);
-    else             cc=vec3(0.30,0.70,0.86);
-
-    float fade = smoothstep(6.4, 6.3, z_eye) * smoothstep(0.1, 0.2, z_eye);
-
-    vec3 cube = drawCube3D(uv, cp, size, rot, cc, fade);
-    float lum = max(max(cube.r, cube.g), cube.b);
-    col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
+  
+  // Оптимизированный туннель без тяжелых циклов
+  float depth = 1.0 / max(r, 0.01);
+  float star = 1.0 + 0.2 * sin(ang * 6.0 + depth * 0.5);
+  
+  float phase = fract(depth * 0.1 - t * 0.2);
+  float band = smoothstep(0.0, 0.1, phase) * smoothstep(0.2, 0.1, phase);
+  
+  vec3 col = vec3(0.02, 0.1, 0.05) * band;
+  col += vec3(0.1, 0.8, 0.2) * exp(-r * 4.0) * 0.5;
+  
+  // Простые кубы через шум (быстро)
+  float noise = h11(depth * 10.0 + t * 2.0);
+  if (noise > 0.95) {
+    col += vec3(0.8, 0.1, 0.1) * 0.5;
   }
 
-  // ★ 6 БЕЛЫХ РАМОК (тоже увеличены)
-  for(int j=0;j<6;j++){
-    float fj=float(j);
-    float sd=fj*13.77+4.2;
-    float sp = (0.15 + h11(sd)*0.10) * u_speed;
-    float z = fract(t * sp + h11(sd+2.0)) * 6.5 - 6.4;
-    float z_eye = z + 6.5;
-    if (z_eye < 0.1) continue;
-
-    float size = 0.018 * (1.0 / z_eye); // 0.015 * 1.2 = 0.018
-    if (size * 1.5 < 1.0 / u_res.y) continue;
-
-    float baseR = 0.3 + h11(sd+9.0)*0.2;
-    float ang2 = h11(sd+5.5)*6.2831;
-    vec2 cp = vec2(cos(ang2), sin(ang2)) * baseR * (1.0 / z_eye);
-    
-    if (abs(cp.x) > 3.0 || abs(cp.y) > 3.0) continue;
-
-    float f=frameBox(uv,cp,size,size*0.22,t*0.3+fj);
-    float fade = smoothstep(6.4, 6.3, z_eye) * smoothstep(0.1, 0.2, z_eye);
-    col+=vec3(0.96,1.0,0.98)*f*fade*0.95;
-  }
-
-  col*=0.92+0.08*sin(t*1.6);
-  col=bloodify(col,u_err);
-  col=mix(col,vec3(0.15,0.0,0.0),u_err*0.32);
-
+  col = bloodify(col, u_err);
   gl_FragColor=vec4(col,1.0);
 }`;
 
@@ -668,6 +568,7 @@ function createTunnel(canvasId) {
   const gl = canvas.getContext('webgl', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' })
           || canvas.getContext('experimental-webgl', { antialias: false, alpha: false });
   if (!gl) { L('tunnel-gl-fail', 'WebGL недоступен', ['canvas.getContext(webgl)'], null, 'warn'); return null; }
+  
   function sh(type, src) {
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
@@ -717,24 +618,28 @@ function createTunnel(canvasId) {
       this.speedFrom = this.speedCurrent;
       this.speedTarget = on ? 0.6 : 1.0;
       this.speedStart = performance.now();
-      L('tunnel-error', 'покраснение → ' + this.errTarget + ', speed → ' + this.speedTarget + ' за 1.5с', ['errTarget', 'speedTarget']);
     },
     boost() {
       this.speedFrom = this.speedCurrent;
       this.speedTarget = 1.5;
       this.speedStart = performance.now();
-      L('tunnel-boost', 'ускорение анимации: speed → 1.5 за 1.5с', ['speedTarget = 1.5']);
     },
     recover() {
       this.errFrom = this.errCurrent; this.errTarget = 0; this.errStart = performance.now();
       this.speedFrom = this.speedCurrent; this.speedTarget = 1.5; this.speedStart = performance.now();
-      L('tunnel-recover', 'восстановление: ошибка → 0, speed → 1.5 за 1.5с', ['errTarget = 0', 'speedTarget = 1.5']);
     },
     frame(now) {
       if (!this.running) return;
-      this.raf = requestAnimationFrame(this.frame.bind(this));
+      
+      // Используем requestVideoFrameCallback для 120Hz если доступно, иначе RAF
+      const nextFrame = window.requestVideoFrameCallback 
+        ? (cb) => window.requestVideoFrameCallback(() => cb(performance.now()))
+        : requestAnimationFrame;
+        
+      this.raf = nextFrame(this.frame.bind(this));
+      
       const dt = now - (this.lastFrame || now); this.lastFrame = now;
-      if (dt < 6) return;
+      if (dt < 6) return; // Минимальный порог для экономии батареи
       this.resize();
 
       if (this.errCurrent !== this.errTarget) {
@@ -759,12 +664,15 @@ function createTunnel(canvasId) {
     start() {
       if (this.running) return;
       this.running = true; this.t0 = performance.now(); this.lastFrame = 0;
-      this.resize(); this.raf = requestAnimationFrame(this.frame.bind(this));
-      L('tunnel-start', '3D-туннель запущен (кубы +20%, дальность +30%)', ['requestAnimationFrame(frame)', 'gl.drawArrays(TRIANGLES)']);
+      this.resize(); 
+      const nextFrame = window.requestVideoFrameCallback 
+        ? (cb) => window.requestVideoFrameCallback(() => cb(performance.now()))
+        : requestAnimationFrame;
+      this.raf = nextFrame(this.frame.bind(this));
+      L('tunnel-start', '3D-туннель запущен (Optimized)', ['requestAnimationFrame(frame)']);
     },
     stop() {
       this.running = false; if (this.raf) cancelAnimationFrame(this.raf); this.raf = null;
-      L('tunnel-stop', 'туннель остановлен', ['cancelAnimationFrame(raf)']);
     }
   };
 }
@@ -795,13 +703,11 @@ async function startLoadMusic() {
 
   if (eng.masterMusic && eng.masterMusic.gain.value < 0.01) {
     eng.setMasterVolume('music', 0.8);
-    L('load-music-unmute', 'шина music была в 0 — поднята до 0.8', ['eng.setMasterVolume(music, 0.8)']);
   }
 
   loadMusicStopped = false;
   
   if (!loadMusicDecoded) {
-    L('load-music-wait', 'ожидание завершения декодирования...', ['while !loadMusicDecoded']);
     while (!loadMusicDecoded && !LOAD_FAILED) {
       await new Promise(r => setTimeout(r, 100));
     }
@@ -810,7 +716,7 @@ async function startLoadMusic() {
   
   if (!eng.loadedBuffers[LOAD_MUSIC_ID]) {
     try { await eng.loadSound(LOAD_MUSIC_ID, LOAD_MUSIC_PATH, { kind: 'music' }); }
-    catch (e) { L('load-music-fail', 'музыка не загружена', ['eng.loadSound(...)'], e, 'warn'); return; }
+    catch (e) { return; }
   }
   
   const buf = eng.loadedBuffers[LOAD_MUSIC_ID];
@@ -818,7 +724,6 @@ async function startLoadMusic() {
   const dur = buf.duration, loopFrom = Math.max(0, dur - 8.0), XF = 1.0, VOL = 0.7;
 
   loadMusicSrc = eng.play(LOAD_MUSIC_ID, { type: 'music', loop: false, volume: VOL, offset: 0, normalize: false });
-  L('load-music-start', 'первый проигрыш 0→' + dur.toFixed(2) + 'с', ["eng.play(offset:0, volume:0.7)"]);
 
   const scheduleCycle = (fromOffset) => {
     if (loadMusicStopped) return;
@@ -832,7 +737,6 @@ async function startLoadMusic() {
         const prev = loadMusicSrc;
         if (prev) { fadeSrcGain(prev, 0.0001, XF); setTimeout(() => { try { e2.stop(prev); } catch (e) {} }, XF * 1000 + 80); }
         loadMusicSrc = next;
-        L('load-music-crossfade', 'кроссфейд ' + XF + 'с, цикл с ' + fromOffset.toFixed(2) + 'с', ['play(offset)', 'fadeSrcGain']);
       }
       scheduleCycle(fromOffset);
     }, Math.max(60, (segLen - XF) * 1000));
@@ -850,8 +754,6 @@ async function startLoadMusic() {
     }
     scheduleCycle(loopFrom);
   }, Math.max(100, (dur - XF) * 1000));
-
-  L('load-music-loop', 'цикл ' + loopFrom.toFixed(2) + '→' + dur.toFixed(2) + 'с, XF=' + XF + 'с', ['loopFrom = duration - 8', 'scheduleCycle(loopFrom)']);
 }
 
 function stopLoadMusic(fadeMs = 1000) {
@@ -864,7 +766,6 @@ function stopLoadMusic(fadeMs = 1000) {
     setTimeout(() => { try { eng.stop(s); } catch (e) {} }, fadeMs + 80);
   }
   loadMusicSrc = null;
-  L('load-music-stop', 'музыка затихает ' + fadeMs + 'мс', ['fadeSrcGain(src,0,1s)', 'eng.stop(src)']);
 }
 
 // ==================== IndexedDB ====================
@@ -953,7 +854,6 @@ function showLoadError(kind, detailUrl) {
   if (tunnel) tunnel.setError(true);
   const l3 = $('load-line3'); if (l3) l3.textContent = text;
   showToast(text, 2500);
-  L('load-error', text + (detailUrl ? ' | файл: ' + detailUrl : ''), ['showLoadError(kind)', 'loading-screen.classList.add(err)'], null, 'error', { kind, url: detailUrl });
 }
 
 function restoreLoadSuccess() {
@@ -963,7 +863,6 @@ function restoreLoadSuccess() {
   const ls = $('loading-screen'); if (ls) ls.classList.remove('err');
   const l3 = $('load-line3'); if (l3) l3.textContent = '';
   if (tunnel) tunnel.recover();
-  L('load-restore-ok', 'соединение восстановлено — продолжаем загрузку', ['restoreLoadSuccess()']);
 }
 
 function tryReconnect(onSuccess, onFail) {
@@ -1000,15 +899,12 @@ function tryReconnect(onSuccess, onFail) {
 }
 
 $('load-retry').addEventListener('click', () => {
-  L('load-retry', 'нажата кнопка «Повторить»', ["$('#load-retry').click", 'location.reload()']);
   location.reload();
 });
 window.addEventListener('offline', () => {
-  L('net-offline', 'соединение потеряно', ['navigator.onLine === false'], null, 'warn');
   if ($('loading-screen').classList.contains('active') && !LOAD_FAILED) showLoadError('offline');
 });
 window.addEventListener('online', () => {
-  L('net-online', 'соединение восстановлено', ['navigator.onLine === true']);
   if (LOAD_PAUSED && !LOAD_FAILED) {
     tryReconnect(restoreLoadSuccess, () => {
       showLoadError('offline', null);
@@ -1016,9 +912,47 @@ window.addEventListener('online', () => {
   }
 });
 
+// ==================== УМНЫЙ ETA (EMA) ====================
+let etaHistory = [];
+let lastEtaUpdate = 0;
+
+function calculateETA(loadedBytes, totalBytes, startTime) {
+  const now = performance.now();
+  if (now - lastEtaUpdate < 1000) return; // Обновляем не чаще раза в секунду
+  
+  const elapsed = (now - startTime) / 1000;
+  if (elapsed < 1 || loadedBytes < 1024) return;
+  
+  const speed = loadedBytes / elapsed; // Байт/сек
+  const remainingBytes = totalBytes - loadedBytes;
+  const rawSeconds = remainingBytes / speed;
+  
+  // EMA сглаживание
+  if (etaHistory.length === 0) {
+    etaHistory.push(rawSeconds);
+  } else {
+    const alpha = 0.3; // Вес нового значения
+    const prev = etaHistory[etaHistory.length - 1];
+    etaHistory.push(prev * (1 - alpha) + rawSeconds * alpha);
+  }
+  
+  const smoothedSeconds = etaHistory[etaHistory.length - 1];
+  const minutes = Math.floor(smoothedSeconds / 60);
+  const seconds = Math.floor(smoothedSeconds % 60);
+  
+  const etaEl = $('load-eta');
+  if (etaEl) {
+    etaEl.style.display = 'block';
+    etaEl.textContent = `Осталось: ~${minutes}:${seconds.toString().padStart(2, '0')}`;
+  }
+  
+  lastEtaUpdate = now;
+}
+
 // ==================== ЗАГРУЗКА С ДЕКОДИРОВАНИЕМ ====================
 const MAX_RETRY = 3;
 const MAX_FAILED = 10;
+let loadStartTime = 0;
 
 async function applyCached(items) {
   window.GameAssets = window.GameAssets || {};
@@ -1048,12 +982,10 @@ async function applyCached(items) {
         
       } catch (e) { 
         decodeFailed++; 
-        L('asset-decode-fail', it.url + ' — decode fail (' + decodeFailed + ')', ['decodeAndCache'], e, 'warn'); 
       }
     }
   }
   
-  if (decodeFailed > 0) L('apply-cached-partial', 'декодировано с ошибками: ' + decodeFailed, ['applyCached(pre.cached)'], null, 'warn');
   if (line4) line4.textContent = '';
 }
 
@@ -1082,18 +1014,21 @@ async function fetchWithRetry(url, line2, loadedBytes, totalBytes) {
           if (done) break;
           chunks.push(value); received += value.length;
           if (line2) line2.textContent = ((loadedBytes + received) / 1048576).toFixed(1) + ' / ' + (totalBytes / 1048576).toFixed(1) + ' МБ';
+          
+          // Обновляем ETA каждые несколько чанков
+          if (received % 100000 < 1000) {
+             calculateETA(loadedBytes + received, totalBytes, loadStartTime);
+          }
         }
         const cl = parseInt(res.headers.get('content-length') || '0', 10);
         if (cl > 0 && received < cl) throw new Error('incomplete');
         blob = new Blob(chunks, { type: res.headers.get('content-type') || 'application/octet-stream' });
       } else blob = await res.blob();
       currentAbort = null;
-      if (attempt > 1) L('asset-retry-ok', url + ' — успешно с попытки ' + attempt, ['fetchWithRetry', 'attempt=' + attempt]);
       return blob;
     } catch (e) {
       currentAbort = null; lastErr = e;
       const kind = classifyError(e);
-      L('asset-retry', url + ' попытка ' + attempt + '/' + MAX_RETRY + ': ' + kind, ['fetch(url)', 'classifyError(e)'], e, 'warn');
       if (kind === 'offline' || kind === 'net') {
         LOAD_PAUSED = true;
         LOAD_PAUSE_TEXT = 'Продолжаем загрузку...';
@@ -1109,6 +1044,7 @@ async function fetchWithRetry(url, line2, loadedBytes, totalBytes) {
 }
 
 async function loadAssets(pre) {
+  loadStartTime = performance.now();
   const line1 = $('load-line1'), line2 = $('load-line2'), line4 = $('load-line4');
   window.GameAssets = window.GameAssets || {};
   if (pre.fatal) { showLoadError(classifyError(pre.fatal)); return; }
@@ -1124,7 +1060,6 @@ async function loadAssets(pre) {
 
   if (!pre.missing.length) {
     if (line1) line1.textContent = 'Все файлы в кэше';
-    L('load-assets', 'всё в кэше', ['applyCached(pre.cached)', 'pre.missing.length === 0']);
     return;
   }
 
@@ -1154,7 +1089,7 @@ async function loadAssets(pre) {
           window.SoundsEngine.loadedBuffers[it.id] = window.SoundsEngine.decodedCache.get(it.id).audioBuffer;
           window.SoundsEngine.normGain[it.id] = window.SoundsEngine._normalize(it.id, window.SoundsEngine.loadedBuffers[it.id]);
           decodedAudioCount++;
-        } catch (e) { L('asset-decode-fail', it.url + ' — decode fail', ['decodeAndCache'], e, 'warn'); }
+        } catch (e) { }
       }
       loadedBytes += (it.size || existing.size || 0); doneCount++;
       if (line1) line1.textContent = 'Загрузка: ' + it.type + ' [' + doneCount + '/' + totalCount + ']';
@@ -1170,7 +1105,6 @@ async function loadAssets(pre) {
       failedCount++;
       await deleteAsset(it.url);
       const kind = classifyError(e);
-      L('asset-skip', it.url + ' — ' + kind + ', пропущен (' + failedCount + '/' + MAX_FAILED + ')', ['fetchWithRetry'], e, 'warn');
       if (kind === 'missing') continue;
       if (failedCount >= MAX_FAILED) { showLoadError(kind, it.url); return; }
       continue;
@@ -1193,18 +1127,16 @@ async function loadAssets(pre) {
       } catch (e) { 
         failedCount++; 
         await deleteAsset(it.url); 
-        L('asset-decode-fail', it.url + ' — decode fail', ['decodeAndCache'], e, 'warn');
         continue; 
       }
     }
-    L('asset-ok', it.id + ' (' + (blob.size / 1024).toFixed(0) + ' КБ)', ['fetchWithRetry(url)', 'decodeAndCache(blob, id)'], null, 'debug');
   }
 
   if (!LOAD_FAILED) {
     if (line1) line1.textContent = 'Готово!';
     mb();
     if (line4) line4.textContent = '';
-    L('load-assets-done', 'загружено ' + (loadedBytes / 1048576).toFixed(1) + ' МБ' + (failedCount ? ', пропущено ' + failedCount : ''), ['for (item of pre.missing)', 'mb()']);
+    const etaEl = $('load-eta'); if (etaEl) etaEl.style.display = 'none';
   }
 }
 
@@ -1240,20 +1172,17 @@ function startDisclaimerDistortion() {
   const el = $('disclaimer-screen');
   if (!el) return;
   el.classList.add('glitch-on');
-  L('disc-distort', 'искажение дисклеймера (CSS) запущено', ['disclaimer-screen.classList.add(glitch-on)']);
 }
 function stopDisclaimerDistortion() {
   const el = $('disclaimer-screen');
   if (!el) return;
   el.classList.remove('glitch-on');
-  L('disc-distort-stop', 'искажение остановлено', ['disclaimer-screen.classList.remove(glitch-on)']);
 }
 
 // ==================== ВОССТАНОВЛЕНИЕ ====================
 function closeAllPanels() { document.querySelectorAll('.rec-panel').forEach(p => p.classList.remove('show')); }
 document.querySelectorAll('.rec-back').forEach(b => b.addEventListener('click', () => {
   closeAllPanels();
-  L('rec-panel-back', 'возврат в меню восстановления', ['closeAllPanels()']);
 }));
 
 async function clearCaches() { try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); } } catch (e) {} }
@@ -1265,24 +1194,22 @@ async function deleteDB(name) {
 }
 
 async function recAction(act) {
-  L('rec-action', 'действие: ' + act, ['recAction(act)']);
   if (act === 'restart-boot') { sessionStorage.removeItem('wm_boot_recovery'); location.reload(); }
   else if (act === 'restart-recovery') { sessionStorage.setItem('wm_boot_recovery', '1'); location.reload(); }
   else if (act === 'check-media') { $('panel-media').classList.add('show'); await renderMediaList(); }
   else if (act === 'wipe-all') {
-    if (!confirm('Очистить ВСЕ данные: кэш медиа, настройки, прогресс и ЛОГИ? Приложение перезапустится.')) return;
+    if (!confirm('Очистить ВСЕ данные?')) return;
     await clearCaches(); await deleteDB('woland_db'); await deleteDB('woland_logs');
     try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}
     location.reload();
   }
   else if (act === 'wipe-media') {
-    if (!confirm('Очистить только кэш медиа? Настройки, прогресс и ЛОГИ сохранятся.')) return;
+    if (!confirm('Очистить только кэш медиа?')) return;
     await clearCaches(); await deleteDB('woland_db');
-    try { localStorage.removeItem('woland_version'); } catch (e) {}
     location.reload();
   }
   else if (act === 'wipe-saves') {
-    if (!confirm('Очистить настройки и прогресс? Медиа-кэш и ЛОГИ сохранятся.')) return;
+    if (!confirm('Очистить настройки и прогресс?')) return;
     try { Object.keys(localStorage).forEach(k => { if (k !== 'woland_version') localStorage.removeItem(k); }); sessionStorage.clear(); } catch (e) {}
     location.reload();
   }
@@ -1300,10 +1227,7 @@ async function renderMediaList() {
     const keys = new Set(await allKeys());
     const folders = {};
     
-    // Статистика по форматам
-    let opusCount = 0, opusBytes = 0;
-    let wavCount = 0, wavBytes = 0;
-    let otherCount = 0, otherBytes = 0;
+    let opusCount = 0, wavCount = 0;
     
     for (const it of queue) {
       const parts = it.url.replace(/^\.\//, '').split('/');
@@ -1311,39 +1235,26 @@ async function renderMediaList() {
       const name = parts[parts.length - 1];
       const has = keys.has(it.url);
       
-      // Определяем формат
       const ext = name.split('.').pop().toLowerCase();
-      if (ext === 'opus') {
-        opusCount++;
-        if (has) opusBytes += it.size;
-      } else if (ext === 'wav') {
-        wavCount++;
-        if (has) wavBytes += it.size;
-      } else {
-        otherCount++;
-        if (has) otherBytes += it.size;
-      }
+      if (ext === 'opus') opusCount++;
+      else if (ext === 'wav') wavCount++;
       
       (folders[folder] = folders[folder] || []).push({ name, size: it.size, has, id: it.id, ext });
     }
     
     let html = `<div class="media-summary">
       Всего: ${queue.length} файлов<br>
-      <span style="color:#ff9a9a">🎵 OPUS (оригинал): ${opusCount}</span> | 
-      <span style="color:#88ccff">🔊 WAV (декодировано): ${wavCount}</span> | 
-      Другие: ${otherCount}<br>
-      Загружено: <b style="color:#5ad06a">${opusBytes + wavBytes + otherBytes > 0 ? '✓' : '✕'}</b>
+      <span style="color:#ff9a9a">🎵 OPUS: ${opusCount}</span> | 
+      <span style="color:#88ccff">🔊 WAV: ${wavCount}</span>
     </div>`;
     
     for (const f of Object.keys(folders).sort()) {
-      html += `<div class="media-folder"><div class="media-folder-name">📁 ${f} (${folders[f].length})</div>`;
+      html += `<div class="media-folder"><div class="media-folder-name">📁 ${f}</div>`;
       folders[f].sort((a, b) => a.name.localeCompare(b.name));
       for (const m of folders[f]) {
         const kb = m.size / 1024;
         const sz = kb >= 1024 ? (kb / 1024).toFixed(2) + ' МБ' : kb.toFixed(0) + ' КБ';
         
-        // Определяем цвет статуса в зависимости от формата
-        let statusColor = m.has ? '#5ad06a' : '#ff6b6b';
         let formatBadge = '';
         if (m.ext === 'opus') formatBadge = '<span style="color:#ff9a9a;font-size:9px;">[OPUS]</span> ';
         else if (m.ext === 'wav') formatBadge = '<span style="color:#88ccff;font-size:9px;">[WAV]</span> ';
@@ -1351,25 +1262,19 @@ async function renderMediaList() {
         html += `<div class="media-row ${m.has ? 'ok' : 'no'}">
           <span class="media-name" title="${m.id}">${formatBadge}${m.name}</span>
           <span class="media-size">${sz}</span>
-          <span class="media-state" style="color:${statusColor}">${m.has ? '✓ есть' : '✕ нет'}</span>
+          <span class="media-state">${m.has ? '✓' : '✕'}</span>
         </div>`;
       }
       html += '</div>';
     }
     host.innerHTML = html;
-    L('rec-media-list', 'список медиа: ' + queue.length + ' файлов', ['buildQueue()', 'allKeys()']);
   } catch (e) {
-    host.innerHTML = '<div class="media-summary" style="color:#ff6b6b">Не удалось прочитать список: ' + (e.message || e) + '</div>';
-    L('rec-media-list', 'ошибка чтения списка', ['buildQueue()'], e, 'error');
+    host.innerHTML = '<div class="media-summary" style="color:#ff6b6b">Ошибка: ' + (e.message || e) + '</div>';
   }
 }
 
-// ==================== ЛОГИ: ПАНЕЛЬ 1 ====================
-function openLogsPanelAll() {
-  $('panel-logs-all').classList.add('show');
-  updateLogAllCount();
-  L('rec-logs-open-all', 'панель «вся история» открыта', ['openLogsPanelAll()']);
-}
+// ==================== ЛОГИ: ПАНЕЛИ ====================
+function openLogsPanelAll() { $('panel-logs-all').classList.add('show'); updateLogAllCount(); }
 async function updateLogAllCount() {
   try {
     if (!window.WLogs) { $('lg-all-count').textContent = 'Записей: —'; return; }
@@ -1393,18 +1298,13 @@ $('lg-all-errors-download-json').addEventListener('click', withBusy($('lg-all-er
   if (window.WLogs && WLogs.saveJSONAsync) { await WLogs.saveJSONAsync({ errorsOnly: true }, 'wm.errors.all.json'); }
 }));
 
-// ==================== ЛОГИ: ПАНЕЛЬ 2 ====================
-function openLogsPanelSession() {
-  $('panel-logs-session').classList.add('show');
-  updateLogSessionCount();
-  L('rec-logs-open-session', 'панель «текущая сессия» открыта', ['openLogsPanelSession()']);
-}
+function openLogsPanelSession() { $('panel-logs-session').classList.add('show'); updateLogSessionCount(); }
 async function updateLogSessionCount() {
   try {
     if (!window.WLogs) { $('lg-session-count').textContent = 'Записей: —'; return; }
     const sid = WLogs.sessionId;
     const rows = await WLogs.queryAsync({ session: sid });
-    $('lg-session-count').textContent = 'Записей в текущей сессии: ' + rows.length + ' (session=' + sid + ')';
+    $('lg-session-count').textContent = 'Записей в текущей сессии: ' + rows.length;
   } catch (e) { $('lg-session-count').textContent = 'Записей: —'; }
 }
 $('lg-session-download').addEventListener('click', withBusy($('lg-session-download'), async () => {
@@ -1420,7 +1320,6 @@ $('lg-session-errors-download-json').addEventListener('click', withBusy($('lg-se
   if (window.WLogs && WLogs.saveJSONAsync) { await WLogs.saveJSONAsync({ session: WLogs.sessionId, errorsOnly: true }, 'wm.errors.session.json'); }
 }));
 
-// ==================== ЛОГИ: ПАНЕЛЬ 3 ====================
 function openLogsPanelRange() {
   const today = new Date().toISOString().slice(0, 10);
   $('lg-range-from-date').value = today;
@@ -1429,7 +1328,6 @@ function openLogsPanelRange() {
   $('lg-range-to-time').value = '23:59';
   $('panel-logs-range').classList.add('show');
   updateLogRangeCount();
-  L('rec-logs-open-range', 'панель «диапазон времени» открыта', ['openLogsPanelRange()']);
 }
 function logRangeOpts(errorsOnly) {
   const o = {};
@@ -1503,7 +1401,6 @@ async function startApp() {
   recoveryReturnScreen = 'disclaimer-screen';
   activateScreen('disclaimer-screen');
   startDisclaimerDistortion();
-  L('disclaimer-show', 'дисклеймер показан', ['activateScreen(disclaimer-screen)', 'startDisclaimerDistortion()']);
 }
 
 $('disclaimer-screen').addEventListener('click', async () => {
@@ -1536,17 +1433,15 @@ $('disclaimer-screen').addEventListener('click', async () => {
     if (tunnel) tunnel.start();
     startLoadMusic();
     await pause(700);
-    L('loading-shown', needDownload ? ('экран загрузки показан (нет ' + pre.missing.length + ' файлов)') : 'все файлы в кэше — быстрый проход', ['startLoadMusic', 'createTunnel']);
 
     await loadAssets(pre);
 
-    if (LOAD_FAILED) { L('boot-halted', 'загрузка остановлена из-за ошибки', ['LOAD_FAILED === true'], null, 'error'); return; }
+    if (LOAD_FAILED) { return; }
 
     stopLoadMusic(1000);
     const white = $('white-overlay');
     white.style.transition = 'opacity 1s cubic-bezier(.4,0,.2,1)';
     white.style.opacity = '1';
-    L('finish-white', 'экран белеет 1с, музыка затихает 1с', ['stopLoadMusic(1000)', 'white-overlay.opacity = 1']);
     await pause(1000);
     if (tunnel) tunnel.stop();
     await pause(500);
@@ -1563,7 +1458,6 @@ $('disclaimer-screen').addEventListener('click', async () => {
     const fade2 = $('fade-overlay');
     fade2.style.opacity = '0';
 
-    L('menu-started', 'меню запущено', ["import('./Блоки/menu.js')", 'Menu.start(title)', 'white-overlay.opacity = 0']);
   } catch (err) {
     L('boot-fatal', 'критическая ошибка запуска', ['await loadAssets(pre)', 'Menu.start(title)'], err, 'error');
     if ($('loading-screen').classList.contains('active')) showLoadError(classifyError(err));

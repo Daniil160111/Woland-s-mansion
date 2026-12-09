@@ -106,6 +106,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #load-status{position:absolute;bottom:22px;right:22px;z-index:3;text-align:right;font-size:13px;line-height:1.7;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.95);max-width:min(62vw,360px);}
 #load-line1,#load-line2{display:block;font-weight:bold;}
 #load-line3{display:none;color:#ff5555;font-weight:bold;}
+#load-line4{display:none;color:#88ccff;font-size:11px;margin-top:4px;}
 #load-retry-wrap{display:none;margin-top:10px;}
 #load-retry{background:rgba(120,0,0,.8);border:2px solid #ff3333;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:13px;font-weight:bold;letter-spacing:1px;transition:background .2s,transform .1s;pointer-events:auto;}
 #load-retry:hover{background:rgba(180,0,0,.9);}
@@ -203,6 +204,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
     <span id="load-line1">Проверка...</span>
     <span id="load-line2"></span>
     <span id="load-line3"></span>
+    <span id="load-line4"></span>
     <span id="load-retry-wrap"><button id="load-retry" type="button">Повторить</button></span>
   </div>
 </section>
@@ -416,20 +418,43 @@ try {
 }
 await import('./Фон/sounds.js').catch(e => L('sounds-import', 'звуковой движок не загружен', ["import('./Фон/sounds.js')"], e, 'error'));
 
-// ★ ПРЕДЗАГРУЗКА Загрузка.opus ★
+// ★ ПРЕДЗАГРУЗКА И ДЕКОДИРОВАНИЕ Загрузка.opus ★
 const LOAD_MUSIC_ID = 'menu_loading';
 const LOAD_MUSIC_PATH = './Звуки/Меню/Загрузка.opus';
+let loadMusicDecoded = false;
+
 (async () => {
   try {
     const eng = window.SoundsEngine;
     if (!eng) return;
+    
+    // Инициализируем контекст для декодирования
     await eng.init();
-    if (!eng.loadedBuffers[LOAD_MUSIC_ID]) {
-      await eng.loadSound(LOAD_MUSIC_ID, LOAD_MUSIC_PATH, { kind: 'music' });
-      L('load-music-preload', 'Загрузка.opus предзагружена до первого клика', ["eng.loadSound('menu_loading', ...)"]);
+    
+    // Проверяем, есть ли уже в кэше декодированный WAV
+    if (eng.decodedCache.has(LOAD_MUSIC_ID)) {
+      loadMusicDecoded = true;
+      L('load-music-cached', 'Загрузка.opus уже в WAV-кэше', ['decodedCache.has(id)']);
+      return;
     }
+    
+    // Скачиваем и декодируем в фоне
+    L('load-music-decode-start', 'начало фонового декодирования Загрузка.opus → WAV', ['fetch + decodeAndCache']);
+    
+    const response = await fetch(LOAD_MUSIC_PATH);
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const blob = await response.blob();
+    
+    // Декодируем в универсальный WAV формат
+    await eng.decodeAndCache(blob, LOAD_MUSIC_ID);
+    eng.loadedBuffers[LOAD_MUSIC_ID] = eng.decodedCache.get(LOAD_MUSIC_ID).audioBuffer;
+    eng.normGain[LOAD_MUSIC_ID] = eng._normalize(LOAD_MUSIC_ID, eng.loadedBuffers[LOAD_MUSIC_ID]);
+    
+    loadMusicDecoded = true;
+    L('load-music-decode-ok', 'Загрузка.opus декодирована в WAV и готова к воспроизведению', ['decodeAndCache(blob, id)']);
+    
   } catch (e) {
-    L('load-music-preload', 'предзагрузка не удалась (не критично)', ['eng.loadSound(...)'], e, 'debug');
+    L('load-music-decode-fail', 'фоновое декодирование не удалось (не критично)', ['decodeAndCache'], e, 'warn');
   }
 })();
 
@@ -792,10 +817,21 @@ async function startLoadMusic() {
   }
 
   loadMusicStopped = false;
+  
+  // Ждём завершения фонового декодирования
+  if (!loadMusicDecoded) {
+    L('load-music-wait', 'ожидание завершения декодирования...', ['while !loadMusicDecoded']);
+    while (!loadMusicDecoded && !LOAD_FAILED) {
+      await new Promise(r => setTimeout(r, 100));
+    }
+    if (LOAD_FAILED) return;
+  }
+  
   if (!eng.loadedBuffers[LOAD_MUSIC_ID]) {
     try { await eng.loadSound(LOAD_MUSIC_ID, LOAD_MUSIC_PATH, { kind: 'music' }); }
     catch (e) { L('load-music-fail', 'музыка не загружена', ['eng.loadSound(...)'], e, 'warn'); return; }
   }
+  
   const buf = eng.loadedBuffers[LOAD_MUSIC_ID];
   if (!buf) return;
   const dur = buf.duration, loopFrom = Math.max(0, dur - 8.0), XF = 1.0, VOL = 0.7;
@@ -999,25 +1035,46 @@ window.addEventListener('online', () => {
   }
 });
 
-// ==================== ЗАГРУЗКА ====================
+// ==================== ЗАГРУЗКА С ДЕКОДИРОВАНИЕМ ====================
 const MAX_RETRY = 3;
 const MAX_FAILED = 10;
 
 async function applyCached(items) {
   window.GameAssets = window.GameAssets || {};
   let decodeFailed = 0;
+  const totalAudio = items.filter(it => it.type === 'Звуки').length;
+  let decodedCount = 0;
+  
+  const line4 = $('load-line4');
+  
   for (const it of items) {
     if (LOAD_FAILED) return;
     const blob = await getAsset(it.url);
     if (!blob) continue;
+    
     if (it.type === 'Текстуры') {
       window.GameAssets[it.id] = URL.createObjectURL(blob);
     } else if (window.SoundsEngine) {
-      try { await window.SoundsEngine.loadSound(it.id, blob, { kind: it.kind }); }
-      catch (e) { decodeFailed++; L('asset-decode-fail', it.url + ' — decode fail (' + decodeFailed + ')', ['loadSound'], e, 'warn'); }
+      try {
+        // Декодируем в универсальный WAV формат
+        await window.SoundsEngine.decodeAndCache(blob, it.id);
+        window.SoundsEngine.loadedBuffers[it.id] = window.SoundsEngine.decodedCache.get(it.id).audioBuffer;
+        window.SoundsEngine.normGain[it.id] = window.SoundsEngine._normalize(it.id, window.SoundsEngine.loadedBuffers[it.id]);
+        
+        decodedCount++;
+        if (line4 && totalAudio > 0) {
+          line4.textContent = `Декодировано аудио: ${decodedCount}/${totalAudio}`;
+        }
+        
+      } catch (e) { 
+        decodeFailed++; 
+        L('asset-decode-fail', it.url + ' — decode fail (' + decodeFailed + ')', ['decodeAndCache'], e, 'warn'); 
+      }
     }
   }
+  
   if (decodeFailed > 0) L('apply-cached-partial', 'декодировано с ошибками: ' + decodeFailed, ['applyCached(pre.cached)'], null, 'warn');
+  if (line4) line4.textContent = '';
 }
 
 async function fetchWithRetry(url, line2, loadedBytes, totalBytes) {
@@ -1072,7 +1129,7 @@ async function fetchWithRetry(url, line2, loadedBytes, totalBytes) {
 }
 
 async function loadAssets(pre) {
-  const line1 = $('load-line1'), line2 = $('load-line2');
+  const line1 = $('load-line1'), line2 = $('load-line2'), line4 = $('load-line4');
   window.GameAssets = window.GameAssets || {};
   if (pre.fatal) { showLoadError(classifyError(pre.fatal)); return; }
 
@@ -1095,6 +1152,10 @@ async function loadAssets(pre) {
   const totalCount = pre.queue.length;
   let doneCount = pre.cached.length;
   let failedCount = 0;
+  
+  // Считаем общее количество аудио для прогресса декодирования
+  const totalAudio = pre.queue.filter(it => it.type === 'Звуки').length;
+  let decodedAudioCount = 0;
 
   for (let i = 0; i < pre.missing.length; i++) {
     if (LOAD_FAILED) return;
@@ -1109,11 +1170,16 @@ async function loadAssets(pre) {
     if (existing) {
       if (it.type === 'Текстуры') window.GameAssets[it.id] = URL.createObjectURL(existing);
       else if (window.SoundsEngine) {
-        try { await window.SoundsEngine.loadSound(it.id, existing, { kind: it.kind }); }
-        catch (e) { L('asset-decode-fail', it.url + ' — decode fail', ['loadSound'], e, 'warn'); }
+        try {
+          await window.SoundsEngine.decodeAndCache(existing, it.id);
+          window.SoundsEngine.loadedBuffers[it.id] = window.SoundsEngine.decodedCache.get(it.id).audioBuffer;
+          window.SoundsEngine.normGain[it.id] = window.SoundsEngine._normalize(it.id, window.SoundsEngine.loadedBuffers[it.id]);
+          decodedAudioCount++;
+        } catch (e) { L('asset-decode-fail', it.url + ' — decode fail', ['decodeAndCache'], e, 'warn'); }
       }
       loadedBytes += (it.size || existing.size || 0); doneCount++;
       if (line1) line1.textContent = 'Загрузка: ' + it.type + ' [' + doneCount + '/' + totalCount + ']';
+      if (line4 && it.type === 'Звуки') line4.textContent = `Декодировано аудио: ${decodedAudioCount}/${totalAudio}`;
       mb(); continue;
     }
 
@@ -1139,15 +1205,27 @@ async function loadAssets(pre) {
 
     if (it.type === 'Текстуры') window.GameAssets[it.id] = URL.createObjectURL(blob);
     else if (window.SoundsEngine) {
-      try { await window.SoundsEngine.loadSound(it.id, blob, { kind: it.kind }); }
-      catch (e) { failedCount++; await deleteAsset(it.url); continue; }
+      try {
+        // Декодируем в универсальный WAV формат
+        await window.SoundsEngine.decodeAndCache(blob, it.id);
+        window.SoundsEngine.loadedBuffers[it.id] = window.SoundsEngine.decodedCache.get(it.id).audioBuffer;
+        window.SoundsEngine.normGain[it.id] = window.SoundsEngine._normalize(it.id, window.SoundsEngine.loadedBuffers[it.id]);
+        decodedAudioCount++;
+        if (line4) line4.textContent = `Декодировано аудио: ${decodedAudioCount}/${totalAudio}`;
+      } catch (e) { 
+        failedCount++; 
+        await deleteAsset(it.url); 
+        L('asset-decode-fail', it.url + ' — decode fail', ['decodeAndCache'], e, 'warn');
+        continue; 
+      }
     }
-    L('asset-ok', it.id + ' (' + (blob.size / 1024).toFixed(0) + ' КБ)', ['fetchWithRetry(url)', 'putAsset(url, blob)'], null, 'debug');
+    L('asset-ok', it.id + ' (' + (blob.size / 1024).toFixed(0) + ' КБ)', ['fetchWithRetry(url)', 'decodeAndCache(blob, id)'], null, 'debug');
   }
 
   if (!LOAD_FAILED) {
     if (line1) line1.textContent = 'Готово!';
     mb();
+    if (line4) line4.textContent = '';
     L('load-assets-done', 'загружено ' + (loadedBytes / 1048576).toFixed(1) + ' МБ' + (failedCount ? ', пропущено ' + failedCount : ''), ['for (item of pre.missing)', 'mb()']);
   }
 }
@@ -1450,7 +1528,6 @@ $('disclaimer-screen').addEventListener('click', async () => {
     if (LOAD_FAILED) { L('boot-halted', 'загрузка остановлена из-за ошибки', ['LOAD_FAILED === true'], null, 'error'); return; }
 
     stopLoadMusic(1000);
-    // ★ УБРАНО: if (tunnel) tunnel.boost(); — больше не ускоряем при засветлении
     const white = $('white-overlay');
     white.style.transition = 'opacity 1s cubic-bezier(.4,0,.2,1)';
     white.style.opacity = '1';

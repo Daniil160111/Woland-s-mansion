@@ -428,24 +428,20 @@ let loadMusicDecoded = false;
     const eng = window.SoundsEngine;
     if (!eng) return;
     
-    // Инициализируем контекст для декодирования
     await eng.init();
     
-    // Проверяем, есть ли уже в кэше декодированный WAV
     if (eng.decodedCache.has(LOAD_MUSIC_ID)) {
       loadMusicDecoded = true;
       L('load-music-cached', 'Загрузка.opus уже в WAV-кэше', ['decodedCache.has(id)']);
       return;
     }
     
-    // Скачиваем и декодируем в фоне
     L('load-music-decode-start', 'начало фонового декодирования Загрузка.opus → WAV', ['fetch + decodeAndCache']);
     
     const response = await fetch(LOAD_MUSIC_PATH);
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const blob = await response.blob();
     
-    // Декодируем в универсальный WAV формат
     await eng.decodeAndCache(blob, LOAD_MUSIC_ID);
     eng.loadedBuffers[LOAD_MUSIC_ID] = eng.decodedCache.get(LOAD_MUSIC_ID).audioBuffer;
     eng.normGain[LOAD_MUSIC_ID] = eng._normalize(LOAD_MUSIC_ID, eng.loadedBuffers[LOAD_MUSIC_ID]);
@@ -468,7 +464,7 @@ function enterImmersive() {
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ: УМЕНЬШЕННЫЕ КУБЫ, ТРАЕКТОРИЯ В 5 РАЗ ДЛИННЕЕ
+// ★ 3D ТУННЕЛЬ: УВЕЛИЧЕННЫЕ КУБЫ (+20%), ДАЛЬНОСТЬ (+30%)
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -495,7 +491,6 @@ vec3 bloodify(vec3 c,float e){
 
 vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}
 
-// ★ 3D КУБ (6 граней)
 vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
   vec2 p = (uv - ctr) / size;
   if (abs(p.x) > 1.35 || abs(p.y) > 1.35) return vec3(0.0);
@@ -568,7 +563,6 @@ void main(){
   float rr=max(r,0.0009);
   float depth=0.26/rr;
 
-  // ЗЕЛЁНЫЙ ТУННЕЛЬ
   float star=1.0+0.22*sin((ang+depth*0.55)*6.0);
   float dmod=depth*star;
   float phase=fract(dmod*1.15-t*0.75);
@@ -589,41 +583,31 @@ void main(){
   col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
 
   // ==================== 10 КУБОВ ====================
-  // z пробегает от -4.9 (далеко за камерой) до +0.1 (у камеры) — путь 5.0
+  // ★ ДАЛЬНОСТЬ УВЕЛИЧЕНА НА 30%: путь 6.5 вместо 5.0
   for(int i=0;i<10;i++){
     float fi=float(i);
     float sd=fi*7.13+1.7;
     
-    // Скорость +25%
     float sp = (0.1875 + h11(sd)*0.125) * u_speed;
     
-    // Z: от -4.9 (далеко) до 0.1 (у камеры)
-    // dist = 5.0 — путь в 5 раз длиннее
-    float z = fract(t * sp + h11(sd+3.1)) * 5.0 - 4.9;
+    // Z: от -6.4 (далеко) до 0.1 (у камеры)
+    float z = fract(t * sp + h11(sd+3.1)) * 6.5 - 6.4;
     
-    // z_eye — расстояние от камеры. Камера в Z = 0.
-    // z_eye = z + 5.0. При z=-4.9 → z_eye = 0.1 (у камеры), при z=0.1 → z_eye = 5.1 (далеко)
-    float z_eye = z + 5.0;
+    float z_eye = z + 6.5;
     
-    // Если куб строго за камерой (z_eye < 0.1) — пропускаем
     if (z_eye < 0.1) continue;
 
-    // ★ РАЗМЕР: в 2 раза меньше
-    float size = 0.02 * (1.0 / z_eye);
+    // ★ РАЗМЕР УВЕЛИЧЕН НА 20%: 0.024 вместо 0.02
+    float size = 0.024 * (1.0 / z_eye);
     
-    // Отсеиваем, если меньше пикселя
     if (size * 1.5 < 1.0 / u_res.y) continue;
 
-    // ★ ПОЗИЦИЯ (X, Y): куб летит по прямой, параллельной оси Z.
-    // Координаты X, Y фиксированы (угол + базовый радиус).
-    // При перспективе (1.0 / z_eye) — далеко сжимаются к центру, близко — к краям.
     float baseR = 0.3 + h11(sd+9.0)*0.2;
     float ang2 = h11(sd+5.5)*6.2831;
     vec2 cp = vec2(cos(ang2), sin(ang2)) * baseR * (1.0 / z_eye);
     
     if (abs(cp.x) > 3.0 || abs(cp.y) > 3.0) continue;
 
-    // Вращение
     vec3 rot = vec3(
       t*(0.4+h11(sd+13.0)*0.8)*u_speed + fi*1.7,
       t*(0.3+h11(sd+19.0)*0.6)*u_speed + fi*2.3,
@@ -640,25 +624,23 @@ void main(){
     else if(pk<0.94) cc=vec3(0.56,0.36,0.18);
     else             cc=vec3(0.30,0.70,0.86);
 
-    // Fade: плавно появляется, когда выныривает (z_eye 5.1 → 4.9), и уходит у камеры (0.1 → 0.2)
-    // (на самом деле fade = smoothstep(0.1, 0.2, z_eye) — появится, когда z_eye > 0.1)
-    float fade = smoothstep(4.9, 4.8, z_eye) * smoothstep(0.1, 0.2, z_eye);
+    float fade = smoothstep(6.4, 6.3, z_eye) * smoothstep(0.1, 0.2, z_eye);
 
     vec3 cube = drawCube3D(uv, cp, size, rot, cc, fade);
     float lum = max(max(cube.r, cube.g), cube.b);
     col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
   }
 
-  // ★ 6 БЕЛЫХ РАМОК
+  // ★ 6 БЕЛЫХ РАМОК (тоже увеличены)
   for(int j=0;j<6;j++){
     float fj=float(j);
     float sd=fj*13.77+4.2;
     float sp = (0.15 + h11(sd)*0.10) * u_speed;
-    float z = fract(t * sp + h11(sd+2.0)) * 5.0 - 4.9;
-    float z_eye = z + 5.0;
+    float z = fract(t * sp + h11(sd+2.0)) * 6.5 - 6.4;
+    float z_eye = z + 6.5;
     if (z_eye < 0.1) continue;
 
-    float size = 0.015 * (1.0 / z_eye);
+    float size = 0.018 * (1.0 / z_eye); // 0.015 * 1.2 = 0.018
     if (size * 1.5 < 1.0 / u_res.y) continue;
 
     float baseR = 0.3 + h11(sd+9.0)*0.2;
@@ -668,7 +650,7 @@ void main(){
     if (abs(cp.x) > 3.0 || abs(cp.y) > 3.0) continue;
 
     float f=frameBox(uv,cp,size,size*0.22,t*0.3+fj);
-    float fade = smoothstep(4.9, 4.8, z_eye) * smoothstep(0.1, 0.2, z_eye);
+    float fade = smoothstep(6.4, 6.3, z_eye) * smoothstep(0.1, 0.2, z_eye);
     col+=vec3(0.96,1.0,0.98)*f*fade*0.95;
   }
 
@@ -778,7 +760,7 @@ function createTunnel(canvasId) {
       if (this.running) return;
       this.running = true; this.t0 = performance.now(); this.lastFrame = 0;
       this.resize(); this.raf = requestAnimationFrame(this.frame.bind(this));
-      L('tunnel-start', '3D-туннель запущен (6-гранные кубы, 480p)', ['requestAnimationFrame(frame)', 'gl.drawArrays(TRIANGLES)']);
+      L('tunnel-start', '3D-туннель запущен (кубы +20%, дальность +30%)', ['requestAnimationFrame(frame)', 'gl.drawArrays(TRIANGLES)']);
     },
     stop() {
       this.running = false; if (this.raf) cancelAnimationFrame(this.raf); this.raf = null;
@@ -818,7 +800,6 @@ async function startLoadMusic() {
 
   loadMusicStopped = false;
   
-  // Ждём завершения фонового декодирования
   if (!loadMusicDecoded) {
     L('load-music-wait', 'ожидание завершения декодирования...', ['while !loadMusicDecoded']);
     while (!loadMusicDecoded && !LOAD_FAILED) {
@@ -1056,7 +1037,6 @@ async function applyCached(items) {
       window.GameAssets[it.id] = URL.createObjectURL(blob);
     } else if (window.SoundsEngine) {
       try {
-        // Декодируем в универсальный WAV формат
         await window.SoundsEngine.decodeAndCache(blob, it.id);
         window.SoundsEngine.loadedBuffers[it.id] = window.SoundsEngine.decodedCache.get(it.id).audioBuffer;
         window.SoundsEngine.normGain[it.id] = window.SoundsEngine._normalize(it.id, window.SoundsEngine.loadedBuffers[it.id]);
@@ -1153,7 +1133,6 @@ async function loadAssets(pre) {
   let doneCount = pre.cached.length;
   let failedCount = 0;
   
-  // Считаем общее количество аудио для прогресса декодирования
   const totalAudio = pre.queue.filter(it => it.type === 'Звуки').length;
   let decodedAudioCount = 0;
 
@@ -1206,7 +1185,6 @@ async function loadAssets(pre) {
     if (it.type === 'Текстуры') window.GameAssets[it.id] = URL.createObjectURL(blob);
     else if (window.SoundsEngine) {
       try {
-        // Декодируем в универсальный WAV формат
         await window.SoundsEngine.decodeAndCache(blob, it.id);
         window.SoundsEngine.loadedBuffers[it.id] = window.SoundsEngine.decodedCache.get(it.id).audioBuffer;
         window.SoundsEngine.normGain[it.id] = window.SoundsEngine._normalize(it.id, window.SoundsEngine.loadedBuffers[it.id]);
@@ -1321,28 +1299,65 @@ async function renderMediaList() {
     const queue = await buildQueue();
     const keys = new Set(await allKeys());
     const folders = {};
-    let okCount = 0, okBytes = 0, noCount = 0, noBytes = 0;
+    
+    // Статистика по форматам
+    let opusCount = 0, opusBytes = 0;
+    let wavCount = 0, wavBytes = 0;
+    let otherCount = 0, otherBytes = 0;
+    
     for (const it of queue) {
       const parts = it.url.replace(/^\.\//, '').split('/');
       const folder = parts.length > 2 ? parts.slice(0, -1).join('/') : 'корень';
       const name = parts[parts.length - 1];
       const has = keys.has(it.url);
-      if (has) { okCount++; okBytes += it.size; } else { noCount++; noBytes += it.size; }
-      (folders[folder] = folders[folder] || []).push({ name, size: it.size, has, id: it.id });
+      
+      // Определяем формат
+      const ext = name.split('.').pop().toLowerCase();
+      if (ext === 'opus') {
+        opusCount++;
+        if (has) opusBytes += it.size;
+      } else if (ext === 'wav') {
+        wavCount++;
+        if (has) wavBytes += it.size;
+      } else {
+        otherCount++;
+        if (has) otherBytes += it.size;
+      }
+      
+      (folders[folder] = folders[folder] || []).push({ name, size: it.size, has, id: it.id, ext });
     }
-    let html = '<div class="media-summary">Всего: ' + queue.length + ' файлов<br>Загружено: <b style="color:#5ad06a">' + okCount + '</b> (' + (okBytes / 1048576).toFixed(1) + ' МБ)<br>Отсутствует: <b style="color:#ff6b6b">' + noCount + '</b> (' + (noBytes / 1048576).toFixed(1) + ' МБ)</div>';
+    
+    let html = `<div class="media-summary">
+      Всего: ${queue.length} файлов<br>
+      <span style="color:#ff9a9a">🎵 OPUS (оригинал): ${opusCount}</span> | 
+      <span style="color:#88ccff">🔊 WAV (декодировано): ${wavCount}</span> | 
+      Другие: ${otherCount}<br>
+      Загружено: <b style="color:#5ad06a">${opusBytes + wavBytes + otherBytes > 0 ? '✓' : '✕'}</b>
+    </div>`;
+    
     for (const f of Object.keys(folders).sort()) {
-      html += '<div class="media-folder"><div class="media-folder-name">📁 ' + f + ' (' + folders[f].length + ')</div>';
+      html += `<div class="media-folder"><div class="media-folder-name">📁 ${f} (${folders[f].length})</div>`;
       folders[f].sort((a, b) => a.name.localeCompare(b.name));
       for (const m of folders[f]) {
         const kb = m.size / 1024;
         const sz = kb >= 1024 ? (kb / 1024).toFixed(2) + ' МБ' : kb.toFixed(0) + ' КБ';
-        html += '<div class="media-row ' + (m.has ? 'ok' : 'no') + '"><span class="media-name" title="' + m.id + '">' + m.name + '</span><span class="media-size">' + sz + '</span><span class="media-state">' + (m.has ? '✓ есть' : '✕ нет') + '</span></div>';
+        
+        // Определяем цвет статуса в зависимости от формата
+        let statusColor = m.has ? '#5ad06a' : '#ff6b6b';
+        let formatBadge = '';
+        if (m.ext === 'opus') formatBadge = '<span style="color:#ff9a9a;font-size:9px;">[OPUS]</span> ';
+        else if (m.ext === 'wav') formatBadge = '<span style="color:#88ccff;font-size:9px;">[WAV]</span> ';
+        
+        html += `<div class="media-row ${m.has ? 'ok' : 'no'}">
+          <span class="media-name" title="${m.id}">${formatBadge}${m.name}</span>
+          <span class="media-size">${sz}</span>
+          <span class="media-state" style="color:${statusColor}">${m.has ? '✓ есть' : '✕ нет'}</span>
+        </div>`;
       }
       html += '</div>';
     }
     host.innerHTML = html;
-    L('rec-media-list', 'список медиа: ' + queue.length + ' файлов, ' + okCount + ' загружено', ['buildQueue()', 'allKeys()']);
+    L('rec-media-list', 'список медиа: ' + queue.length + ' файлов', ['buildQueue()', 'allKeys()']);
   } catch (e) {
     host.innerHTML = '<div class="media-summary" style="color:#ff6b6b">Не удалось прочитать список: ' + (e.message || e) + '</div>';
     L('rec-media-list', 'ошибка чтения списка', ['buildQueue()'], e, 'error');

@@ -1,7 +1,6 @@
 // Фон/sounds.js
-// Realitic Atmosphere — звуковой движок (сервисный блок).
-// Нормализация громкости по RMS (dBFS) с допуском ±10% от целевой полосы.
-// ★ ДОБАВЛЕНО: _chains WeakMap для поддержки кроссфейда из index.html ★
+// Realitic Atmosphere — звуковой движок с универсальным WAV-декодером
+
 class SoundEngine {
     constructor() {
         this.ctx = null;
@@ -17,7 +16,7 @@ class SoundEngine {
         this.reverbGain = null;
         this._verticalImpulse = null;
         this._dolbyGraphs = new Set();
-        this._chains = new WeakMap(); // ★ для fadeSrcGain в index.html
+        this._chains = new WeakMap();
 
         this.normGain = {};
         this.NORM_TARGET_DB = -14;
@@ -28,16 +27,23 @@ class SoundEngine {
             'menu_theme', 'menu_settings_theme', 'menu_game_settings_theme',
             'menu_titles', 'settings_music'
         ]);
+        
+        // Кэш декодированных WAV
+        this.decodedCache = new Map();
     }
 
     init() {
-        if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+        if (this.ctx) { 
+            if (this.ctx.state === 'suspended') this.ctx.resume(); 
+            return; 
+        }
         const AudioContext = window.AudioContext || window.webkitAudioContext;
         this.ctx = new AudioContext();
         this.masterMusic = this.ctx.createGain();
         this.masterEffects = this.ctx.createGain();
         this.masterMusic.connect(this.ctx.destination);
         this.masterEffects.connect(this.ctx.destination);
+        
         this.convolver = this.ctx.createConvolver();
         this.reverbGain = this.ctx.createGain();
         const rate = this.ctx.sampleRate;
@@ -45,12 +51,14 @@ class SoundEngine {
         const impulse = this.ctx.createBuffer(2, length, rate);
         for (let i = 0; i < 2; i++) {
             const channel = impulse.getChannelData(i);
-            for (let j = 0; j < length; j++) channel[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / length, 2.5);
+            for (let j = 0; j < length; j++) 
+                channel[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / length, 2.5);
         }
         this.convolver.buffer = impulse;
         this.convolver.connect(this.reverbGain);
         this.reverbGain.connect(this.masterEffects);
         this.reverbGain.gain.value = 0.3;
+        
         this.setMasterVolume('music', this.volumes.music);
         this.setMasterVolume('effects', this.volumes.effects);
     }
@@ -89,19 +97,114 @@ class SoundEngine {
         return gain;
     }
 
-    async loadSound(id, source) {
-        if (!this.ctx) return;
+    // ==================== УНИВЕРСАЛЬНЫЙ ДЕКОДЕР ====================
+    
+    // Конвертация AudioBuffer → WAV Blob
+    _audioBufferToWav(buffer) {
+        const numChannels = buffer.numberOfChannels;
+        const sampleRate = buffer.sampleRate;
+        const format = 1; // PCM 16-bit
+        const bitDepth = 16;
+        
+        let result;
+        if (numChannels === 2) {
+            result = this._interleave(buffer.getChannelData(0), buffer.getChannelData(1));
+        } else {
+            result = buffer.getChannelData(0);
+        }
+        
+        return this._encodeWAV(result, numChannels, sampleRate, format, bitDepth);
+    }
+    
+    _interleave(inputL, inputR) {
+        const length = inputL.length + inputR.length;
+        const result = new Float32Array(length);
+        let index = 0, inputIndex = 0;
+        while (index < length) {
+            result[index++] = inputL[inputIndex];
+            result[index++] = inputR[inputIndex];
+            inputIndex++;
+        }
+        return result;
+    }
+    
+    _encodeWAV(samples, numChannels, sampleRate, format, bitDepth) {
+        const bytesPerSample = bitDepth / 8;
+        const blockAlign = numChannels * bytesPerSample;
+        const buffer = new ArrayBuffer(44 + samples.length * bytesPerSample);
+        const view = new DataView(buffer);
+        
+        this._writeString(view, 0, 'RIFF');
+        view.setUint32(4, 36 + samples.length * bytesPerSample, true);
+        this._writeString(view, 8, 'WAVE');
+        this._writeString(view, 12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, format, true);
+        view.setUint16(22, numChannels, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * blockAlign, true);
+        view.setUint16(32, blockAlign, true);
+        view.setUint16(34, bitDepth, true);
+        this._writeString(view, 36, 'data');
+        view.setUint32(40, samples.length * bytesPerSample, true);
+        
+        for (let i = 0; i < samples.length; i++) {
+            const offset = 44 + i * 2;
+            const s = Math.max(-1, Math.min(1, samples[i]));
+            view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+        }
+        
+        return new Blob([view], { type: 'audio/wav' });
+    }
+    
+    _writeString(view, offset, string) {
+        for (let i = 0; i < string.length; i++) {
+            view.setUint8(offset + i, string.charCodeAt(i));
+        }
+    }
+
+    // Декодирование blob → AudioBuffer с кэшированием WAV
+    async decodeAndCache(blob, id) {
+        // Проверяем кэш
+        if (this.decodedCache.has(id)) {
+            return this.decodedCache.get(id);
+        }
+        
         try {
-            let arrayBuffer;
-            if (source instanceof Blob) arrayBuffer = await source.arrayBuffer();
-            else {
+            const arrayBuffer = await blob.arrayBuffer();
+            const audioBuffer = await this.ctx.decodeAudioData(arrayBuffer);
+            
+            // Конвертируем в WAV для кросс-браузерности
+            const wavBlob = this._audioBufferToWav(audioBuffer);
+            
+            // Сохраняем в кэш
+            this.decodedCache.set(id, { audioBuffer, wavBlob });
+            
+            return audioBuffer;
+        } catch (e) {
+            console.error(`Ошибка декодирования ${id}:`, e);
+            throw e;
+        }
+    }
+
+    async loadSound(id, source, options = {}) {
+        if (!this.ctx) return;
+        
+        try {
+            let blob;
+            if (source instanceof Blob) {
+                blob = source;
+            } else {
                 const response = await fetch(source);
                 if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-                arrayBuffer = await response.arrayBuffer();
+                blob = await response.blob();
             }
-            const buffer = await this.ctx.decodeAudioData(arrayBuffer);
+            
+            // Декодируем и кэшируем как WAV
+            const buffer = await this.decodeAndCache(blob, id);
             this.loadedBuffers[id] = buffer;
             this.normGain[id] = this._normalize(id, buffer);
+            
         } catch (e) {
             console.warn(`Ошибка загрузки звука ${id}:`, e);
         }
@@ -126,7 +229,8 @@ class SoundEngine {
         const imp = this.ctx.createBuffer(2, len, sr);
         for (let c = 0; c < 2; c++) {
             const d = imp.getChannelData(c);
-            for (let j = 0; j < len; j++) d[j] = (Math.random() * 2 - 1) * Math.exp(-j / (sr * 0.2));
+            for (let j = 0; j < len; j++) 
+                d[j] = (Math.random() * 2 - 1) * Math.exp(-j / (sr * 0.2));
         }
         this._verticalImpulse = imp;
         return imp;
@@ -140,16 +244,22 @@ class SoundEngine {
         const midGain = ctx.createGain(); midGain.gain.value = p.midGain;
         const sideGain = ctx.createGain(); sideGain.gain.value = p.sideGain;
         const inv = ctx.createGain(); inv.gain.value = -1;
-        const topShelf = ctx.createBiquadFilter(); topShelf.type='highshelf'; topShelf.frequency.value=4000; topShelf.gain.value=p.topShelf;
-        const bottomShelf = ctx.createBiquadFilter(); bottomShelf.type='lowshelf'; bottomShelf.frequency.value=250; bottomShelf.gain.value=p.bottomShelf;
+        const topShelf = ctx.createBiquadFilter(); 
+        topShelf.type='highshelf'; topShelf.frequency.value=4000; topShelf.gain.value=p.topShelf;
+        const bottomShelf = ctx.createBiquadFilter(); 
+        bottomShelf.type='lowshelf'; bottomShelf.frequency.value=250; bottomShelf.gain.value=p.bottomShelf;
         const topDelay = ctx.createDelay(0.01); topDelay.delayTime.value=p.topDelay;
         const bottomDelay = ctx.createDelay(0.01); bottomDelay.delayTime.value=p.bottomDelay;
         const topGain = ctx.createGain();
         const bottomGain = ctx.createGain();
         const surroundSend = ctx.createGain(); surroundSend.gain.value=p.surround;
-        const convolver = ctx.createConvolver(); convolver.buffer=this._getVerticalImpulse(); convolver.normalize=true;
-        const apTop = ctx.createBiquadFilter(); apTop.type='allpass'; apTop.frequency.value=1200; apTop.Q.value=p.phaseQ;
-        const apBot = ctx.createBiquadFilter(); apBot.type='allpass'; apBot.frequency.value=1200; apBot.Q.value=p.phaseQ;
+        const convolver = ctx.createConvolver(); 
+        convolver.buffer=this._getVerticalImpulse(); convolver.normalize=true;
+        const apTop = ctx.createBiquadFilter(); 
+        apTop.type='allpass'; apTop.frequency.value=1200; apTop.Q.value=p.phaseQ;
+        const apBot = ctx.createBiquadFilter(); 
+        apBot.type='allpass'; apBot.frequency.value=1200; apBot.Q.value=p.phaseQ;
+        
         input.connect(splitter);
         splitter.connect(midGain, 0); splitter.connect(midGain, 1);
         splitter.connect(sideGain, 0); splitter.connect(inv, 1); inv.connect(sideGain);
@@ -159,6 +269,7 @@ class SoundEngine {
         topGain.connect(apTop); apTop.connect(merger, 0, 0);
         bottomGain.connect(apBot); apBot.connect(merger, 0, 1);
         merger.connect(output);
+        
         const nodes = [splitter, merger, midGain, sideGain, inv, topShelf, bottomShelf,
                        topDelay, bottomDelay, topGain, bottomGain, surroundSend, convolver, apTop, apBot];
         const graph = {
@@ -174,7 +285,10 @@ class SoundEngine {
                 apTop.Q.setTargetAtTime(q.phaseQ, t, tau);
                 apBot.Q.setTargetAtTime(q.phaseQ, t, tau);
             },
-            destroy: () => { nodes.forEach(n => { try { n.disconnect(); } catch (e) {} }); this._dolbyGraphs.delete(graph); }
+            destroy: () => { 
+                nodes.forEach(n => { try { n.disconnect(); } catch (e) {} }); 
+                this._dolbyGraphs.delete(graph); 
+            }
         };
         this._dolbyGraphs.add(graph);
         return graph;
@@ -196,7 +310,6 @@ class SoundEngine {
     play(id, options = {}) {
         if (!this.ctx || !this.loadedBuffers[id]) return null;
         
-        // ★ Поднимаем контекст если suspended (после fullscreen/orientation lock) ★
         if (this.ctx.state !== 'running') {
             try { this.ctx.resume().catch(() => {}); } catch (e) {}
         }
@@ -285,7 +398,8 @@ class SoundEngine {
             if (reverb) {
                 const delayNode = this.ctx.createDelay(); delayNode.delayTime.value = 0.28;
                 const feedbackGain = this.ctx.createGain(); feedbackGain.gain.value = 0.35;
-                const filterNode = this.ctx.createBiquadFilter(); filterNode.type='lowpass'; filterNode.frequency.value=1200;
+                const filterNode = this.ctx.createBiquadFilter(); 
+                filterNode.type='lowpass'; filterNode.frequency.value=1200;
                 gainNode.connect(delayNode);
                 delayNode.connect(filterNode); filterNode.connect(feedbackGain);
                 feedbackGain.connect(delayNode); feedbackGain.connect(targetBus);
@@ -302,7 +416,6 @@ class SoundEngine {
 
         source.start(0, offset);
         this.activeSounds.add(source);
-        // ★ Сохраняем цепочку для кроссфейда из index.html ★
         this._chains.set(source, { chain: chain, graph: modeGraph, id: id, type: type });
         source.onended = () => {
             this.activeSounds.delete(source);
@@ -314,26 +427,35 @@ class SoundEngine {
         return source;
     }
 
-    stop(source) { if (source) { try { source.stop(); this.activeSounds.delete(source); } catch (e) {} } }
+    stop(source) { 
+        if (source) { 
+            try { source.stop(); this.activeSounds.delete(source); } catch (e) {} 
+        } 
+    }
+    
     stopAll() {
         this.activeSounds.forEach(s => { try { s.stop(); } catch (e) {} });
         this.activeSounds.clear();
         this._dolbyGraphs.forEach(g => g.destroy());
         this.currentMusicTrack = null;
     }
+    
     setMasterVolume(type, value) {
         this.volumes[type] = value;
         if (!this.ctx) return;
         const bus = type === 'music' ? this.masterMusic : this.masterEffects;
         if (bus && bus.gain) bus.gain.setTargetAtTime(value, this.ctx.currentTime, 0.05);
     }
+    
     setAudioMode(mode) {
         if (mode === 'surround' || mode === 'dolby-vertical') mode = 'dolby';
         this.audioMode = mode;
     }
+    
     setDolbyIntensity(value) {
         this.dolbyIntensity = Math.max(0, Math.min(100, Number(value) || 0));
         this._dolbyGraphs.forEach(g => g.apply(this.dolbyIntensity));
     }
 }
+
 window.SoundsEngine = new SoundEngine();

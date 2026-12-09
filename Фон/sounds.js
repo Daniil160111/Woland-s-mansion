@@ -1,5 +1,5 @@
 // Фон/sounds.js
-// Realitic Atmosphere — звуковой движок с универсальным WAV-декодером
+// Realitic Atmosphere — звуковой движок с Vertical Stereo (исправленная версия)
 
 class SoundEngine {
     constructor() {
@@ -99,7 +99,6 @@ class SoundEngine {
 
     // ==================== УНИВЕРСАЛЬНЫЙ ДЕКОДЕР ====================
     
-    // Конвертация AudioBuffer → WAV Blob
     _audioBufferToWav(buffer) {
         const numChannels = buffer.numberOfChannels;
         const sampleRate = buffer.sampleRate;
@@ -163,9 +162,7 @@ class SoundEngine {
         }
     }
 
-    // Декодирование blob → AudioBuffer с кэшированием WAV
     async decodeAndCache(blob, id) {
-        // Проверяем кэш
         if (this.decodedCache.has(id)) {
             return this.decodedCache.get(id);
         }
@@ -173,13 +170,8 @@ class SoundEngine {
         try {
             const arrayBuffer = await blob.arrayBuffer();
             const audioBuffer = await this.ctx.decodeAudioData(arrayBuffer);
-            
-            // Конвертируем в WAV для кросс-браузерности
             const wavBlob = this._audioBufferToWav(audioBuffer);
-            
-            // Сохраняем в кэш
             this.decodedCache.set(id, { audioBuffer, wavBlob });
-            
             return audioBuffer;
         } catch (e) {
             console.error(`Ошибка декодирования ${id}:`, e);
@@ -189,7 +181,6 @@ class SoundEngine {
 
     async loadSound(id, source, options = {}) {
         if (!this.ctx) return;
-        
         try {
             let blob;
             if (source instanceof Blob) {
@@ -199,12 +190,9 @@ class SoundEngine {
                 if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
                 blob = await response.blob();
             }
-            
-            // Декодируем и кэшируем как WAV
             const buffer = await this.decodeAndCache(blob, id);
             this.loadedBuffers[id] = buffer;
             this.normGain[id] = this._normalize(id, buffer);
-            
         } catch (e) {
             console.warn(`Ошибка загрузки звука ${id}:`, e);
         }
@@ -215,10 +203,14 @@ class SoundEngine {
     _dolbyParams(intensity) {
         const i = intensity / 100;
         return {
-            sideGain: 0.2 + i * 0.7, midGain: 0.8 - i * 0.35,
-            topShelf: 2 + i * 10, bottomShelf: 1 + i * 7,
-            surround: i * 0.4, topDelay: 0.0001 + i * 0.0006,
-            bottomDelay: 0.0001, phaseQ: 0.3 + i * 1.2
+            sideGain: 0.2 + i * 0.7, 
+            midGain: 0.8 - i * 0.35,
+            topShelf: 2 + i * 10, 
+            bottomShelf: 1 + i * 7,
+            surround: i * 0.4, 
+            topDelay: 0.0001 + i * 0.0006,
+            bottomDelay: 0.0001, 
+            phaseQ: 0.3 + i * 1.2
         };
     }
 
@@ -236,42 +228,116 @@ class SoundEngine {
         return imp;
     }
 
+    // ==================== ИСПРАВЛЕННЫЙ VERTICAL STEREO ====================
     _buildVerticalDolby(input, output) {
         const ctx = this.ctx;
         const p = this._dolbyParams(this.dolbyIntensity);
+        
+        // Разделение каналов
         const splitter = ctx.createChannelSplitter(2);
         const merger = ctx.createChannelMerger(2);
-        const midGain = ctx.createGain(); midGain.gain.value = p.midGain;
-        const sideGain = ctx.createGain(); sideGain.gain.value = p.sideGain;
-        const inv = ctx.createGain(); inv.gain.value = -1;
+        
+        // Узлы для Mid (L+R) и Side (L-R)
+        const midGain = ctx.createGain(); 
+        midGain.gain.value = p.midGain;
+        
+        const sideGain = ctx.createGain(); 
+        sideGain.gain.value = p.sideGain;
+        
+        // Инвертор для создания разности (L - R)
+        const inv = ctx.createGain(); 
+        inv.gain.value = -1.0;
+
+        // Фильтры для Верхнего канала (Side + ВЧ)
         const topShelf = ctx.createBiquadFilter(); 
-        topShelf.type='highshelf'; topShelf.frequency.value=4000; topShelf.gain.value=p.topShelf;
-        const bottomShelf = ctx.createBiquadFilter(); 
-        bottomShelf.type='lowshelf'; bottomShelf.frequency.value=250; bottomShelf.gain.value=p.bottomShelf;
-        const topDelay = ctx.createDelay(0.01); topDelay.delayTime.value=p.topDelay;
-        const bottomDelay = ctx.createDelay(0.01); bottomDelay.delayTime.value=p.bottomDelay;
+        topShelf.type = 'highshelf'; 
+        topShelf.frequency.value = 4000; 
+        topShelf.gain.value = p.topShelf;
+        
+        const topDelay = ctx.createDelay(0.01); 
+        topDelay.delayTime.value = p.topDelay;
+        
         const topGain = ctx.createGain();
+        topGain.gain.value = 1.0;
+
+        // Фильтры для Нижнего канала (Mid + НЧ)
+        const bottomShelf = ctx.createBiquadFilter(); 
+        bottomShelf.type = 'lowshelf'; 
+        bottomShelf.frequency.value = 250; 
+        bottomShelf.gain.value = p.bottomShelf;
+        
+        const bottomDelay = ctx.createDelay(0.01); 
+        bottomDelay.delayTime.value = p.bottomDelay;
+        
         const bottomGain = ctx.createGain();
-        const surroundSend = ctx.createGain(); surroundSend.gain.value=p.surround;
+        bottomGain.gain.value = 1.0;
+
+        // Surround эффект
+        const surroundSend = ctx.createGain(); 
+        surroundSend.gain.value = p.surround;
+        
         const convolver = ctx.createConvolver(); 
-        convolver.buffer=this._getVerticalImpulse(); convolver.normalize=true;
+        convolver.buffer = this._getVerticalImpulse(); 
+        convolver.normalize = true;
+
+        // Allpass фильтры для фазовой коррекции (убирают "пустоту" в правом канале)
         const apTop = ctx.createBiquadFilter(); 
-        apTop.type='allpass'; apTop.frequency.value=1200; apTop.Q.value=p.phaseQ;
+        apTop.type = 'allpass'; 
+        apTop.frequency.value = 1200; 
+        apTop.Q.value = p.phaseQ;
+        
         const apBot = ctx.createBiquadFilter(); 
-        apBot.type='allpass'; apBot.frequency.value=1200; apBot.Q.value=p.phaseQ;
+        apBot.type = 'allpass'; 
+        apBot.frequency.value = 1200; 
+        apBot.Q.value = p.phaseQ;
+
+        // === СХЕМА ПОДКЛЮЧЕНИЯ ===
         
+        // 1. Вход -> Splitter
         input.connect(splitter);
-        splitter.connect(midGain, 0); splitter.connect(midGain, 1);
-        splitter.connect(sideGain, 0); splitter.connect(inv, 1); inv.connect(sideGain);
-        sideGain.connect(topShelf); topShelf.connect(topDelay); topDelay.connect(topGain);
-        midGain.connect(bottomShelf); bottomShelf.connect(bottomDelay); bottomDelay.connect(bottomGain);
-        sideGain.connect(surroundSend); surroundSend.connect(convolver); convolver.connect(topGain);
-        topGain.connect(apTop); apTop.connect(merger, 0, 0);
-        bottomGain.connect(apBot); apBot.connect(merger, 0, 1);
-        merger.connect(output);
+
+        // 2. Создаем Mid (L+R)
+        // L -> midGain, R -> midGain
+        splitter.connect(midGain, 0);
+        splitter.connect(midGain, 1);
+
+        // 3. Создаем Side (L-R)
+        // L -> sideGain, R -> inv -> sideGain
+        splitter.connect(sideGain, 0);
+        splitter.connect(inv, 1);
+        inv.connect(sideGain);
+
+        // 4. Верхний канал (Side + ВЧ + Delay)
+        sideGain.connect(topShelf);
+        topShelf.connect(topDelay);
+        topDelay.connect(topGain);
         
+        // 5. Нижний канал (Mid + НЧ + Delay)
+        midGain.connect(bottomShelf);
+        bottomShelf.connect(bottomDelay);
+        bottomDelay.connect(bottomGain);
+
+        // 6. Surround (из Side)
+        sideGain.connect(surroundSend);
+        surroundSend.connect(convolver);
+        // Реверб добавляем только в верхний канал для объема
+        convolver.connect(topGain);
+
+        // 7. Фазовая коррекция и вывод в Merger
+        // Верх -> Allpass -> Левый канал мерджера (0)
+        topGain.connect(apTop);
+        apTop.connect(merger, 0, 0);
+        
+        // Низ -> Allpass -> Правый канал мерджера (1)
+        bottomGain.connect(apBot);
+        apBot.connect(merger, 0, 1);
+
+        // 8. Выход
+        merger.connect(output);
+
         const nodes = [splitter, merger, midGain, sideGain, inv, topShelf, bottomShelf,
                        topDelay, bottomDelay, topGain, bottomGain, surroundSend, convolver, apTop, apBot];
+        
         const graph = {
             apply: (intensity) => {
                 const q = this._dolbyParams(intensity);

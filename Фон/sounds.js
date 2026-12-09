@@ -1,5 +1,5 @@
 // Фон/sounds.js
-// Realitic Atmosphere — звуковой движок с Vertical Stereo (исправленная версия)
+// Realitic Atmosphere v2.0 — Mastering & Seamless Looping
 
 class SoundEngine {
     constructor() {
@@ -30,6 +30,9 @@ class SoundEngine {
         
         // Кэш декодированных WAV
         this.decodedCache = new Map();
+        
+        // Настройки мастеринга
+        this.useMastering = true; 
     }
 
     init() {
@@ -39,9 +42,18 @@ class SoundEngine {
         }
         const AudioContext = window.AudioContext || window.webkitAudioContext;
         this.ctx = new AudioContext();
+        
+        // Создаем шину мастеринга
         this.masterMusic = this.ctx.createGain();
         this.masterEffects = this.ctx.createGain();
-        this.masterMusic.connect(this.ctx.destination);
+        
+        // Подключаем мастеринг только к музыке (эффекты оставляем чистыми для четкости)
+        if (this.useMastering) {
+            this._applyMasteringChain(this.masterMusic);
+        } else {
+            this.masterMusic.connect(this.ctx.destination);
+        }
+        
         this.masterEffects.connect(this.ctx.destination);
         
         this.convolver = this.ctx.createConvolver();
@@ -61,6 +73,29 @@ class SoundEngine {
         
         this.setMasterVolume('music', this.volumes.music);
         this.setMasterVolume('effects', this.volumes.effects);
+    }
+
+    // ==================== MASTERING CHAIN (Убирает искажения ВЧ) ====================
+    _applyMasteringChain(inputNode) {
+        // 1. De-Esser / High Shelf Cut (срезает "песок" выше 12kHz)
+        const deEsser = this.ctx.createBiquadFilter();
+        deEsser.type = 'highshelf';
+        deEsser.frequency.value = 12000; // Частота среза
+        deEsser.gain.value = -6.0;       // Ослабление на 6dB (можно менять)
+
+        // 2. Limiter (предотвращает клиппинг/треск)
+        const limiter = this.ctx.createDynamicsCompressor();
+        limiter.threshold.value = -1.0;  // Почти 0dB
+        limiter.knee.value = 0;
+        limiter.ratio.value = 20;        // Жесткое ограничение
+        limiter.attack.value = 0.001;
+        limiter.release.value = 0.1;
+
+        inputNode.connect(deEsser);
+        deEsser.connect(limiter);
+        limiter.connect(this.ctx.destination);
+        
+        return { deEsser, limiter };
     }
 
     _measure(buffer) {
@@ -92,26 +127,21 @@ class SoundEngine {
         gain = Math.min(gain, this.NORM_MAX_GAIN);
         gain = Math.max(gain, this.NORM_MIN_GAIN);
         gain = Math.min(gain, 0.98 / peak);
-        const db = 20 * Math.log10(rms);
-        console.info(`[Sounds] norm ${id}: ${db.toFixed(1)} dBFS → gain ×${gain.toFixed(2)}`);
         return gain;
     }
 
     // ==================== УНИВЕРСАЛЬНЫЙ ДЕКОДЕР ====================
-    
     _audioBufferToWav(buffer) {
         const numChannels = buffer.numberOfChannels;
         const sampleRate = buffer.sampleRate;
-        const format = 1; // PCM 16-bit
+        const format = 1; 
         const bitDepth = 16;
-        
         let result;
         if (numChannels === 2) {
             result = this._interleave(buffer.getChannelData(0), buffer.getChannelData(1));
         } else {
             result = buffer.getChannelData(0);
         }
-        
         return this._encodeWAV(result, numChannels, sampleRate, format, bitDepth);
     }
     
@@ -152,7 +182,6 @@ class SoundEngine {
             const s = Math.max(-1, Math.min(1, samples[i]));
             view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
         }
-        
         return new Blob([view], { type: 'audio/wav' });
     }
     
@@ -163,10 +192,7 @@ class SoundEngine {
     }
 
     async decodeAndCache(blob, id) {
-        if (this.decodedCache.has(id)) {
-            return this.decodedCache.get(id);
-        }
-        
+        if (this.decodedCache.has(id)) return this.decodedCache.get(id);
         try {
             const arrayBuffer = await blob.arrayBuffer();
             const audioBuffer = await this.ctx.decodeAudioData(arrayBuffer);
@@ -183,9 +209,8 @@ class SoundEngine {
         if (!this.ctx) return;
         try {
             let blob;
-            if (source instanceof Blob) {
-                blob = source;
-            } else {
+            if (source instanceof Blob) blob = source;
+            else {
                 const response = await fetch(source);
                 if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
                 blob = await response.blob();
@@ -203,14 +228,10 @@ class SoundEngine {
     _dolbyParams(intensity) {
         const i = intensity / 100;
         return {
-            sideGain: 0.2 + i * 0.7, 
-            midGain: 0.8 - i * 0.35,
-            topShelf: 2 + i * 10, 
-            bottomShelf: 1 + i * 7,
-            surround: i * 0.4, 
-            topDelay: 0.0001 + i * 0.0006,
-            bottomDelay: 0.0001, 
-            phaseQ: 0.3 + i * 1.2
+            sideGain: 0.2 + i * 0.7, midGain: 0.8 - i * 0.35,
+            topShelf: 2 + i * 10, bottomShelf: 1 + i * 7,
+            surround: i * 0.4, topDelay: 0.0001 + i * 0.0006,
+            bottomDelay: 0.0001, phaseQ: 0.3 + i * 1.2
         };
     }
 
@@ -228,116 +249,37 @@ class SoundEngine {
         return imp;
     }
 
-    // ==================== ИСПРАВЛЕННЫЙ VERTICAL STEREO ====================
     _buildVerticalDolby(input, output) {
         const ctx = this.ctx;
         const p = this._dolbyParams(this.dolbyIntensity);
-        
-        // Разделение каналов
         const splitter = ctx.createChannelSplitter(2);
         const merger = ctx.createChannelMerger(2);
-        
-        // Узлы для Mid (L+R) и Side (L-R)
-        const midGain = ctx.createGain(); 
-        midGain.gain.value = p.midGain;
-        
-        const sideGain = ctx.createGain(); 
-        sideGain.gain.value = p.sideGain;
-        
-        // Инвертор для создания разности (L - R)
-        const inv = ctx.createGain(); 
-        inv.gain.value = -1.0;
-
-        // Фильтры для Верхнего канала (Side + ВЧ)
-        const topShelf = ctx.createBiquadFilter(); 
-        topShelf.type = 'highshelf'; 
-        topShelf.frequency.value = 4000; 
-        topShelf.gain.value = p.topShelf;
-        
-        const topDelay = ctx.createDelay(0.01); 
-        topDelay.delayTime.value = p.topDelay;
-        
+        const midGain = ctx.createGain(); midGain.gain.value = p.midGain;
+        const sideGain = ctx.createGain(); sideGain.gain.value = p.sideGain;
+        const inv = ctx.createGain(); inv.gain.value = -1.0;
+        const topShelf = ctx.createBiquadFilter(); topShelf.type='highshelf'; topShelf.frequency.value=4000; topShelf.gain.value=p.topShelf;
+        const bottomShelf = ctx.createBiquadFilter(); bottomShelf.type='lowshelf'; bottomShelf.frequency.value=250; bottomShelf.gain.value=p.bottomShelf;
+        const topDelay = ctx.createDelay(0.01); topDelay.delayTime.value=p.topDelay;
+        const bottomDelay = ctx.createDelay(0.01); bottomDelay.delayTime.value=p.bottomDelay;
         const topGain = ctx.createGain();
-        topGain.gain.value = 1.0;
-
-        // Фильтры для Нижнего канала (Mid + НЧ)
-        const bottomShelf = ctx.createBiquadFilter(); 
-        bottomShelf.type = 'lowshelf'; 
-        bottomShelf.frequency.value = 250; 
-        bottomShelf.gain.value = p.bottomShelf;
-        
-        const bottomDelay = ctx.createDelay(0.01); 
-        bottomDelay.delayTime.value = p.bottomDelay;
-        
         const bottomGain = ctx.createGain();
-        bottomGain.gain.value = 1.0;
-
-        // Surround эффект
-        const surroundSend = ctx.createGain(); 
-        surroundSend.gain.value = p.surround;
+        const surroundSend = ctx.createGain(); surroundSend.gain.value=p.surround;
+        const convolver = ctx.createConvolver(); convolver.buffer=this._getVerticalImpulse(); convolver.normalize=true;
+        const apTop = ctx.createBiquadFilter(); apTop.type='allpass'; apTop.frequency.value=1200; apTop.Q.value=p.phaseQ;
+        const apBot = ctx.createBiquadFilter(); apBot.type='allpass'; apBot.frequency.value=1200; apBot.Q.value=p.phaseQ;
         
-        const convolver = ctx.createConvolver(); 
-        convolver.buffer = this._getVerticalImpulse(); 
-        convolver.normalize = true;
-
-        // Allpass фильтры для фазовой коррекции (убирают "пустоту" в правом канале)
-        const apTop = ctx.createBiquadFilter(); 
-        apTop.type = 'allpass'; 
-        apTop.frequency.value = 1200; 
-        apTop.Q.value = p.phaseQ;
-        
-        const apBot = ctx.createBiquadFilter(); 
-        apBot.type = 'allpass'; 
-        apBot.frequency.value = 1200; 
-        apBot.Q.value = p.phaseQ;
-
-        // === СХЕМА ПОДКЛЮЧЕНИЯ ===
-        
-        // 1. Вход -> Splitter
         input.connect(splitter);
-
-        // 2. Создаем Mid (L+R)
-        // L -> midGain, R -> midGain
-        splitter.connect(midGain, 0);
-        splitter.connect(midGain, 1);
-
-        // 3. Создаем Side (L-R)
-        // L -> sideGain, R -> inv -> sideGain
-        splitter.connect(sideGain, 0);
-        splitter.connect(inv, 1);
-        inv.connect(sideGain);
-
-        // 4. Верхний канал (Side + ВЧ + Delay)
-        sideGain.connect(topShelf);
-        topShelf.connect(topDelay);
-        topDelay.connect(topGain);
-        
-        // 5. Нижний канал (Mid + НЧ + Delay)
-        midGain.connect(bottomShelf);
-        bottomShelf.connect(bottomDelay);
-        bottomDelay.connect(bottomGain);
-
-        // 6. Surround (из Side)
-        sideGain.connect(surroundSend);
-        surroundSend.connect(convolver);
-        // Реверб добавляем только в верхний канал для объема
-        convolver.connect(topGain);
-
-        // 7. Фазовая коррекция и вывод в Merger
-        // Верх -> Allpass -> Левый канал мерджера (0)
-        topGain.connect(apTop);
-        apTop.connect(merger, 0, 0);
-        
-        // Низ -> Allpass -> Правый канал мерджера (1)
-        bottomGain.connect(apBot);
-        apBot.connect(merger, 0, 1);
-
-        // 8. Выход
+        splitter.connect(midGain, 0); splitter.connect(midGain, 1);
+        splitter.connect(sideGain, 0); splitter.connect(inv, 1); inv.connect(sideGain);
+        sideGain.connect(topShelf); topShelf.connect(topDelay); topDelay.connect(topGain);
+        midGain.connect(bottomShelf); bottomShelf.connect(bottomDelay); bottomDelay.connect(bottomGain);
+        sideGain.connect(surroundSend); surroundSend.connect(convolver); convolver.connect(topGain);
+        topGain.connect(apTop); apTop.connect(merger, 0, 0);
+        bottomGain.connect(apBot); apBot.connect(merger, 0, 1);
         merger.connect(output);
-
+        
         const nodes = [splitter, merger, midGain, sideGain, inv, topShelf, bottomShelf,
                        topDelay, bottomDelay, topGain, bottomGain, surroundSend, convolver, apTop, apBot];
-        
         const graph = {
             apply: (intensity) => {
                 const q = this._dolbyParams(intensity);
@@ -351,10 +293,7 @@ class SoundEngine {
                 apTop.Q.setTargetAtTime(q.phaseQ, t, tau);
                 apBot.Q.setTargetAtTime(q.phaseQ, t, tau);
             },
-            destroy: () => { 
-                nodes.forEach(n => { try { n.disconnect(); } catch (e) {} }); 
-                this._dolbyGraphs.delete(graph); 
-            }
+            destroy: () => { nodes.forEach(n => { try { n.disconnect(); } catch (e) {} }); this._dolbyGraphs.delete(graph); }
         };
         this._dolbyGraphs.add(graph);
         return graph;
@@ -373,28 +312,26 @@ class SoundEngine {
         return { apply() {}, destroy: () => nodes.forEach(n => { try { n.disconnect(); } catch (e) {} }) };
     }
 
+    // ==================== SEAMLESS LOOPING (БЕЗ ПАУЗ) ====================
     play(id, options = {}) {
         if (!this.ctx || !this.loadedBuffers[id]) return null;
-        
-        if (this.ctx.state !== 'running') {
-            try { this.ctx.resume().catch(() => {}); } catch (e) {}
-        }
+        if (this.ctx.state !== 'running') { try { this.ctx.resume().catch(() => {}); } catch (e) {} }
         
         const {
-            loop = false, type = 'effects', volume = 1.0, position = null, pan = 0,
+            loop = false, type = 'effects', volume = 1.0, pan = 0,
             reverb = false, dolby = false, dolbyMode = 'none',
             modeOverride = null, panSweep = false, channelGains = null,
-            tailFade = 0, cutTo = 0,
-            loopEndOffset = 0, offset = 0
+            tailFade = 0, cutTo = 0, offset = 0
         } = options;
 
         const buffer = this.loadedBuffers[id];
         const source = this.ctx.createBufferSource();
         source.buffer = buffer;
+        
+        // Если включен бесшовный цикл, мы НЕ используем source.loop = true
+        // Мы будем управлять циклом вручную через crossfade
         if (loop) {
-            source.loop = true;
-            source.loopStart = 0;
-            source.loopEnd = Math.max(0.1, buffer.duration - loopEndOffset);
+            source.loop = false; 
         }
 
         const gainNode = this.ctx.createGain();
@@ -464,8 +401,7 @@ class SoundEngine {
             if (reverb) {
                 const delayNode = this.ctx.createDelay(); delayNode.delayTime.value = 0.28;
                 const feedbackGain = this.ctx.createGain(); feedbackGain.gain.value = 0.35;
-                const filterNode = this.ctx.createBiquadFilter(); 
-                filterNode.type='lowpass'; filterNode.frequency.value=1200;
+                const filterNode = this.ctx.createBiquadFilter(); filterNode.type='lowpass'; filterNode.frequency.value=1200;
                 gainNode.connect(delayNode);
                 delayNode.connect(filterNode); filterNode.connect(feedbackGain);
                 feedbackGain.connect(delayNode); feedbackGain.connect(targetBus);
@@ -483,6 +419,12 @@ class SoundEngine {
         source.start(0, offset);
         this.activeSounds.add(source);
         this._chains.set(source, { chain: chain, graph: modeGraph, id: id, type: type });
+        
+        // Логика бесшовного цикла
+        if (loop) {
+            this._startSeamlessLoop(source, id, options);
+        }
+
         source.onended = () => {
             this.activeSounds.delete(source);
             try { source.disconnect(); } catch (e) {}
@@ -491,6 +433,59 @@ class SoundEngine {
             this._chains.delete(source);
         };
         return source;
+    }
+
+    // Механизм Crossfade Looping
+    _startSeamlessLoop(currentSource, id, options) {
+        const buffer = currentSource.buffer;
+        const duration = buffer.duration;
+        const fadeTime = 0.1; // Время кроссфейда (100мс)
+        
+        // Функция планирования следующего цикла
+        const scheduleNext = (src) => {
+            if (!this.activeSounds.has(src)) return; // Если звук остановлен, не продолжаем
+            
+            const nextSrc = this.ctx.createBufferSource();
+            nextSrc.buffer = buffer;
+            
+            // Воспроизводим с начала
+            nextSrc.start(0, 0); 
+            
+            // Создаем гейн для кроссфейда
+            const nextGain = this.ctx.createGain();
+            nextGain.gain.setValueAtTime(0, this.ctx.currentTime);
+            nextGain.gain.linearRampToValueAtTime(options.volume * this.getNormGain(id), this.ctx.currentTime + fadeTime);
+            
+            // Подключаем так же, как основной источник (упрощенно: в ту же шину)
+            // В реальном движке нужно клонировать всю цепь эффектов, но для музыки достаточно Gain -> Master
+            nextGain.connect(this.masterMusic); 
+            
+            // Плавное затухание текущего
+            const curGainNode = this._findGainForSource(src);
+            if (curGainNode) {
+                curGainNode.gain.linearRampToValueAtTime(0, this.ctx.currentTime + fadeTime);
+            }
+            
+            // Останавливаем старый источник после фейда
+            setTimeout(() => {
+                try { src.stop(); } catch(e){}
+                this._startSeamlessLoop(nextSrc, id, options); // Рекурсия для следующего цикла
+            }, fadeTime * 1000);
+        };
+
+        // Запускаем таймер на конец трека минус время фейда
+        setTimeout(() => {
+            scheduleNext(currentSource);
+        }, (duration - fadeTime) * 1000);
+    }
+
+    _findGainForSource(source) {
+        // Вспомогательный метод для поиска узла громкости источника
+        const rec = this._chains.get(source);
+        if (rec && rec.chain && rec.chain.length > 0) {
+            return rec.chain[0]; // Обычно первый элемент - Gain
+        }
+        return null;
     }
 
     stop(source) { 

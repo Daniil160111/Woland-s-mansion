@@ -1,16 +1,18 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. iOS-стекло БЕЗ преломления. ФИНАЛ-правки.
+// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ.
 // ----------------------------------------------------------------------------
-// • Матовость (blur) ТОЛЬКО у окон: (?) , морф-меню, контейнеры.
-//   Шайбы / сегмент-тамб / пилюля — ПРОЗРАЧНОЕ стекло (кромка+блик),
-//   поэтому зелёный текст под ними читается.
-// • Зелёная зона = визуальные границы шайбы 1:1 (kw * scaleX), сбрасывается
-//   сразу при уходе; у непрерывных слайдеров не используется.
-// • Обратный морф меню/окна — плавный: старт из computed transform.
-// • Движение шайб плавное (will-change: transform), буст по дистанции малый.
-// • Окно (?) тянется как капля в мембране и схлопывается из последней позы.
-// • Иконки вкладок под пилюлой тоже становятся зелёными.
+// • Два типа контролов:
+//    LINE — только громкость: рельс + шайба, БЕЛой заливки НЕТ.
+//    CAP  — всё остальное: шайба ВНУТРИ капсулы-фона, без заливки,
+//           подписи внутри капсулы зеленеют ПОД шайбой.
+// • Зелёная зона = ТОЧНЫЕ визуальные границы шайбы (kw*scaleX/2),
+//   обновляется каждый кадр без порогов → мгновенно, посимвольно,
+//   частично для любого элемента (текст и иконки вкладок).
+// • Нажатие = СЖАТИЕ шайбы (0.90), а не рост.
+// • Движение = трапеция: мини-разгон → крейсер → мини-торможение.
+//   Страницы едут transform'ом синхронно с пилюлей (дробные px, без рывков).
+// • Кнопка «Степень логов» удалена.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -37,29 +39,29 @@ const SND = { click: 'btn_click', select: 'btn_select', back: 'btn_back', save: 
 const SND_LEN = { btn_click: .30, btn_select: .30, btn_back: .35, transition: .50, reset: 1.30 };
 const WIPE_CUT = 1.3;
 
-const KN_W = 46, KN_H = 30, KN_HW = 23;
-const PAD = 30, GROW = 1.22;
-const CY_SL = 28, CY_TK = 46;
-const LBL_PAD = 22;
-const GREEN = '#5BE584';
+// ---------- геометрия ----------
+const LINE_H = 40, LINE_CY = 20;          // громкость
+const CAP_H = 46, CAP_CY = 23;            // капсула
+const KN_W = 56, KN_HC = 36, KN_HL = 30;  // база ширины / высоты шайб
+const PRESS_SHRINK = 0.10;                // нажатие = сжатие
+const LBL_FIT = 16;
 
-const SPR = { k: 250, c: 31.6 }, SPR_D = { k: 880, c: 62.4 };
-const SPR_W = { k: 320, c: 36 };
-const BRAKE_MS = 65, BRAKE_C = 86;
-const ST_DIV = 1600, ST_MAX = .20, VOL_P = .46, SKEW = 2.0, VSM = 32, DEAD = .22;
-const P_SOFT = 52, C_MAX = .24, W_PUSH = 5, C_SM = 22;
-const DEP = .11, LIFT = 8, F_SM = 22;
-const SY = 4, TENS = 28;
-// ★ буст по дистанции уменьшен: не «телепорт», а ровная скорость ★
-const TK_K = 420, TK_Z = .98, TK_REF = 260, TK_BOOST = .35;
-const PG_K = 360, PG_Z0 = .92, PG_ZM = .55, PG_VREF = 2200, PG_BOOST = .30;
+// ---------- движение: трапеция ----------
+const GO_ACC = 6500;                      // px/s² разгон/торможение
+const GO_VMIN = 520, GO_VMAX = 2400;
+const DRAG_K = 520, DRAG_C = 46.4;        // ζ≈1跟随 пальца
+const ST_DIV = 1600, ST_MAX = .18, VOL_P = .46, SKEW = 2.0, VSM = 30, DEAD = .2;
+const P_SOFT = 52, C_MAX = .22, W_PUSH = 5, C_SM = 22;
+const DEP = .10, LIFT = 8, F_SM = 22;
+const TK_REF = 260, TK_BOOST = .35;
 const HPX = 12;
-const TIP_SPR = { k: 170, c: 24 };       // ζ≈0.92 → лёгкое «водяное» отставание
-const TIP_MEMB = 0.9;                    // мембрана: окно тянется не полностью за пальцем
+const TIP_SPR = { k: 170, c: 24 };
+const TIP_MEMB = 0.9;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('settings', a, m, c, e); } catch (x) {} };
+const GREEN = '#5BE584';
 
 // ============================================================================
 // ★ ТУМАН ★
@@ -166,24 +168,35 @@ function spr(x, v, t, k, c, dt) {
   for (let i = 0; i < n; i++) { const a = k * (t - px) - c * pv; pv += a * h; px += pv * h; }
   if (Math.abs(px - t) < DEAD && Math.abs(pv) < 2) return [t, 0]; return [px, pv];
 }
-function sprZ(x, v, t, k, c, dt) {
-  const w = Math.sqrt(k), z = c / (2 * w), A = x - t, B = v;
-  if (Math.abs(z - 1) < .02) { const e = Math.exp(-w * dt), Bb = B + w * A;
-    const nx = t + (A + Bb * dt) * e, nv = (Bb - w * (A + Bb * dt)) * e;
-    if (Math.abs(nx - t) < .002 && Math.abs(nv) < .05) return [t, 0]; return [nx, nv]; }
-  if (z < 1) { const wd = w * Math.sqrt(1 - z * z), e = Math.exp(-z * w * dt);
-    const cs = Math.cos(wd * dt), sn = Math.sin(wd * dt), C1 = A, C2 = (B + z * w * A) / wd;
-    const nx = t + e * (C1 * cs + C2 * sn), nv = e * ((-z * w) * (C1 * cs + C2 * sn) + wd * (-C1 * sn + C2 * cs));
-    if (Math.abs(nx - t) < .002 && Math.abs(nv) < .05) return [t, 0]; return [nx, nv]; }
-  const n = Math.max(1, Math.ceil(dt / .004)), h = dt / n; let px = x, pv = v;
-  for (let i = 0; i < n; i++) { const a = k * (t - px) - c * pv; pv += a * h; px += pv * h; }
-  if (Math.abs(px - t) < .002 && Math.abs(pv) < .05) return [t, 0]; return [px, pv];
-}
 const sm = (c, t, dt, r) => c + (t - c) * Math.min(1, dt * r);
 const fp = o => { const x = Math.min(.95, Math.max(0, o) / P_SOFT); return x / (1 - x); };
 const fc = p => C_MAX * (1 - Math.exp(-p * .9));
 const fwp = p => W_PUSH * (1 - Math.exp(-p * .55));
-const adapt = (k0, z, d, ref, bm) => { const b = 1 + Math.min(bm, Math.abs(d) / ref); const k = k0 * b * b; return { k, c: 2 * z * Math.sqrt(k) }; };
+
+// ★ крейсер-контроллер: разгон → ровная скорость → торможение ★
+function cruise(c, dt) {
+  const d = c.target - c.x;
+  let vDes;
+  const ad = Math.abs(d);
+  if (ad < .6) vDes = 0;
+  else {
+    vDes = clamp(d * 12, -c.goV, c.goV);
+    const brakeZone = c.goV * c.goV / (2 * GO_ACC);   // где начать торможение
+    if (ad < brakeZone) vDes = Math.sign(d) * Math.sqrt(2 * GO_ACC * ad) * .92;
+  }
+  const dv = vDes - c.v;
+  const am = GO_ACC * dt;
+  c.v += clamp(dv, -am, am);
+  c.x += c.v * dt;
+  if (ad < .4 && Math.abs(c.v) < 4) { c.x = c.target; c.v = 0; c.mode = 'idle'; }
+}
+function go(c, target) {
+  const d0 = Math.abs(target - c.x);
+  c.goV = clamp(d0 * 9, GO_VMIN, GO_VMAX);
+  c.target = target;
+  c.mode = d0 < .5 ? 'idle' : 'go';
+  c._set = false;
+}
 
 const TIPS = {
   masterVol: 'Громкость музыки и всего, кроме эффектов. 100% = уровень устройства, 101–150% — усиление (+0.12 дБ/%).',
@@ -198,8 +211,7 @@ const TIPS = {
   drawDistance: 'Как далеко видны объекты. Влияет на производительность.',
   resetAll: 'Полностью стереть данные игры: кэш, сохранения, настройки и логи. Игра перезапустится.',
   recommended: 'Вернуть все настройки к рекомендуемым значениям.',
-  logs: 'Сохранить логи работы приложения в файл.',
-  logLevel: 'Насколько подробно вести журнал: всё, обычное или только ошибки.'
+  logs: 'Сохранить логи работы приложения в файл.'
 };
 
 export const SettingsMenu = {
@@ -209,14 +221,15 @@ export const SettingsMenu = {
   _mus: null, _demo: null, _mt: 0, _mload: null, _mretry: false, _mwatch: null,
   _vis: null, _ro: null, _dlg: false, _pend: null,
   _snap: null, _dT: null, _saveBtn: null, _backBtn: null, _lay: null, _lv: null,
-  _pagesEl: null, _px: 0, _pv: 0, _vw: 0, _sl: -1,
-  _ctl: new Map(), _seg: new Map(), _pages: [],
+  _track: null, _vw: 0, _px: 0, _tcss: '',
+  _ctl: new Map(), _pages: [],
   _tip: null,
-  _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, brake: 0,
+  _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, mode: 'idle', goV: 0,
           downT: 0, downX: 0, moved: false, downIdx: 0, drag: false,
-          centers: [], segW: 0, pad: 8, halfW: 0, rect: null, lb: [], tabs: [],
-          pathAcc: 0, lastVib: 0, touchF: 0, _lastX: null, _css: '', _f: -1, _c: -1, _t: -99,
-          _hlI: -2, _gnd: [], _set: false },
+          centers: [], segW: 0, pad: 8, halfW: 0, rect: null,
+          lb: [], ib: [], tabs: [],
+          pathAcc: 0, lastVib: 0, touchF: 0, _lastX: null,
+          _css: '', _f: -1, _c: -1, _t: -99, _set: false },
 
   _snd(kind) { const id = SND[kind]; if (!id) return;
     const e = window.SoundsEngine; if (!e) return;
@@ -262,34 +275,22 @@ export const SettingsMenu = {
   _dirtyNow() { if (this._dT) { clearTimeout(this._dT); this._dT = null; }
     const d = !this._eq(); this.hasUnsavedChanges = d; this._saveBtn?.classList.toggle('show', d); },
 
-  // ---------- ЗЕЛЁНАЯ ЗОНА 1:1 ----------
-  _hl(c, x, halfVis) {
-    if (!c.lb || !c.lb.length) return;
-    let hit = -1, best = 0;
+  // ★ ЗЕЛЁНАЯ ЗОНА: точная проекция границ шайбы на КАЖДЫЙ элемент, без порогов ★
+  _hlAll(c, x, half) {
+    if (!c.lb) return;
     for (let i = 0; i < c.lb.length; i++) {
       const b = c.lb[i];
-      const ov = Math.min(x + halfVis, b.left + b.w) - Math.max(x - halfVis, b.left);
-      if (ov > best) { best = ov; hit = i; }
-    }
-    if (hit !== c._hlI) {
-      if (c._hlI >= 0 && c.lb[c._hlI]) { const e0 = c.lb[c._hlI].el;
-        e0.style.setProperty('--kl', '0px'); e0.style.setProperty('--kr', '0px');
-        e0._kl = e0._kr = -1; }
-      c._hlI = hit;
-    }
-    if (hit < 0) return;
-    const b = c.lb[hit];
-    const kl = clamp((x - halfVis) - b.left, 0, b.w);
-    const kr = clamp((x + halfVis) - b.left, 0, b.w);
-    if (Math.abs(kl - (b._kl ?? -1)) > .3 || Math.abs(kr - (b._kr ?? -1)) > .3) {
-      b.el.style.setProperty('--kl', kl.toFixed(1) + 'px');
-      b.el.style.setProperty('--kr', kr.toFixed(1) + 'px');
-      b._kl = kl; b._kr = kr;
+      const kl = clamp((x - half) - b.left, 0, b.w);
+      const kr = clamp((x + half) - b.left, 0, b.w);
+      const on = kr - kl > .4;
+      const K = on ? kl : 0, R = on ? kr : 0;
+      if (Math.abs(K - (b._kl ?? -1)) > .2 || Math.abs(R - (b._kr ?? -1)) > .2) {
+        b.el.style.setProperty('--kl', K.toFixed(1) + 'px');
+        b.el.style.setProperty('--kr', R.toFixed(1) + 'px');
+        b._kl = K; b._kr = R;
+      }
     }
   },
-  _hlClear(c) { if (c._hlI >= 0 && c.lb?.[c._hlI]) { const e0 = c.lb[c._hlI].el;
-    e0.style.setProperty('--kl', '0px'); e0.style.setProperty('--kr', '0px'); e0._kl = e0._kr = -1; }
-    c._hlI = -2; },
 
   // ---------- вход / выход ----------
   start() {
@@ -300,8 +301,8 @@ export const SettingsMenu = {
     this._on = true; this._leaving = false; this._lock = 0; this._dlg = false; this._mretry = false;
     this._vib = !!navigator.vibrate;
     this._rm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this._ctl.clear(); this._seg.clear(); this._pages = []; this._tip = null;
-    this._px = 0; this._pv = 0; this._sl = -1;
+    this._ctl.clear(); this._pages = []; this._tip = null;
+    this._px = 0; this._tcss = '';
     this._lv = { brightness: Settings.current.brightness, minBrightness: Settings.current.minBrightness };
     this._snap = Object.assign({}, Settings.current);
     this.hasUnsavedChanges = false;
@@ -309,7 +310,7 @@ export const SettingsMenu = {
     this.applyEngineVolumes(0);
     this._shell(box);
     this._lay = box.querySelector('.settings-layout');
-    this._pagesEl = box.querySelector('#pages');
+    this._track = box.querySelector('#track');
     this._saveBtn = box.querySelector('#btn-save');
     this._backBtn = box.querySelector('#btn-back');
 
@@ -327,7 +328,7 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: прозрачные шайбы, зелёный 1:1, плавный морф', ['start()']);
+    L('open', 'настройки: капсулы, зелёный 1:1, крейсер-движение', ['start()']);
   },
 
   async leave() {
@@ -353,7 +354,7 @@ export const SettingsMenu = {
     if (this._vis) { document.removeEventListener('visibilitychange', this._vis); this._vis = null; }
     if (this._dT) { clearTimeout(this._dT); this._dT = null; }
     if (this._mwatch) { clearInterval(this._mwatch); this._mwatch = null; }
-    this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null; this._pagesEl = null; },
+    this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null; this._track = null; },
 
   // ---------- музыка ----------
   _ensureBuf(e) { if (e.loadedBuffers[MUSIC_ID] || this._mload) return;
@@ -461,27 +462,36 @@ export const SettingsMenu = {
           <div class="top-title">Настройки</div>
           <button id="btn-save" class="g-btn primary save"><span class="g-face">Сохранить</span><span class="b-rip"></span></button>
         </header>
-        <div class="pages" id="pages"></div>
+        <div class="pages" id="pages"><div class="track" id="track"></div></div>
         <nav class="tabbar-wrap">
           <div class="tabbar" id="tabbar" role="tablist">
             ${TABS.map(t => `<button class="tab ${this.currentTab === t.id ? 'on' : ''}" role="tab"
               aria-selected="${this.currentTab === t.id}" tabindex="${this.currentTab === t.id ? 0 : -1}" data-cat="${esc(t.id)}">
-              <svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[t.icon]}</svg>
+              <span class="ico-w">${ICONS[t.icon].replace('<svg ', '<svg class="tab-ico base" ').replace('viewBox', 'viewBox')}${''}</span>
               <span class="tab-lbl hl-t">${esc(t.label)}</span></button>`).join('')}
             <div class="tabpill" id="tabpill" aria-hidden="true"><span class="rim"></span><span class="spec"></span></div>
           </div>
         </nav>
         <style>${this._css()}</style>
       </div>`;
+    // иконки: база + зелёная копия под маской
+    box.querySelectorAll('.ico-w').forEach(w => {
+      const svg = w.querySelector('svg');
+      svg.setAttribute('class', 'tab-ico base');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      const g = svg.cloneNode(true);
+      g.setAttribute('class', 'tab-ico gnd-ico');
+      g.setAttribute('aria-hidden', 'true');
+      w.appendChild(g);
+    });
 
-    const pages = box.querySelector('#pages');
+    const track = box.querySelector('#track');
     TABS.forEach((t, i) => {
       const p = document.createElement('div');
       p.className = 'page'; p.dataset.idx = i;
       this._fill(p, t.id);
-      pages.appendChild(p); this._pages.push(p);
+      track.appendChild(p); this._pages.push(p);
     });
-    pages.scrollLeft = 0;
 
     const backBtn = box.querySelector('#btn-back');
     const saveBtn = box.querySelector('#btn-save');
@@ -564,7 +574,7 @@ export const SettingsMenu = {
     el.addEventListener('touchmove', rd, { passive: true });
     el.addEventListener('touchend', () => { c.touchF = 0; }, { passive: true }); },
 
-  // ---------- МОРФ-МЕНЮ: плавный обратный морф ----------
+  // ---------- МОРФ-МЕНЮ ----------
   _menu({ title = '', text = '', items = [], anchor = null }) {
     if (this._dlg) return Promise.resolve(null);
     this._dlg = true; this._buzz(10);
@@ -593,8 +603,7 @@ export const SettingsMenu = {
 
       const inner = pn.firstElementChild;
       const btns = [...pn.querySelectorAll('.mn-b')];
-      pn.style.transform = T0; pn.style.opacity = '.85';
-      pn.style.borderRadius = '999px';
+      pn.style.transform = T0; pn.style.opacity = '.85'; pn.style.borderRadius = '999px';
       inner.style.opacity = '0';
       const anims = [];
       requestAnimationFrame(() => {
@@ -619,7 +628,6 @@ export const SettingsMenu = {
         if (snd) this._sndF(snd);
         ov.classList.remove('show'); ov.classList.add('out');
         pn.classList.remove('ready');
-        // ★ старт ОБРАТНОГО морфа = текущая поза (без скачка) ★
         const cur = getComputedStyle(pn).transform;
         anims.forEach(a => { try { a.cancel(); } catch (e) {} });
         pn.style.transition = 'none';
@@ -630,9 +638,7 @@ export const SettingsMenu = {
         inner.style.transition = 'opacity .12s'; inner.style.opacity = '0';
         if (anchorHidden && anchor.isConnected) anchor.style.visibility = '';
         pn.style.transition = 'transform .34s cubic-bezier(.32,.72,0,1),opacity .34s ease,border-radius .34s';
-        pn.style.transform = T0;
-        pn.style.opacity = '0';
-        pn.style.borderRadius = '999px';
+        pn.style.transform = T0; pn.style.opacity = '0'; pn.style.borderRadius = '999px';
         this._dlg = false;
         setTimeout(() => { ov.remove(); res(id); }, this._rm ? 110 : 350);
       };
@@ -652,7 +658,7 @@ export const SettingsMenu = {
     });
   },
 
-  // ---------- ОКНО (?) : капля в мембране ----------
+  // ---------- ОКНО (?) ----------
   _tipOpen(icon) {
     const text = icon.closest('[data-tooltip]')?.dataset.tooltip;
     if (!text) return;
@@ -667,22 +673,20 @@ export const SettingsMenu = {
 
     const ir = icon.getBoundingClientRect();
     const lr = lay.getBoundingClientRect();
-    const pw = Math.min(260, lr.width - 24);
-    pn.style.width = pw + 'px';
+    pn.style.width = Math.min(260, lr.width - 24) + 'px';
     pn.style.left = '0px'; pn.style.top = '0px';
     const pr0 = pn.getBoundingClientRect();
-    let left = clamp(ir.right - lr.left + 8, 8, lr.width - pr0.width - 8);
-    let top = clamp(ir.top - lr.top - 4, 8, lr.height - pr0.height - 8);
+    const left = clamp(ir.right - lr.left + 8, 8, lr.width - pr0.width - 8);
+    const top = clamp(ir.top - lr.top - 4, 8, lr.height - pr0.height - 8);
     pn.style.left = left + 'px'; pn.style.top = top + 'px';
 
-    const pcx = left + pr0.width / 2, pcy = top + pr0.height / 2;
-    const icx = ir.left - lr.left + ir.width / 2, icy = ir.top - lr.top + ir.height / 2;
-    const dx = icx - pcx, dy = icy - pcy;
+    const dx = (ir.left - lr.left + ir.width / 2) - (left + pr0.width / 2);
+    const dy = (ir.top - lr.top + ir.height / 2) - (top + pr0.height / 2);
     const sx = clamp(ir.width / pr0.width, .1, 1), sy = clamp(ir.height / pr0.height, .1, 1);
     const T0 = `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
 
     const st = { icon, pn, catch: catch_, ox: 0, oy: 0, vx: 0, vy: 0, tx: 0, ty: 0,
-                 down: false, px: 0, py: 0, moved: false, T0, closing: false, anims: [] };
+                 down: false, px: 0, py: 0, moved: false, T0, closing: false, anims: [], _z: false };
     this._tip = st;
 
     pn.style.transform = T0; pn.style.opacity = '.7'; pn.style.borderRadius = '50%';
@@ -709,33 +713,28 @@ export const SettingsMenu = {
       const ddx = e.clientX - st.px, ddy = e.clientY - st.py;
       if (!st.moved && Math.hypot(ddx, ddy) > 5) st.moved = true;
       if (!st.moved) return;
-      st.tx = st.ox + ddx * TIP_MEMB;      // мембрана: тянется с сопротивлением
+      st.tx = st.ox + ddx * TIP_MEMB;
       st.ty = st.oy + ddy * TIP_MEMB;
     }, { passive: true });
     const up = () => { if (!st.down) return; st.down = false; pn.classList.remove('grab');
       if (st.moved) this._tipClose(); };
     pn.addEventListener('pointerup', up);
     pn.addEventListener('pointercancel', up);
-
     L('tip-open', 'окно справки: ' + text.slice(0, 30), ['_tipOpen(icon)']);
   },
   _tipClose(instant) {
     const st = this._tip; if (!st || st.closing) return;
-    st.closing = true;
-    this._tip = null;
+    st.closing = true; this._tip = null;
     const pn = st.pn;
-    // ★ схлопываемся из ТЕКУЩЕЙ (возможно искажённой) позы ★
     const cur = getComputedStyle(pn).transform;
     st.anims.forEach(a => { try { a.cancel(); } catch (e) {} });
     pn.style.transition = 'none';
-    pn.style.transform = (cur && cur !== 'none') ? cur : (st._z ? pn.style.transform : 'none');
+    pn.style.transform = (cur && cur !== 'none') ? cur : 'none';
     void pn.offsetWidth;
     pn.querySelector('.tip-in').style.transition = 'opacity .1s';
     pn.querySelector('.tip-in').style.opacity = '0';
     pn.style.transition = 'transform .3s cubic-bezier(.4,0,.7,1),opacity .3s ease,border-radius .3s';
-    pn.style.transform = st.T0;
-    pn.style.opacity = '0';
-    pn.style.borderRadius = '50%';
+    pn.style.transform = st.T0; pn.style.opacity = '0'; pn.style.borderRadius = '50%';
     st.catch.remove();
     setTimeout(() => pn.remove(), instant ? 70 : 310);
   },
@@ -751,7 +750,7 @@ export const SettingsMenu = {
     }
     const sp = Math.hypot(st.vx, st.vy);
     const stretch = Math.min(sp / 2200, .22);
-    const grab = st.down ? .05 : 0;                     // squash захвата
+    const grab = st.down ? .05 : 0;
     const sk = clamp(-st.vx / 900, -7, 7);
     st.pn.style.transform =
       `translate(${st.ox.toFixed(2)}px,${st.oy.toFixed(2)}px) skewX(${sk.toFixed(2)}deg) ` +
@@ -761,19 +760,15 @@ export const SettingsMenu = {
 
   _tap(cat) { const i = TABS.findIndex(t => t.id === cat); if (i < 0) return;
     const tb = this._tab;
-    if (Math.abs(tb.v) > 40) tb.brake = performance.now() + BRAKE_MS;
-    tb.target = tb.centers[i]; tb._set = false;
+    go(tb, tb.centers[i]);
     this._commit(i); this._buzz(this._vib ? 8 : 6); },
   _commit(i) { const cat = TABS[i].id; if (cat === this.currentTab) return;
     this.currentTab = cat; this.activeCategory = cat;
     this._lay?.querySelectorAll('.tab').forEach(b => { const on = b.dataset.cat === cat;
       b.classList.toggle('on', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }); },
   _rebuild(i) { const p = this._pages[i]; if (!p) return;
-    const sc = this._pagesEl ? this._pagesEl.scrollLeft : 0;
     p.innerHTML = ''; this._fill(p, TABS[i].id);
-    this._ctl.forEach((c, el) => { if (!el.isConnected) this._ctl.delete(el); });
-    this._seg.forEach((c, el) => { if (!el.isConnected) this._seg.delete(el); });
-    if (this._pagesEl) this._pagesEl.scrollLeft = sc; },
+    this._ctl.forEach((c, el) => { if (!el.isConnected) this._ctl.delete(el); }); },
   _fill(p, cat) { p.setAttribute('role', 'tabpanel');
     if (cat === 'audio') this._pAudio(p);
     else if (cat === 'brightness') this._pBright(p);
@@ -784,150 +779,161 @@ export const SettingsMenu = {
     return `<div class="row-head"><span class="row-title">${esc(label)}</span>
       <span class="row-right">${valId ? `<b id="val-${esc(valId)}">${esc(val)}</b>` : ''}${tip ? '<span class="tip-icon">?</span>' : ''}</span></div>`;
   },
-  _slider(id, label, min, max, val, tip) {
+  // LINE: только громкость — рельс + шайба, БЕЗ заливки
+  _lineHTML(id, label, min, max, val, tip) {
     return `<section class="card" ${tip ? `data-tooltip="${esc(TIPS[tip])}"` : ''}>
       ${this._head(label, id, val, tip)}
-      <div class="line" id="set-${esc(id)}" data-key="${esc(id)}" data-cont="1" data-min="${min}" data-max="${max}" data-val="${esc(val)}" tabindex="0">
-        <span class="rail"></span><span class="fill"></span>
-        <span class="knob"><span class="rim"></span><span class="spec"></span><span class="ripple"></span></span>
+      <div class="line" id="set-${esc(id)}" data-key="${esc(id)}" data-kind="line"
+           data-min="${min}" data-max="${max}" data-val="${esc(val)}" tabindex="0">
+        <span class="rail"></span>
+        <span class="knob kl"><span class="rim"></span><span class="spec"></span><span class="ripple"></span></span>
       </div></section>`;
   },
-  _ticks(id, label, opts, cur, tip) {
+  // CAP: шайба ВНУТРИ капсулы-фона, без заливки, зелёный под шайбой
+  _capHTML(id, label, opts, cur, tip, scale) {
     const idx = Math.max(0, opts.findIndex(o => o[0] === cur)), n = opts.length;
     return `<section class="card" ${tip ? `data-tooltip="${esc(TIPS[tip])}"` : ''}>
-      ${this._head(label, null, null, tip)}
-      <div class="line ticks" id="set-${esc(id)}" data-key="${esc(id)}" data-idx="${idx}" tabindex="0">
-        <span class="rail"></span><span class="fill"></span>
-        ${opts.map(([v, t], i) => `<button type="button" class="tick ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${esc(v)}"
-          style="--t:${n > 1 ? i / (n - 1) : .5}" role="radio" aria-checked="${i === idx}">
-          <span class="tick-lbl hl-t">${esc(t)}</span><span class="tick-dot"></span></button>`).join('')}
-        <span class="knob"><span class="rim"></span><span class="spec"></span><span class="ripple"></span></span>
-      </div></section>`;
-  },
-  _segment(id, label, opts, cur, tip) {
-    const idx = Math.max(0, opts.findIndex(o => o[0] === cur)), n = opts.length;
-    return `<section class="card" ${tip ? `data-tooltip="${esc(TIPS[tip])}"` : ''}>
-      ${this._head(label, null, null, tip)}
-      <div class="seg" id="seg-${esc(id)}" data-key="${esc(id)}" data-idx="${idx}" role="radiogroup" tabindex="0">
-        <span class="seg-thumb" aria-hidden="true"><span class="rim"></span><span class="spec"></span></span>
-        ${opts.map(([v, t], i) => `<button type="button" class="seg-item hl-t ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${esc(v)}"
-          role="radio" aria-checked="${i === idx}">${esc(t)}</button>`).join('')}
+      ${this._head(label, scale ? id : null, scale ? cur : null, tip)}
+      <div class="cap" id="set-${esc(id)}" data-key="${esc(id)}" data-kind="cap"
+           data-idx="${idx}" ${scale ? `data-cont="1" data-min="${opts[0][0]}" data-max="${opts[n - 1][0]}" data-val="${cur}"` : ''} tabindex="0">
+        <span class="cap-bg"></span>
+        ${opts.map(([v, t], i) => `<button type="button" class="opt hl-t ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${esc(v)}"
+          style="--t:${n > 1 ? i / (n - 1) : .5}" role="radio" aria-checked="${i === idx}">${esc(t)}</button>`).join('')}
+        <span class="knob kc"><span class="rim"></span><span class="spec"></span><span class="ripple"></span></span>
       </div></section>`;
   },
   _recBtn() { return `<div class="rec-wrap"><button id="btn-rec" class="g-btn ghost recbtn"><span class="g-face">Рекомендуемые настройки</span><span class="b-rip"></span></button></div>`; },
 
-  _bindLine(page, id, key, o = {}) {
-    const line = page.querySelector('#set-' + id); if (!line) return;
-    const ticks = [...line.querySelectorAll('.tick')], n = ticks.length;
-    const cont = line.dataset.cont === '1';
+  // ---------- привязка контрола ----------
+  _bind(page, id, key, o = {}) {
+    const el = page.querySelector('#set-' + id); if (!el) return;
+    const kind = el.dataset.kind;
+    const opts = [...el.querySelectorAll('.opt')], n = opts.length;
+    const cont = kind === 'line' || el.dataset.cont === '1';
+    const discrete = kind === 'cap' && el.dataset.cont !== '1';
     const lab = page.querySelector('#val-' + id);
-    const pg = line.closest('.page');
-    const cy = cont ? CY_SL : CY_TK;
-    const c = { el: line, n, cont, key, lab, ticks, cy, pageIdx: pg ? +pg.dataset.idx : -1,
-      knob: line.querySelector('.knob'), fill: line.querySelector('.fill'),
-      cMin: cont ? +line.dataset.min : 0, cMax: cont ? +line.dataset.max : 150,
-      idx: +line.dataset.idx || 0, lb: [],
-      x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, brake: 0,
-      kw: KN_W, kwV: 0, kwT: KN_W, kwW: KN_W,
-      over: 0, comp: 0, side: 0, drag: false, grab: false, moved: false,
-      downT: 0, downX: 0, lastTick: -1, pathAcc: 0, lastVib: 0, touchF: 0, touched: false, _wv: false,
+    const pg = el.closest('.page');
+    const cy = kind === 'line' ? LINE_CY : CAP_CY;
+    const kh = kind === 'line' ? KN_HL : KN_HC;
+    const c = { el, kind, n, cont, discrete, key, lab, opts, cy, kh, pageIdx: pg ? +pg.dataset.idx : -1,
+      knob: el.querySelector('.knob'), lb: [],
+      cMin: cont ? +el.dataset.min : 0, cMax: cont ? +el.dataset.max : 150,
+      idx: +el.dataset.idx || 0,
+      x: 0, v: 0, target: 0, vS: 0, mode: 'idle', goV: 0,
+      f: 0, fS: 0, hold: 0, over: 0, comp: 0, side: 0,
+      drag: false, grab: false, moved: false, downT: 0, downX: 0, lastOpt: -1,
+      kw: KN_W, kwV: 0, kwT: KN_W,
+      pathAcc: 0, lastVib: 0, touchF: 0, touched: false, _wv: false,
       startV: null, changed: false, lastV: null, _set: false,
       min: 0, max: 0, pos: [], rectL: 0, measured: false,
-      _css: '', _fw: -1, _f: -1, _c: -1, _w: -1, _t: -99, _hlI: -2,
+      _css: '', _f: -1, _c: -1, _w: -1, _t: -99,
       onLive: o.onLive, onRelease: o.onRelease };
-    this._ctl.set(line, c);
+    this._ctl.set(el, c);
     c.valAt = x => Math.round(c.cMin + (clamp(x, c.min, c.max) - c.min) / ((c.max - c.min) || 1) * (c.cMax - c.cMin));
-    c.measureLb = () => { const r = line.getBoundingClientRect();
-      c.lb = ticks.map(t => { const el = t.querySelector('.tick-lbl'); const b = el.getBoundingClientRect();
-        return { el, left: b.left - r.left, w: b.width }; }); };
-    c.measure = () => { const r = line.getBoundingClientRect();
-      c.rectL = r.left; c.min = PAD; c.max = Math.max(c.min + 10, r.width - PAD);
-      if (!cont) c.pos = ticks.map((_, i) => c.min + (c.max - c.min) * (n > 1 ? i / (n - 1) : .5));
-      if (!c.measured) { if (cont) { const v0 = +line.dataset.val || c.cMin; c.lastV = v0;
+    c.measureLb = () => { const r = el.getBoundingClientRect();
+      c.lb = opts.map(t => { const b = t.getBoundingClientRect();
+        return { el: t, left: b.left - r.left, w: b.width }; }); };
+    c.measure = () => { const r = el.getBoundingClientRect();
+      c.rectL = r.left;
+      const pad = kind === 'line' ? 26 : 8;
+      c.min = pad + (kind === 'line' ? 0 : 0);
+      c.max = Math.max(c.min + 10, r.width - pad);
+      if (kind === 'cap') { c.min = 8 + c.kwBase() / 2 - 8; c.max = r.width - 8 - c.kwBase() / 2 + 8; c.min = 8; c.max = r.width - 8; }
+      if (n > 1 || discrete) c.pos = opts.map((_, i) => c.min + (c.max - c.min) * (n > 1 ? i / (n - 1) : .5));
+      if (kind === 'cap' && cont) c.pos = opts.map((_, i) => c.min + (c.max - c.min) * (n > 1 ? i / (n - 1) : .5));
+      if (!c.measured) {
+        if (discrete) c.x = c.target = c.pos[c.idx];
+        else { const v0 = +el.dataset.val || c.cMin; c.lastV = v0;
           c.x = c.target = c.min + (c.max - c.min) * ((v0 - c.cMin) / ((c.cMax - c.cMin) || 1));
-          if (lab) lab.textContent = v0; } else c.x = c.target = c.pos[c.idx];
-        c.measured = true; c.measureLb(); }
+          if (lab) lab.textContent = v0; }
+        c.measured = true; c.measureLb();
+      }
       c._set = false; };
-    c.measure(); this._tf(line, c);
+    c.kwBase = () => KN_W;
+    c.measure(); this._tf(el, c);
 
-    line.addEventListener('pointerdown', e => {
+    el.addEventListener('pointerdown', e => {
       if (!this._on) return; this._retryMusic();
-      try { line.setPointerCapture(e.pointerId); } catch (x) {}
+      try { el.setPointerCapture(e.pointerId); } catch (x) {}
       c.measure();
       const x = e.clientX - c.rectL;
       c.touched = true; c._set = false; c.downT = performance.now(); c.downX = x; c.moved = false; c.changed = false;
       c.f = this._force(e, c); c.startV = cont ? c.lastV : c.idx;
-      c.grab = Math.abs(x - c.x) < c.kwW / 2 + 10;
-      if (Math.abs(c.v) > 40) c.brake = performance.now() + BRAKE_MS;
-      if (c.knob) { c.knob.style.setProperty('--rx', clamp(x - c.x + c.kwW / 2, 0, c.kwW) + 'px');
+      c.grab = Math.abs(x - c.x) < c.kw / 2 + 12;
+      c.mode = 'drag';
+      if (c.knob) { c.knob.style.setProperty('--rx', clamp(x - c.x + c.kw / 2, 0, c.kw) + 'px');
         c.knob.classList.remove('rip'); void c.knob.offsetWidth; c.knob.classList.add('rip'); }
       this._buzz(this._vib ? Math.round(4 + c.f * 8) : 5, c.knob);
-      if (!c.grab) { if (cont) { c.target = clamp(x, c.min, c.max); c.over = 0; this._live(c); }
+      if (!c.grab) {
+        if (cont) { c.target = clamp(x, c.min, c.max); c.over = 0; this._live(c); }
         else { const i = clamp(Math.round((x - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
-          c.target = c.pos[i]; this._setTick(c, i); } }
+          go(c, c.pos[i]); this._setOpt(c, i); }
+      } else c.target = c.x;
     });
-    line.addEventListener('pointermove', e => {
+    el.addEventListener('pointermove', e => {
       if (!c.downT) return;
       const x = e.clientX - c.rectL;
       c.f = this._force(e, c);
       if (!c.moved && Math.abs(x - c.downX) > 4) c.moved = true;
       if (!c.moved || !c.grab) return;
-      c.drag = true; c.brake = 0; c._set = false;
+      c.drag = true; c._set = false;
       if (x < c.min) { c.over = c.min - x; c.side = -1; c.target = c.min - fwp(fp(c.over)); }
       else if (x > c.max) { c.over = x - c.max; c.side = 1; c.target = c.max + fwp(fp(c.over)); }
       else { c.over = 0; c.side = 0; c.target = x; }
       if (cont) this._live(c);
       else { const i = clamp(Math.round((clamp(x, c.min, c.max) - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
-        if (c.lastTick === -1) c.lastTick = i;
-        if (i !== c.lastTick) { c.lastTick = i; this._buzz(4); } }
+        if (c.lastOpt === -1) c.lastOpt = i;
+        if (i !== c.lastOpt) { c.lastOpt = i; this._buzz(4); } }
     }, { passive: true });
     const up = e => { if (!c.downT) return;
       const wasDrag = c.moved && c.grab;
-      c.downT = 0; c.drag = false; c.lastTick = -1; c.f = 0; c.over = 0; c.side = 0; c._set = false;
-      try { line.releasePointerCapture(e.pointerId); } catch (x) {}
-      c.target = clamp(c.target, c.min, c.max);
-      if (wasDrag && !cont) { const i = clamp(Math.round((clamp(c.x, c.min, c.max) - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
-        c.target = c.pos[i]; this._setTick(c, i); }
+      c.downT = 0; c.drag = false; c.lastOpt = -1; c.f = 0; c.over = 0; c.side = 0; c._set = false;
+      try { el.releasePointerCapture(e.pointerId); } catch (x) {}
+      if (wasDrag) {
+        if (cont) go(c, clamp(c.x, c.min, c.max));
+        else { const i = clamp(Math.round((clamp(c.x, c.min, c.max) - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
+          go(c, c.pos[i]); this._setOpt(c, i); }
+      } else if (!c.grab) { /* target уже поставлен в down */ }
       this._release(c); };
-    line.addEventListener('pointerup', up); line.addEventListener('pointercancel', up);
-    ticks.forEach((b, i) => { b.onclick = e => { e.stopPropagation();
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    opts.forEach((b, i) => { b.onclick = e => { e.stopPropagation();
       c.touched = true; c._set = false;
-      if (Math.abs(c.v) > 40) c.brake = performance.now() + BRAKE_MS;
-      c.target = c.pos[i]; c.over = 0;
+      go(c, c.pos[i]);
       if (c.knob) { c.knob.classList.remove('rip'); void c.knob.offsetWidth; c.knob.classList.add('rip'); }
-      this._setTick(c, i); this._release(c); }; });
-    line.addEventListener('keydown', e => { const st = e.shiftKey ? 10 : 1; let ok = true; c.touched = true; c._set = false;
+      this._setOpt(c, i); this._release(c); }; });
+    el.addEventListener('keydown', e => { const st = e.shiftKey ? 10 : 1; let ok = true; c.touched = true; c._set = false;
       if (cont) { const px = (c.max - c.min) / ((c.cMax - c.cMin) || 1) * st;
-        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') c.target = clamp(c.target + px, c.min, c.max);
-        else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') c.target = clamp(c.target - px, c.min, c.max);
+        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') go(c, clamp(c.target + px, c.min, c.max));
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') go(c, clamp(c.target - px, c.min, c.max));
         else ok = false;
         if (ok) { c.changed = true; this._live(c); this._release(c); } }
       else { let i = c.idx;
         if (e.key === 'ArrowRight' || e.key === 'ArrowUp') i = clamp(i + 1, 0, n - 1);
         else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') i = clamp(i - 1, 0, n - 1);
         else ok = false;
-        if (ok) { c.target = c.pos[i]; this._setTick(c, i); this._release(c); } }
+        if (ok) { go(c, c.pos[i]); this._setOpt(c, i); this._release(c); } }
       if (ok) e.preventDefault(); });
     this._draw(c, true);
   },
   _live(c) { const v = c.valAt(c.target); if (v === c.lastV) return;
     c.lastV = v; if (c.lab) c.lab.textContent = v;
     if (c.touched) { if (v !== c.startV) c.changed = true; c.onLive?.(v); this._dirty(); } },
-  _setTick(c, i) { if (!c.ticks[i]) return;
+  _setOpt(c, i) { if (!c.opts[i]) return;
     for (let j = 0; j < c.n; j++) { const on = j === i;
-      c.ticks[j].classList.toggle('on', on); c.ticks[j].setAttribute('aria-checked', on); }
+      c.opts[j].classList.toggle('on', on); c.opts[j].setAttribute('aria-checked', on); }
     if (c.idx !== i) { c.idx = i; c.changed = true; } },
   _release(c) {
-    if (c.cont) this._hlClear(c);                 // ★ зона не остаётся ★
-    if (c.key === 'audioMode') { const val = c.ticks[c.idx]?.dataset.val; if (!val) return;
+    if (c.key === 'audioMode') { const val = c.opts[c.idx]?.dataset.val; if (!val) return;
       this._demoMode(val); this._buzz(this._vib ? [10, 26, 12] : 10, c.knob);
       if (Settings.current[c.key] !== val) { Settings.set(c.key, val); this._audioMode(); this._dirtyNow(); }
       c.changed = false; return; }
     if (!c.changed) { this._dirty(); return; }
-    if (c.cont) { const v = c.valAt(c.target); c.lastV = v;
+    if (c.cont && !c.discrete) { const v = c.valAt(c.target); c.lastV = v;
       if (Settings.current[c.key] !== v) Settings.set(c.key, v); }
-    else { const val = c.ticks[c.idx]?.dataset.val;
+    else if (c.discrete) { const val = c.opts[c.idx]?.dataset.val;
       if (val && Settings.current[c.key] !== val) { Settings.set(c.key, val); c.onRelease?.(val); } }
+    else { const v = c.valAt(c.target); c.lastV = v;
+      if (Settings.current[c.key] !== v) Settings.set(c.key, v); }
     this._dirtyNow();
     this._snd('select');
     this._buzz(this._vib ? [7, 20, 9] : 7, c.knob);
@@ -935,149 +941,62 @@ export const SettingsMenu = {
     c.changed = false;
   },
 
-  _bindSeg(page, id, key, o = {}) {
-    const seg = page.querySelector('#seg-' + id); if (!seg) return;
-    const items = [...seg.querySelectorAll('.seg-item')], n = items.length;
-    const pg = seg.closest('.page');
-    const c = { el: seg, n, key, items, pageIdx: pg ? +pg.dataset.idx : -1, lb: [],
-      thumb: seg.querySelector('.seg-thumb'), idx: +seg.dataset.idx || 0,
-      x: 0, v: 0, target: 0, vS: 0, y: 0, vy: 0, yT: 0,
-      f: 0, fS: 0, hold: 0, brake: 0, comp: 0, over: 0, side: 0,
-      drag: false, moved: false, downT: 0, downX: 0, downIdx: 0,
-      pathAcc: 0, lastVib: 0, touchF: 0, _wv: false, _set: false, _hlI: -2,
-      centers: [], segW: 0, w: 0, h: 0, rect: null, measured: false,
-      _css: '', _f: -1, _c: -1, _t: -99, onRelease: o.onRelease };
-    this._seg.set(seg, c);
-    c.measureLb = () => { const r = seg.getBoundingClientRect();
-      c.lb = items.map(el => { const b = el.getBoundingClientRect();
-        return { el, left: b.left - r.left, w: b.width }; }); };
-    c.measure = () => { const r = seg.getBoundingClientRect();
-      c.rect = r; c.w = r.width / n - 6; c.h = r.height - 6; c.segW = r.width / n;
-      c.centers = items.map((_, i) => c.segW * (i + .5));
-      if (c.thumb) { c.thumb.style.width = c.w + 'px'; c.thumb.style.height = c.h + 'px'; }
-      if (!c.measured) { c.x = c.target = c.centers[c.idx]; c.measured = true; c.measureLb(); }
-      c._set = false; };
-    c.measure(); this._tf(seg, c);
-    seg.addEventListener('pointerdown', e => { if (!this._on) return; this._retryMusic();
-      try { seg.setPointerCapture(e.pointerId); } catch (x) {}
-      c.measure();
-      const x = e.clientX - c.rect.left;
-      c.downT = performance.now(); c.downX = x; c.moved = false; c.drag = false; c._set = false;
-      c.downIdx = clamp(Math.floor(x / c.segW), 0, n - 1);
-      c.f = this._force(e, c);
-      if (Math.abs(c.v) > 40) c.brake = performance.now() + BRAKE_MS;
-      c.target = c.centers[c.downIdx];
-      this._buzz(this._vib ? 6 : 5, c.thumb); });
-    seg.addEventListener('pointermove', e => { if (!c.downT || !c.rect) return;
-      const x = e.clientX - c.rect.left, y = e.clientY - c.rect.top - c.rect.height / 2;
-      c.f = this._force(e, c);
-      if (!c.moved && Math.abs(x - c.downX) > 6) c.moved = true;
-      if (!c.moved) return;
-      c.drag = true; c.brake = 0; c._set = false;
-      const a = c.centers[0], b = c.centers[n - 1];
-      if (x < a) { c.over = a - x; c.side = -1; c.target = a - fwp(fp(c.over)); }
-      else if (x > b) { c.over = x - b; c.side = 1; c.target = b + fwp(fp(c.over)); }
-      else { c.over = 0; c.side = 0; c.target = x; }
-      c.yT = clamp(y * .12, -SY, SY);
-      const i = clamp(Math.floor(clamp(x, 0, c.rect.width - 1) / c.segW), 0, n - 1);
-      if (i !== c.idx) { this._setSeg(c, i); this._buzz(4); } }, { passive: true });
-    const up = e => { if (!c.downT) return;
-      const wasDrag = c.moved, di = c.downIdx;
-      c.downT = 0; c.drag = false; c.f = 0; c.over = 0; c.yT = 0; c.side = 0; c._set = false;
-      try { seg.releasePointerCapture(e.pointerId); } catch (x) {}
-      const i = wasDrag ? clamp(Math.round(clamp(c.x, c.centers[0], c.centers[n - 1]) / c.segW - .5), 0, n - 1) : di;
-      c.target = c.centers[i]; this._setSeg(c, i); this._segRelease(c); };
-    seg.addEventListener('pointerup', up); seg.addEventListener('pointercancel', up);
-    items.forEach((b, i) => { b.onclick = e => { e.stopPropagation();
-      if (Math.abs(c.v) > 40) c.brake = performance.now() + BRAKE_MS;
-      c.target = c.centers[i]; c._set = false; this._setSeg(c, i); this._segRelease(c); }; });
-    seg.addEventListener('keydown', e => { let i = c.idx, ok = true;
-      if (e.key === 'ArrowRight') i = clamp(i + 1, 0, n - 1);
-      else if (e.key === 'ArrowLeft') i = clamp(i - 1, 0, n - 1); else ok = false;
-      if (ok) { e.preventDefault(); c.target = c.centers[i]; c._set = false; this._setSeg(c, i); this._segRelease(c); } });
-    this._drawSeg(c, true);
-  },
-  _setSeg(c, i) { for (let j = 0; j < c.n; j++) { const on = j === i;
-      c.items[j].classList.toggle('on', on); c.items[j].setAttribute('aria-checked', on); } c.idx = i; },
-  _segRelease(c) { const val = c.items[c.idx]?.dataset.val; if (!val) return;
-    if (c.key === 'audioMode') this._demoMode(val);
-    this._buzz(this._vib ? [8, 22, 10] : 8, c.thumb);
-    if (Settings.current[c.key] !== val) {
-      Settings.set(c.key, val);
-      if (c.key === 'audioMode') this._audioMode();
-      c.onRelease?.(val); this._dirtyNow();
-      this._snd('select');
-      L('segment', c.key + ' = ' + val, ['_segRelease()']); } },
-
   // ---------- тик ----------
   _tick(dt, now) {
     if (!this._on) { Ticker.stop(); return; }
     this._tipTick(dt);
     const act = TABS.findIndex(t => t.id === this.currentTab);
+
     this._ctl.forEach(c => {
       if (!c.el.isConnected || c.pageIdx !== act) return;
       if (!c.measured) c.measure();
       if (c._set) return;
-      const brk = !c.drag && now < c.brake, s = c.drag ? SPR_D : SPR;
-      const [nx, nv] = spr(c.x, c.v, brk ? c.x : c.target, brk ? 86 : s.k, brk ? BRAKE_C : s.c, dt);
-      c.x = nx; c.v = nv; c.vS = sm(c.vS, c.v, dt, VSM);
+
+      if (c.mode === 'drag') {
+        const [nx, nv] = spr(c.x, c.v, c.target, DRAG_K, DRAG_C, dt);
+        c.x = nx; c.v = nv;
+      } else if (c.mode === 'go') cruise(c, dt);
+      else c.v = 0;
+
+      c.vS = sm(c.vS, c.v, dt, VSM);
       const p = fp(c.over);
-      c.comp = sm(c.comp, fc(p), dt, C_SM); c.fS = sm(c.fS, c.f, dt, F_SM);
+      c.comp = sm(c.comp, fc(p), dt, C_SM);
+      c.fS = sm(c.fS, c.f, dt, F_SM);
       c.hold = sm(c.hold, c.downT ? 1 : 0, dt, 13);
       c.x = clamp(c.x, c.min - W_PUSH, c.max + W_PUSH);
-      if (!c.cont && c.n) {
+
+      // ширина под ближайшую подпись
+      if (c.n) {
         const fi = clamp(Math.round((clamp(c.x, c.min, c.max) - c.min) / ((c.max - c.min) / (c.n - 1 || 1))), 0, c.n - 1);
-        const dist = Math.abs(c.pos[fi] - c.x);
-        const g = clamp(1 - dist / 70, 0, 1);
-        c.kwT = KN_W + Math.max(0, (c.lb[fi]?.w ?? 0) + LBL_PAD - KN_W) * g * g;
+        const dist = Math.abs((c.pos[fi] ?? c.x) - c.x);
+        const g = clamp(1 - dist / 60, 0, 1);
+        c.kwT = KN_W + Math.max(0, (c.lb[fi]?.w ?? 0) + LBL_FIT - KN_W) * g * g;
       } else c.kwT = KN_W;
-      const [wx, wv] = spr(c.kw, c.kwV, c.kwT, SPR_W.k, SPR_W.c, dt);
+      const [wx, wv] = spr(c.kw, c.kwV, c.kwT, 320, 36, dt);
       c.kw = wx; c.kwV = wv;
+
       this._hapt(c, dt); this._draw(c);
-      if (!c.downT && Math.abs(c.v) < .02 && Math.abs(c.x - c.target) < .02 &&
-          Math.abs(c.kw - c.kwT) < .2 && c.comp < .002 && c.fS < .002) {
-        c.v = 0; c.vS = 0; c.comp = 0; c.fS = 0; c.hold = 0;
+
+      if (c.mode === 'idle' && !c.downT && Math.abs(c.v) < .02 && Math.abs(c.kw - c.kwT) < .2 &&
+          c.comp < .002 && c.fS < .002) {
+        c.comp = 0; c.fS = 0; c.hold = 0;
         this._draw(c, true); c._set = true; }
     });
-    this._seg.forEach(c => {
-      if (!c.el.isConnected || c.pageIdx !== act) return;
-      if (!c.measured) c.measure();
-      if (c._set) return;
-      const brk = !c.drag && now < c.brake;
-      const ad = adapt(TK_K, 1, c.target - c.x, TK_REF, .35);
-      const [nx, nv] = spr(c.x, c.v, brk ? c.x : c.target, brk ? 90 : (c.drag ? SPR_D.k : ad.k),
-        brk ? BRAKE_C : (c.drag ? SPR_D.c : ad.c), dt);
-      c.x = nx; c.v = nv; c.vS = sm(c.vS, c.v, dt, VSM);
-      if (!c.drag && c.y) { const t = Math.min(1, Math.abs(c.y) / SY); c.vy += -Math.sign(c.y) * t * t * TENS * dt; }
-      const [ny, nvy] = spr(c.y, c.vy, c.drag ? c.yT : 0, SPR.k, SPR.c, dt);
-      c.y = clamp(ny, -SY * 1.6, SY * 1.6); c.vy = nvy;
-      const p = fp(c.over);
-      c.comp = sm(c.comp, fc(p), dt, C_SM); c.fS = sm(c.fS, c.f, dt, F_SM);
-      c.hold = sm(c.hold, c.downT ? 1 : 0, dt, 13);
-      this._hapt(c, dt); this._drawSeg(c);
-      if (!c.downT && Math.abs(c.v) < .02 && Math.abs(c.x - c.target) < .02 && Math.abs(c.y) < .08 &&
-          c.comp < .002 && c.fS < .002) {
-        c.v = 0; c.vy = 0; c.y = 0; c.comp = 0; c.fS = 0; c.hold = 0;
-        this._drawSeg(c, true); c._set = true; }
-    });
+
     const tb = this._tab;
     if (tb.centers.length && !tb._set) {
-      const brk = !tb.drag && now < tb.brake;
-      const ad = adapt(TK_K, TK_Z, tb.target - tb.x, TK_REF, TK_BOOST);
-      const [nx, nv] = spr(tb.x, tb.v, brk ? tb.x : tb.target, brk ? 92 : (tb.drag ? SPR_D.k : ad.k),
-        brk ? BRAKE_C : (tb.drag ? SPR_D.c : ad.c), dt);
-      tb.x = nx; tb.v = nv; tb.vS = sm(tb.vS, tb.v, dt, VSM);
-      tb.fS = sm(tb.fS, tb.f, dt, F_SM); tb.hold = sm(tb.hold, tb.downT ? 1 : 0, dt, 13);
-      const raw = clamp((tb.x - tb.centers[0]) / tb.segW, 0, TABS.length - 1);
-      const pa = adapt(PG_K, 1, raw - this._px, 1.6, PG_BOOST);
-      const z = Math.max(PG_ZM, PG_Z0 - Math.min(Math.abs(tb.vS) / PG_VREF, PG_Z0 - PG_ZM));
-      const [px, pv] = sprZ(this._px, this._pv, raw, pa.k, 2 * z * Math.sqrt(pa.k), dt);
-      this._px = px; this._pv = pv;
+      if (tb.mode === 'drag') {
+        const [nx, nv] = spr(tb.x, tb.v, tb.target, DRAG_K, DRAG_C, dt);
+        tb.x = nx; tb.v = nv;
+      } else if (tb.mode === 'go') cruise(tb, dt);
+      else tb.v = 0;
+      tb.vS = sm(tb.vS, tb.v, dt, VSM);
+      tb.fS = sm(tb.fS, tb.f, dt, F_SM);
+      tb.hold = sm(tb.hold, tb.downT ? 1 : 0, dt, 13);
+      tb.x = clamp(tb.x, tb.centers[0] - W_PUSH, tb.centers[TABS.length - 1] + W_PUSH);
       this._drawTab();
-      const settled = !tb.downT && Math.abs(tb.v) < .02 && Math.abs(tb.x - tb.target) < .02 &&
-        Math.abs(this._pv) < .004 && Math.abs(this._px - raw) < .002 && tb.fS < .002 && tb.hold < .002;
-      if (settled) { tb.v = 0; tb.vS = 0; tb.fS = 0; tb.hold = 0;
-        this._px = Math.round(this._px); this._pv = 0;
+      if (tb.mode === 'idle' && !tb.downT && Math.abs(tb.v) < .02 && tb.fS < .002 && tb.hold < .002) {
+        tb.fS = 0; tb.hold = 0;
         this._drawTab(true); tb._set = true; }
     }
   },
@@ -1085,11 +1004,11 @@ export const SettingsMenu = {
   _draw(c, force) {
     const k = c.knob; if (!k) return;
     const sp = Math.abs(c.vS), st = this._rm ? 0 : Math.min(sp / ST_DIV, ST_MAX);
-    const grow = 1 + (GROW - 1) * c.hold;
-    let sx = (1 + st) * (1 - c.comp) * grow;
-    let sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * (1 + c.comp * .76) * grow;
-    const d = c.fS * DEP; sx *= (1 - d * .24); sy *= (1 - d * .8);
-    const sk = this._rm ? 0 : clamp(-c.vS / 1050, -SKEW, SKEW);
+    const press = 1 - PRESS_SHRINK * c.hold;                 // ★ нажатие = сжатие ★
+    let sx = (1 + st) * (1 - c.comp) * press;
+    let sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * (1 + c.comp * .7) * (1 - PRESS_SHRINK * .5 * c.hold);
+    const d = c.fS * DEP; sx *= (1 - d * .2); sy *= (1 - d * .7);
+    const sk = this._rm ? 0 : clamp(-c.vS / 1100, -SKEW, SKEW);
     const css = `translate3d(${c.x.toFixed(2)}px,${c.cy}px,0) translate(-50%,-50%) skewX(${sk.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
     if (force || css !== c._css) { k.style.transform = css; c._css = css; }
     const wpx = Math.round(c.kw);
@@ -1102,58 +1021,34 @@ export const SettingsMenu = {
       k.style.setProperty('--compdir', c.side || 1); c._c = c.comp; }
     const tilt = this._rm ? 0 : clamp(-c.vS * .05, -5, 5);
     if (force || Math.abs(c._t - tilt) > .1) { k.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); c._t = tilt; }
-    const w = Math.max(0, clamp(c.x, c.min, c.max) - c.min);
-    if (c.fill && (force || Math.abs(w - c._fw) > .6)) { c.fill.style.width = w.toFixed(1) + 'px'; c._fw = w; }
-    if (!c.cont) this._hl(c, c.x, (c.kw * sx) / 2);      // ★ 1:1 с видимой шайбой ★
-    if (c.cont && c.drag) { const v = c.valAt(c.x);
+    // ★ зелёный 1:1 с видимой шайбой, каждый кадр, без порогов ★
+    if (c.n) this._hlAll(c, c.x, (c.kw * sx) / 2);
+    if (c.cont && c.mode === 'drag') { const v = c.valAt(c.x);
       if (v !== c.lastV) { c.lastV = v; if (c.lab) c.lab.textContent = v;
         if (c.touched) { if (v !== c.startV) c.changed = true; c.onLive?.(v); } } }
   },
-  _drawSeg(c, force) {
-    const t = c.thumb; if (!t) return;
-    const sp = Math.abs(c.vS), st = this._rm ? 0 : Math.min(sp / ST_DIV, ST_MAX * .8);
-    let sx = (1 + st) * (1 - c.comp), sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * (1 + c.comp * .7);
-    sx *= (1 - c.fS * DEP * .2); sy *= (1 - c.fS * DEP * .7);
-    const wy = Math.min(1, Math.max(0, Math.abs(c.y) - SY) / SY);
-    sy *= (1 - wy * .14); sx *= (1 + wy * .08);
-    const sk = this._rm ? 0 : clamp(-c.vS / 1200, -SKEW * .6, SKEW * .6);
-    const css = `translate3d(${c.x.toFixed(2)}px,${c.y.toFixed(2)}px,0) translate(-50%,-50%) skewX(${sk.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
-    if (force || css !== c._css) { t.style.transform = css; c._css = css; }
-    if (force || Math.abs(c._f - c.fS) > .02) { t.style.setProperty('--depth', c.fS.toFixed(3)); c._f = c.fS; }
-    if (force || Math.abs(c._c - c.comp) > .015) {
-      t.style.setProperty('--comp', c.comp.toFixed(3));
-      t.style.setProperty('--compdir', c.side || 1); c._c = c.comp; }
-    const tilt = this._rm ? 0 : clamp(-c.vS * .05, -5, 5);
-    if (force || Math.abs(c._t - tilt) > .1) { t.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); c._t = tilt; }
-    this._hl(c, c.x, (c.w * sx) / 2);
-  },
 
   _initTab() { const bar = document.getElementById('tabbar'); if (!bar) return;
-    this._vw = this._pagesEl?.clientWidth || innerWidth;
+    this._vw = document.getElementById('pages')?.clientWidth || innerWidth;
     this._measureTab();
     const i = TABS.findIndex(t => t.id === this.currentTab);
     this._tab.x = this._tab.target = this._tab.centers[i];
-    this._px = i; this._pv = 0;
-    if (this._pagesEl) this._pagesEl.scrollLeft = i * this._vw;
-    this._sl = Math.round(this._pagesEl?.scrollLeft ?? 0);
+    this._tab.mode = 'idle';
+    this._px = i;
     this._drawTab(true);
     const onR = () => { this._tab.rect = null;
-      this._vw = this._pagesEl?.clientWidth || innerWidth;
+      this._vw = document.getElementById('pages')?.clientWidth || innerWidth;
       this._measureTab();
       const j = TABS.findIndex(t => t.id === this.currentTab);
       this._tab.x = this._tab.target = this._tab.centers[j];
-      this._tab.v = 0; this._tab._css = ''; this._tab._set = false;
-      this._px = j; this._pv = 0;
-      if (this._pagesEl) this._pagesEl.scrollLeft = j * this._vw;
+      this._tab.v = 0; this._tab._css = ''; this._tab._set = false; this._tab.mode = 'idle';
+      this._px = j;
       this._drawTab(true);
       this._ctl.forEach(c => { if (!c.el.isConnected) return;
         c.measured = false; c.measure();
-        if (!c.cont) c.x = c.target = c.pos[c.idx];
+        if (c.discrete) c.x = c.target = c.pos[c.idx];
         else c.x = c.target = c.min + (c.max - c.min) * (((c.lastV ?? c.cMin) - c.cMin) / ((c.cMax - c.cMin) || 1));
-        c._css = ''; c._fw = -1; this._draw(c, true); });
-      this._seg.forEach(c => { if (!c.el.isConnected) return;
-        c.measured = false; c.measure(); c.x = c.target = c.centers[c.idx];
-        c._css = ''; this._drawSeg(c, true); }); };
+        c.mode = 'idle'; c._css = ''; this._draw(c, true); }); };
     if ('ResizeObserver' in window) { this._ro = new ResizeObserver(onR); this._ro.observe(bar); }
     else window.addEventListener('resize', onR); },
   _measureTab() { const bar = document.getElementById('tabbar'), pill = document.getElementById('tabpill');
@@ -1163,9 +1058,11 @@ export const SettingsMenu = {
     tb.centers = TABS.map((_, i) => tb.pad + tb.segW * (i + .5));
     const w = tb.segW - 8, h = r.height - 12;
     pill.style.width = w + 'px'; pill.style.height = h + 'px'; tb.halfW = w / 2;
+    tb.tabs = [...bar.querySelectorAll('.tab')];
     tb.lb = [...bar.querySelectorAll('.tab-lbl')].map(el => { const b = el.getBoundingClientRect();
       return { el, left: b.left - r.left, w: b.width }; });
-    tb.tabs = [...bar.querySelectorAll('.tab')]; },
+    tb.ib = [...bar.querySelectorAll('.ico-w')].map(el => { const b = el.getBoundingClientRect();
+      return { el, left: b.left - r.left, w: b.width }; }); },
   _tDown(e) { if (!this._on) return; this._retryMusic();
     const bar = document.getElementById('tabbar');
     try { bar.setPointerCapture(e.pointerId); } catch (x) {}
@@ -1174,17 +1071,18 @@ export const SettingsMenu = {
     tb.drag = false; tb.moved = false; tb.downX = x; tb.downT = performance.now(); tb._set = false;
     tb.downIdx = clamp(Math.floor((x - tb.pad) / tb.segW), 0, TABS.length - 1);
     tb.f = this._force(e, tb);
-    if (Math.abs(tb.v) > 40) tb.brake = performance.now() + BRAKE_MS;
-    tb.target = tb.centers[tb.downIdx];
+    tb.mode = 'drag'; tb.target = tb.x;
     this._buzz(this._vib ? Math.round(4 + tb.f * 7) : 5); },
   _tMove(e) { const tb = this._tab; if (!tb.downT || !tb.rect) return;
     const x = e.clientX - tb.rect.left;
     tb.f = this._force(e, tb);
     if (!tb.moved && Math.abs(x - tb.downX) > 6) tb.moved = true;
     if (!tb.moved) return;
-    tb.drag = true; tb.brake = 0; tb._set = false;
+    tb.drag = true; tb._set = false;
     const a = tb.centers[0], b = tb.centers[TABS.length - 1];
-    tb.target = clamp(x, a - W_PUSH, b + W_PUSH);
+    if (x < a) { tb.over = a - x; tb.target = a - fwp(fp(tb.over)); }
+    else if (x > b) { tb.over = x - b; tb.target = b + fwp(fp(tb.over)); }
+    else { tb.over = 0; tb.target = x; }
     if (this._vib) { tb.pathAcc += Math.abs(x - (tb._lastX ?? x)); tb._lastX = x;
       if (tb.pathAcc > HPX * 1.4) { tb.pathAcc = 0; const n = performance.now();
         if (n - tb.lastVib > 28) { try { navigator.vibrate(Math.round(3 + tb.f * 5)); } catch (x2) {} tb.lastVib = n; } } }
@@ -1192,75 +1090,90 @@ export const SettingsMenu = {
     if (TABS[i].id !== this.currentTab) this._commit(i); },
   _tUp(e) { const tb = this._tab; if (!tb.downT) return;
     const wasDrag = tb.moved, di = tb.downIdx;
-    tb.downT = 0; tb.drag = false; tb.f = 0; tb._lastX = null; tb._set = false;
+    tb.downT = 0; tb.drag = false; tb.f = 0; tb._lastX = null; tb.over = 0; tb._set = false;
     try { document.getElementById('tabbar').releasePointerCapture(e.pointerId); } catch (x) {}
     const a = tb.centers[0], b = tb.centers[TABS.length - 1];
     const i = wasDrag ? clamp(Math.round((clamp(tb.x, a, b) - tb.pad) / tb.segW - .5), 0, TABS.length - 1) : di;
-    tb.target = tb.centers[i]; this._commit(i); },
-  _tCancel() { const tb = this._tab; tb.downT = 0; tb.drag = false; tb.f = 0; tb._lastX = null; tb._set = false;
-    tb.target = tb.centers[TABS.findIndex(t => t.id === this.currentTab)]; },
+    go(tb, tb.centers[i]); this._commit(i); },
+  _tCancel() { const tb = this._tab; tb.downT = 0; tb.drag = false; tb.f = 0; tb._lastX = null; tb.over = 0; tb._set = false;
+    go(tb, tb.centers[TABS.findIndex(t => t.id === this.currentTab)]); },
   _drawTab(force) {
     const pill = document.getElementById('tabpill'); if (!pill) return;
     const tb = this._tab, sp = Math.abs(tb.vS);
     const st = this._rm ? 0 : Math.min(sp / ST_DIV, ST_MAX * .85);
-    let sx = 1 + st, sy = 1 / Math.pow(Math.max(.5, 1 + st), VOL_P);
+    const press = 1 - PRESS_SHRINK * tb.hold;
+    let sx = (1 + st) * press, sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * (1 - PRESS_SHRINK * .5 * tb.hold);
     sx *= (1 - tb.fS * DEP * .2); sy *= (1 - tb.fS * DEP * .7);
-    const sk = this._rm ? 0 : clamp(-tb.vS / 1200, -SKEW * .6, SKEW * .6);
+    const sk = this._rm ? 0 : clamp(-tb.vS / 1300, -SKEW * .6, SKEW * .6);
     const css = `translate3d(${tb.x.toFixed(2)}px,0,0) translate(-50%,-50%) skewX(${sk.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
     if (force || css !== tb._css) { pill.style.transform = css; tb._css = css; }
     if (force || Math.abs(tb._f - tb.fS) > .02) { pill.style.setProperty('--depth', tb.fS.toFixed(3)); tb._f = tb.fS; }
     const tilt = this._rm ? 0 : clamp(-tb.vS * .05, -5, 5);
     if (force || Math.abs(tb._t - tilt) > .1) { pill.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); tb._t = tilt; }
-    const halfVis = tb.halfW * sx;
-    this._hl(tb, tb.x, halfVis);
-    // ★ иконки вкладок под пилюлей тоже зеленеют ★
-    if (tb.tabs.length) {
-      for (let i = 0; i < tb.tabs.length; i++) {
-        const ci = tb.centers[i];
-        const cov = Math.min(tb.x + halfVis, ci + tb.segW / 2) - Math.max(tb.x - halfVis, ci - tb.segW / 2);
-        const on = cov > tb.segW * .3;
-        if (tb._gnd[i] !== on) { tb.tabs[i].classList.toggle('gnd', on); tb._gnd[i] = on; }
-      }
+
+    const half = tb.halfW * sx;
+    this._hlAll(tb, tb.x, half);                                   // подписи
+    if (tb.ib) for (let i = 0; i < tb.ib.length; i++) {            // ★ иконки частично ★
+      const b = tb.ib[i];
+      const kl = clamp((tb.x - half) - b.left, 0, b.w);
+      const kr = clamp((tb.x + half) - b.left, 0, b.w);
+      const on = kr - kl > .4;
+      const K = on ? kl : 0, R = on ? kr : 0;
+      if (Math.abs(K - (b._kl ?? -1)) > .2 || Math.abs(R - (b._kr ?? -1)) > .2) {
+        b.el.style.setProperty('--kl', K.toFixed(1) + 'px');
+        b.el.style.setProperty('--kr', R.toFixed(1) + 'px');
+        b._kl = K; b._kr = R; }
     }
-    if (this._pagesEl) {
-      const target = Math.round(this._px * this._vw);
-      if (force || target !== this._sl) { this._pagesEl.scrollLeft = target; this._sl = target; }
+
+    // ★ страницы едут transform'ом синхронно с пилюлей, дробные px ★
+    if (this._track) {
+      const off = clamp((tb.x - tb.centers[0]) / tb.segW, 0, TABS.length - 1);
+      this._px = off;
+      const t = `translate3d(${(-off * this._vw).toFixed(2)}px,0,0)`;
+      if (force || t !== this._tcss) { this._track.style.transform = t; this._tcss = t; }
+      const sh = Math.round(off);
+      for (let i = 0; i < this._pages.length; i++) {
+        const vis = Math.abs(i - off) < 1.02;
+        const vv = vis ? 'visible' : 'hidden';
+        if (this._pages[i].style.visibility !== vv) this._pages[i].style.visibility = vv;
+      }
+      this._shown = sh;
     }
   },
 
   // ---------- страницы ----------
   _pAudio(p) { const c = Settings.current;
     p.insertAdjacentHTML('beforeend', `<div class="hint">Режим и громкость</div>
-      ${this._segment('audioMode', 'Режим звука', [['mono', 'Моно'], ['stereo', 'Стерео'], ['dolby', 'Dolby']], c.audioMode, 'audioMode')}
-      ${this._slider('masterVol', 'Общая громкость', 0, 150, c.masterVolume, 'masterVol')}
-      ${this._slider('effectsVol', 'Громкость эффектов', 0, 150, c.effectsVolume, 'effectsVol')}
+      ${this._capHTML('audioMode', 'Режим звука', [['mono', 'Моно'], ['stereo', 'Стерео'], ['dolby', 'Dolby']], c.audioMode, 'audioMode')}
+      ${this._lineHTML('masterVol', 'Общая громкость', 0, 150, c.masterVolume, 'masterVol')}
+      ${this._lineHTML('effectsVol', 'Громкость эффектов', 0, 150, c.effectsVolume, 'effectsVol')}
       ${this._recBtn()}`);
-    this._bindSeg(p, 'audioMode', 'audioMode');
-    this._bindLine(p, 'masterVol', 'masterVolume', { onLive: v => this._fade('music', BASE * this._lin(v), 40) });
-    this._bindLine(p, 'effectsVol', 'effectsVolume', { onLive: v => this._fade('effects', BASE * this._lin(v), 40) });
+    this._bind(p, 'audioMode', 'audioMode');
+    this._bind(p, 'masterVol', 'masterVolume', { onLive: v => this._fade('music', BASE * this._lin(v), 40) });
+    this._bind(p, 'effectsVol', 'effectsVolume', { onLive: v => this._fade('effects', BASE * this._lin(v), 40) });
     this._rec(p, 'audio', 'Сброс звука', 'Вернуть рекомендуемые настройки звука?'); },
   _pBright(p) { const c = Settings.current;
     this._lv.brightness = c.brightness; this._lv.minBrightness = c.minBrightness;
     p.insertAdjacentHTML('beforeend', `<div class="hint">Экран и видимость</div>
-      ${this._slider('brightness', 'Яркость', 0, 150, c.brightness, 'brightness')}
-      ${this._slider('minBrightness', 'Минимальная яркость', 0, 50, c.minBrightness, 'minBrightness')}
+      ${this._capHTML('brightness', 'Яркость', [['0', '0'], ['50', '50'], ['100', '100'], ['150', '150']], String(c.brightness), 'brightness', true)}
+      ${this._capHTML('minBrightness', 'Минимальная яркость', [['0', '0'], ['25', '25'], ['50', '50']], String(c.minBrightness), 'minBrightness', true)}
       ${this._recBtn()}`);
-    this._bindLine(p, 'brightness', 'brightness', { onLive: v => { this._lv.brightness = v; this._bright(); } });
-    this._bindLine(p, 'minBrightness', 'minBrightness', { onLive: v => { this._lv.minBrightness = v; this._bright(); } });
+    this._bind(p, 'brightness', 'brightness', { onLive: v => { this._lv.brightness = v; this._bright(); } });
+    this._bind(p, 'minBrightness', 'minBrightness', { onLive: v => { this._lv.minBrightness = v; this._bright(); } });
     this._rec(p, 'brightness', 'Сброс яркости', 'Вернуть рекомендуемые настройки яркости?'); },
   _pGraph(p) { const c = Settings.current;
     p.insertAdjacentHTML('beforeend', `<div class="hint">Качество картинки</div>
-      ${this._ticks('shadows', 'Тени', [['ultra', 'Ультра'], ['high', 'Высокие'], ['medium', 'Средние'], ['low', 'Низкие'], ['simple', 'Простые'], ['off', 'Выкл']], c.shadows, 'shadows')}
-      ${this._segment('realisticLight', 'Реалистичный свет', [['ultra', 'Ультра'], ['high', 'Высокий'], ['medium', 'Средний'], ['low', 'Низкий']], c.realisticLight, 'realisticLight')}
-      ${this._ticks('render3D', '3D-рендер', [['no_distortion', 'Без искажений'], ['ultra', 'Ультра'], ['high', 'Высокий'], ['medium', 'Средний'], ['low', 'Низкий']], c.render3D, 'render3D')}
-      ${this._segment('textureQuality', 'Качество текстур', [['ultra', 'Ультра'], ['high', 'Высокий'], ['medium', 'Средний'], ['low', 'Низкий']], c.textureQuality, 'textureQuality')}
-      ${this._segment('drawDistance', 'Дальность прорисовки', [['no_simplification', 'Без упрощ.'], ['far', 'Дальний'], ['near', 'Близкий'], ['close', 'Вплотную']], c.drawDistance, 'drawDistance')}
+      ${this._capHTML('shadows', 'Тени', [['ultra', 'Ультра'], ['high', 'Высокие'], ['medium', 'Средние'], ['low', 'Низкие'], ['simple', 'Простые'], ['off', 'Выкл']], c.shadows, 'shadows')}
+      ${this._capHTML('realisticLight', 'Реалистичный свет', [['ultra', 'Ультра'], ['high', 'Высокий'], ['medium', 'Средний'], ['low', 'Низкий']], c.realisticLight, 'realisticLight')}
+      ${this._capHTML('render3D', '3D-рендер', [['no_distortion', 'Без искаж.'], ['ultra', 'Ультра'], ['high', 'Высокий'], ['medium', 'Средний'], ['low', 'Низкий']], c.render3D, 'render3D')}
+      ${this._capHTML('textureQuality', 'Качество текстур', [['ultra', 'Ультра'], ['high', 'Высокий'], ['medium', 'Средний'], ['low', 'Низкий']], c.textureQuality, 'textureQuality')}
+      ${this._capHTML('drawDistance', 'Дальность прорисовки', [['no_simplification', 'Без упрощ.'], ['far', 'Дальний'], ['near', 'Близкий'], ['close', 'Вплотную']], c.drawDistance, 'drawDistance')}
       ${this._recBtn()}`);
-    this._bindLine(p, 'shadows', 'shadows');
-    this._bindSeg(p, 'realisticLight', 'realisticLight');
-    this._bindLine(p, 'render3D', 'render3D');
-    this._bindSeg(p, 'textureQuality', 'textureQuality');
-    this._bindSeg(p, 'drawDistance', 'drawDistance');
+    this._bind(p, 'shadows', 'shadows');
+    this._bind(p, 'realisticLight', 'realisticLight');
+    this._bind(p, 'render3D', 'render3D');
+    this._bind(p, 'textureQuality', 'textureQuality');
+    this._bind(p, 'drawDistance', 'drawDistance');
     this._rec(p, 'graphics', 'Сброс графики', 'Вернуть рекомендуемые настройки графики?'); },
   _rec(p, cat, title, text) { const b = p.querySelector('#btn-rec'); if (!b) return;
     b.onclick = async () => { if (this._dlg) return;
@@ -1275,7 +1188,6 @@ export const SettingsMenu = {
         this._lv.minBrightness = Settings.current.minBrightness; this._bright(); }
       TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
       L('reset-category', 'категория: ' + cat, ['Settings.resetCategory()']); }; },
-
   _pSys(p) {
     p.insertAdjacentHTML('beforeend', `<div class="hint">Данные и обслуживание</div>
       <section class="card sys">
@@ -1284,7 +1196,6 @@ export const SettingsMenu = {
       </section>
       <section class="card sys">
         <button id="s-logs" class="g-btn ghost wide" data-tooltip="${esc(TIPS.logs)}"><span class="g-face">Логи</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
-        <button id="s-lvl" class="g-btn ghost wide" data-tooltip="${esc(TIPS.logLevel)}"><span class="g-face">Степень логов</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
       </section>`);
 
     p.querySelector('#s-wipe').onclick = async e => { if (this._dlg) return;
@@ -1332,18 +1243,6 @@ export const SettingsMenu = {
       if (r === 'txt') await WLogs.saveAsAsync({}, 'wm.logs.all.txt');
       else if (r === 'json' && WLogs.saveJSONAsync) await WLogs.saveJSONAsync({}, 'wm.logs.all.json');
       else if (r === 'err') await WLogs.saveAsAsync({ errorsOnly: true }, 'wm.errors.all.txt'); };
-
-    p.querySelector('#s-lvl').onclick = async e => { if (this._dlg) return;
-      this._snd('click');
-      const cur = localStorage.getItem('woland_log_level') || 'info';
-      const mk = id => ({ id, label: id === 'debug' ? 'Полные (debug)' : id === 'info' ? 'Обычные (info)' : 'Только ошибки',
-        cls: id === cur ? 'primary' : 'ghost', snd: 'select' });
-      const r = await this._menu({ title: 'Степень логов', text: 'Текущая: ' + cur,
-        anchor: e.currentTarget, items: [mk('debug'), mk('info'), mk('error'), { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
-      if (!r || r === 'stay') return;
-      try { localStorage.setItem('woland_log_level', r); } catch (x) {}
-      if (window.WLogs?.setLimits) { try { WLogs.setLimits({ mirrorConsole: r === 'debug' }); } catch (x) {} }
-      L('log-level', 'степень логов: ' + r, ['localStorage.setItem(woland_log_level)']); };
   },
 
   markChanged() { this._dirty(); },
@@ -1400,9 +1299,8 @@ export const SettingsMenu = {
 .hapt{animation:hapt .13s ease;}
 @keyframes hapt{35%{transform:scale(1.03)}70%{transform:scale(.99)}100%{transform:scale(1)}}
 
-.pages{position:relative;flex:1;overflow-x:auto;overflow-y:hidden;display:flex;
-  scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior-x:contain;touch-action:pan-y;}
-.pages::-webkit-scrollbar{display:none;}
+.pages{position:relative;flex:1;overflow:hidden;}
+.track{display:flex;height:100%;width:100%;will-change:transform;}
 .page{flex:0 0 100%;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;
   padding:2px 0 18px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:11px;
   scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.20) transparent;touch-action:pan-y;}
@@ -1416,13 +1314,13 @@ export const SettingsMenu = {
 .hint{width:90%;max-width:660px;font-size:11.5px;font-weight:640;letter-spacing:.10em;
   text-transform:uppercase;color:rgba(255,255,255,.38);padding:0 6px;}
 
-.card{width:90%;max-width:660px;padding:10px 16px 7px;border-radius:24px;box-sizing:border-box;
+.card{width:90%;max-width:660px;padding:10px 16px 9px;border-radius:24px;box-sizing:border-box;
   overflow:visible;position:relative;
   background:linear-gradient(165deg,rgba(255,255,255,.075),rgba(255,255,255,.028) 55%,rgba(255,255,255,.05));
   border:1px solid rgba(255,255,255,.14);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.32),inset 0 -1px 0 rgba(255,255,255,.05),0 12px 34px rgba(0,0,0,.45);}
 .card.sys{display:flex;flex-direction:column;gap:10px;padding:12px;}
-.row-head{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:20px;}
+.row-head{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:20px;margin-bottom:2px;}
 .row-title{font-size:14px;font-weight:600;color:rgba(255,255,255,.95);letter-spacing:-.1px;}
 .row-right{display:flex;align-items:center;gap:9px;flex-shrink:0;}
 .row-right b{font-size:14.5px;font-weight:660;color:#fff;font-variant-numeric:tabular-nums;
@@ -1433,24 +1331,36 @@ export const SettingsMenu = {
 .tip-icon:active{transform:scale(.9);background:rgba(255,255,255,.22);}
 .tip-icon.btn-tip{position:absolute;right:14px;top:50%;transform:translateY(-50%);z-index:4;}
 
+/* ★ зелёный текст: точные стопы по границам шайбы ★ */
 .hl-t{--kl:0px;--kr:0px;color:transparent;
   -webkit-background-clip:text;background-clip:text;
   background-image:linear-gradient(90deg,#fff 0 var(--kl),${GREEN} var(--kl) var(--kr),#fff var(--kr) 100%);}
 
-.line{position:relative;height:56px;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;overflow:visible;}
-.line.ticks{height:68px;}
-.rail{position:absolute;left:30px;right:30px;top:25px;height:6px;border-radius:999px;z-index:0;
+/* LINE: громкость */
+.line{position:relative;height:${LINE_H}px;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;}
+.rail{position:absolute;left:26px;right:26px;top:${LINE_CY - 3}px;height:6px;border-radius:999px;z-index:0;
   background:rgba(255,255,255,.20);box-shadow:inset 0 1px 3px rgba(0,0,0,.55);}
-.fill{position:absolute;left:30px;top:25px;height:6px;border-radius:999px;z-index:0;
-  background:linear-gradient(90deg,rgba(255,255,255,.8),#fff);
-  box-shadow:0 0 16px rgba(255,255,255,.45);pointer-events:none;}
-.ticks .rail,.ticks .fill{top:43px;}
-/* ★ ШАЙБА: ПРОЗРАЧНОЕ стекло — без матовости, текст под ней читается ★ */
-.knob{position:absolute;top:0;left:0;width:46px;height:30px;border-radius:999px;z-index:3;pointer-events:none;
-  will-change:transform;
-  background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.46);
+
+/* CAP: всё остальное — шайба ВНУТРИ фона */
+.cap{position:relative;height:${CAP_H}px;border-radius:999px;touch-action:none;
+  user-select:none;-webkit-user-select:none;outline:none;
+  background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.12);
+  box-shadow:inset 0 2px 7px rgba(0,0,0,.5);}
+.cap-bg{position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,0) 40%);}
+.opt{position:absolute;top:50%;left:calc(8px + (100% - 16px)*var(--t));transform:translate(-50%,-50%);
+  z-index:1;background:none;border:none;cursor:pointer;padding:4px 6px;
+  font-family:inherit;font-size:11px;font-weight:640;letter-spacing:-.1px;white-space:nowrap;
+  transition:transform .2s cubic-bezier(.22,.9,.24,1);}
+.opt:active{transform:translate(-50%,-50%) scale(.92);}
+
+/* шайба */
+.knob{position:absolute;top:0;left:0;width:${KN_W}px;border-radius:999px;z-index:3;pointer-events:none;
+  will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.46);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.68),inset 0 -1px 2px rgba(255,255,255,.22),
     inset 0 0 12px rgba(255,255,255,calc(var(--comp,0)*.34)),0 var(--lift,8px) 18px rgba(0,0,0,.45);}
+.knob.kl{height:${KN_HL}px;}
+.knob.kc{height:${KN_HC}px;}
 .rim{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;
   background:linear-gradient(156deg,rgba(255,255,255,.85),rgba(255,255,255,.16) 32%,rgba(255,255,255,0) 56%,rgba(255,255,255,.48));
   -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 60%,#000 92%);
@@ -1467,31 +1377,8 @@ export const SettingsMenu = {
   left:calc(50% + var(--compdir,1)*(-22px - var(--comp,0)*5px));
   transform:translateX(-50%);border-radius:50%;
   background:radial-gradient(closest-side,rgba(255,255,255,.5),transparent 76%);opacity:var(--comp,0);}
-.tick{position:absolute;top:46px;left:calc(30px + (100% - 60px)*var(--t));z-index:1;
-  transform:translate(-50%,-50%);background:none;border:none;cursor:pointer;padding:8px;
-  color:rgba(255,255,255,.42);font-family:inherit;
-  transition:color .24s ease,transform .24s cubic-bezier(.22,.9,.24,1);}
-.tick:active{transform:translate(-50%,-50%) scale(.9);}
-.tick.on{color:#fff;}
-.tick-dot{display:block;width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.5;
-  transition:opacity .2s,box-shadow .2s,transform .2s;}
-.tick.on .tick-dot{opacity:0;transform:scale(.4);}
-.tick-lbl{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
-  font-size:10px;font-weight:640;text-align:center;line-height:1.15;white-space:nowrap;
-  padding:2px 7px;border-radius:8px;pointer-events:none;}
 
-.seg{position:relative;display:flex;height:44px;border-radius:999px;overflow:visible;
-  background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.12);
-  box-shadow:inset 0 2px 7px rgba(0,0,0,.5);touch-action:none;user-select:none;-webkit-user-select:none;}
-.seg-thumb{position:absolute;left:0;top:50%;z-index:1;border-radius:999px;pointer-events:none;
-  will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.42);
-  box-shadow:inset 0 1px 1px rgba(255,255,255,.6),inset 0 -1px 2px rgba(255,255,255,.18),
-    inset 0 0 12px rgba(255,255,255,calc(var(--comp,0)*.3)),0 5px 16px rgba(0,0,0,.42);}
-.seg-item{flex:1;position:relative;z-index:2;background:none;border:none;cursor:pointer;
-  color:rgba(255,255,255,.54);font-size:12.5px;font-weight:640;font-family:inherit;letter-spacing:-.1px;
-  border-radius:999px;padding:0 4px;transition:transform .22s cubic-bezier(.22,.9,.24,1);}
-.seg-item:active{transform:scale(.94);}
-
+/* таб-бар */
 .tabbar-wrap{padding:8px 14px;padding-bottom:calc(8px + env(safe-area-inset-bottom));flex-shrink:0;}
 .tabbar{position:relative;display:flex;height:64px;border-radius:999px;max-width:600px;margin:0 auto;
   touch-action:none;user-select:none;-webkit-user-select:none;
@@ -1502,20 +1389,23 @@ export const SettingsMenu = {
   background:none;border:none;cursor:pointer;font-family:inherit;border-radius:999px;
   transition:transform .24s cubic-bezier(.22,.9,.24,1);}
 .tab:active{transform:scale(.93);}
-.tab-ico{width:22px;height:22px;fill:currentColor;stroke:currentColor;stroke-width:1.7;
-  stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 4px rgba(0,0,0,.6));
-  transition:transform .34s cubic-bezier(.22,.9,.24,1),color .18s ease;color:rgba(255,255,255,.5);}
-.tab.on .tab-ico{color:#fff;}
-/* ★ иконка под пилюлей — зелёная ★ */
-.tab.gnd .tab-ico{color:${GREEN};}
-.tab.gnd.on .tab-ico{color:${GREEN};}
-.tab-ico{transform:none;}
-.tab.on .tab-ico{transform:scale(1.14) translateY(-1px);}
+.ico-w{position:relative;width:22px;height:22px;display:block;}
+.tab-ico{position:absolute;inset:0;width:22px;height:22px;fill:currentColor;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round;}
+.tab-ico.base{color:rgba(255,255,255,.5);transition:color .2s ease,transform .34s cubic-bezier(.22,.9,.24,1);
+  filter:drop-shadow(0 1px 4px rgba(0,0,0,.6));}
+.tab.on .tab-ico.base{color:#fff;transform:scale(1.14) translateY(-1px);}
+/* ★ иконка зеленеет ЧАСТИЧНО под пилюлей ★ */
+.tab-ico.gnd-ico{color:${GREEN};
+  -webkit-mask-image:linear-gradient(90deg,transparent 0 var(--kl,0px),#000 var(--kl,0px) var(--kr,0px),transparent var(--kr,0px) 100%);
+  mask-image:linear-gradient(90deg,transparent 0 var(--kl,0px),#000 var(--kl,0px) var(--kr,0px),transparent var(--kr,0px) 100%);}
+.ico-w{--kl:0px;--kr:0px;}
 .tab-lbl{font-size:10.5px;font-weight:640;letter-spacing:-.05px;}
 .tabpill{position:absolute;left:0;top:50%;z-index:2;border-radius:999px;pointer-events:none;
   will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.44);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.62),inset 0 -1px 2px rgba(255,255,255,.2),0 6px 20px rgba(0,0,0,.42);}
 
+/* морф-меню */
 .m-ov{position:absolute;inset:0;z-index:80;background:rgba(0,0,0,0);transition:background .3s ease;}
 .m-ov.show{background:rgba(3,2,8,.5);}
 .m-pn{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:1;
@@ -1535,6 +1425,7 @@ export const SettingsMenu = {
 .m-pn.ready .mn-b{pointer-events:auto;}
 .m-ov.out .mn-b{opacity:0;}
 
+/* окно (?) */
 .tip-catch{position:absolute;inset:0;z-index:88;background:transparent;}
 .tip-pn{position:absolute;z-index:89;box-sizing:border-box;padding:14px 16px;border-radius:20px;
   max-width:260px;touch-action:none;cursor:grab;will-change:transform;
@@ -1550,6 +1441,6 @@ export const SettingsMenu = {
 
 @media (prefers-reduced-motion:reduce){
   .page>*{animation:none;}
-  .g-btn,.tab,.seg-item,.m-pn,.mn-b,.tip-pn,.hapt,.ripple,.b-rip,.tick,.tick-dot,.tab-ico{transition:none;animation:none;}}
+  .g-btn,.tab,.opt,.m-pn,.mn-b,.tip-pn,.hapt,.ripple,.b-rip,.tab-ico{transition:none;animation:none;}}
 `; }
 };

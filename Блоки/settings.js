@@ -1,20 +1,16 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. iOS-стекло БЕЗ преломления и отражений.
+// Woland's Mansion — Настройки. iOS-стекло БЕЗ преломления. ФИНАЛ-правки.
 // ----------------------------------------------------------------------------
-// • Преломление/отражения УДАЛЕНЫ. Стекло = матовый blur + кромка.
-// • Текст ПОД шайбой/пилюлей/сегментом становится ЗЕЛЁНЫМ ровно в её границах
-//   (background-clip:text + жёсткие стопы по краям); снаружи остаётся белым.
-// • Блики едут МГНОВЕННО с шайбой (без сглаженного --tilt).
-// • Точка стопа скрывается, когда шайба на ней (не перекрывает текст).
-// • Морф-меню: кнопка-якорь прячется на время окна и возвращается Отменой;
-//   кнопки окна кликабельны только после полного появления.
-// • (?) → маленькое окно на матовом стекле у кнопки; тянется пальцем как капля
-//   (пружина + деформация), при отпускании схлопывается в (?) из текущей позы;
-//   клик вне — тоже схлопывает; открыто всегда не более одного.
-// • Звук сброса: +0.5 c (cut 1.3).
-// • Система: Стереть все данные игры / Рекомендуемые настройки / Логи /
-//   Степень логов. «Очистить шейдеры» удалена.
+// • Матовость (blur) ТОЛЬКО у окон: (?) , морф-меню, контейнеры.
+//   Шайбы / сегмент-тамб / пилюля — ПРОЗРАЧНОЕ стекло (кромка+блик),
+//   поэтому зелёный текст под ними читается.
+// • Зелёная зона = визуальные границы шайбы 1:1 (kw * scaleX), сбрасывается
+//   сразу при уходе; у непрерывных слайдеров не используется.
+// • Обратный морф меню/окна — плавный: старт из computed transform.
+// • Движение шайб плавное (will-change: transform), буст по дистанции малый.
+// • Окно (?) тянется как капля в мембране и схлопывается из последней позы.
+// • Иконки вкладок под пилюлой тоже становятся зелёными.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -39,7 +35,7 @@ const TABS = [
 
 const SND = { click: 'btn_click', select: 'btn_select', back: 'btn_back', save: 'transition', wipe: 'reset' };
 const SND_LEN = { btn_click: .30, btn_select: .30, btn_back: .35, transition: .50, reset: 1.30 };
-const WIPE_CUT = 1.3;                    // сброс: базовые 0.5 + 0.3 + 0.5
+const WIPE_CUT = 1.3;
 
 const KN_W = 46, KN_H = 30, KN_HW = 23;
 const PAD = 30, GROW = 1.22;
@@ -54,18 +50,19 @@ const ST_DIV = 1600, ST_MAX = .20, VOL_P = .46, SKEW = 2.0, VSM = 32, DEAD = .22
 const P_SOFT = 52, C_MAX = .24, W_PUSH = 5, C_SM = 22;
 const DEP = .11, LIFT = 8, F_SM = 22;
 const SY = 4, TENS = 28;
-const TK_K = 460, TK_Z = .96, TK_REF = 220, TK_BOOST = 1.2;
-const PG_K = 380, PG_Z0 = .9, PG_ZM = .5, PG_VREF = 2200;
+// ★ буст по дистанции уменьшен: не «телепорт», а ровная скорость ★
+const TK_K = 420, TK_Z = .98, TK_REF = 260, TK_BOOST = .35;
+const PG_K = 360, PG_Z0 = .92, PG_ZM = .55, PG_VREF = 2200, PG_BOOST = .30;
 const HPX = 12;
-// капля-окно (?)
-const TIP_SPR = { k: 190, c: 26 };
+const TIP_SPR = { k: 170, c: 24 };       // ζ≈0.92 → лёгкое «водяное» отставание
+const TIP_MEMB = 0.9;                    // мембрана: окно тянется не полностью за пальцем
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('settings', a, m, c, e); } catch (x) {} };
 
 // ============================================================================
-// ★ ТУМАН: один WebGL-слой, 24 к/с ★
+// ★ ТУМАН ★
 // ============================================================================
 const Fog = {
   _cv: null, _gl: null, _u: null, _raf: null, _t0: 0, _last: 0, _on: false, _onR: null,
@@ -136,7 +133,6 @@ void main(){
         gl.uniform1f(this._u.T, (now - this._t0) / 1000);
         gl.drawArrays(gl.TRIANGLES, 0, 6); };
       this._raf = requestAnimationFrame(loop);
-      L('fog', 'туман 24 к/с', ['Fog.mount()']);
       return true;
     } catch (e) { L('fog', 'фолбэк CSS', ['Fog.mount()'], e, 'warn'); return false; }
   },
@@ -215,12 +211,12 @@ export const SettingsMenu = {
   _snap: null, _dT: null, _saveBtn: null, _backBtn: null, _lay: null, _lv: null,
   _pagesEl: null, _px: 0, _pv: 0, _vw: 0, _sl: -1,
   _ctl: new Map(), _seg: new Map(), _pages: [],
-  _tip: null,            // окно (?)
+  _tip: null,
   _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, brake: 0,
           downT: 0, downX: 0, moved: false, downIdx: 0, drag: false,
-          centers: [], segW: 0, pad: 8, halfW: 0, rect: null, lb: [],
+          centers: [], segW: 0, pad: 8, halfW: 0, rect: null, lb: [], tabs: [],
           pathAcc: 0, lastVib: 0, touchF: 0, _lastX: null, _css: '', _f: -1, _c: -1, _t: -99,
-          _hlI: -2, _set: false },
+          _hlI: -2, _gnd: [], _set: false },
 
   _snd(kind) { const id = SND[kind]; if (!id) return;
     const e = window.SoundsEngine; if (!e) return;
@@ -266,25 +262,26 @@ export const SettingsMenu = {
   _dirtyNow() { if (this._dT) { clearTimeout(this._dT); this._dT = null; }
     const d = !this._eq(); this.hasUnsavedChanges = d; this._saveBtn?.classList.toggle('show', d); },
 
-  // ---------- ЗЕЛЁНАЯ ПОДСВЕТКА ТЕКСТА ПОД СТЕКЛОМ ----------
-  _hl(c, x, halfW) {
+  // ---------- ЗЕЛЁНАЯ ЗОНА 1:1 ----------
+  _hl(c, x, halfVis) {
     if (!c.lb || !c.lb.length) return;
     let hit = -1, best = 0;
     for (let i = 0; i < c.lb.length; i++) {
       const b = c.lb[i];
-      const ov = Math.min(x + halfW, b.left + b.w) - Math.max(x - halfW, b.left);
+      const ov = Math.min(x + halfVis, b.left + b.w) - Math.max(x - halfVis, b.left);
       if (ov > best) { best = ov; hit = i; }
     }
     if (hit !== c._hlI) {
       if (c._hlI >= 0 && c.lb[c._hlI]) { const e0 = c.lb[c._hlI].el;
-        e0.style.setProperty('--kl', '0px'); e0.style.setProperty('--kr', '0px'); }
-      c._hlI = hit; c._klv = -1;
+        e0.style.setProperty('--kl', '0px'); e0.style.setProperty('--kr', '0px');
+        e0._kl = e0._kr = -1; }
+      c._hlI = hit;
     }
     if (hit < 0) return;
     const b = c.lb[hit];
-    const kl = clamp((x - halfW) - b.left, 0, b.w);
-    const kr = clamp((x + halfW) - b.left, 0, b.w);
-    if (Math.abs(kl - (b._kl ?? -1)) > .4 || Math.abs(kr - (b._kr ?? -1)) > .4) {
+    const kl = clamp((x - halfVis) - b.left, 0, b.w);
+    const kr = clamp((x + halfVis) - b.left, 0, b.w);
+    if (Math.abs(kl - (b._kl ?? -1)) > .3 || Math.abs(kr - (b._kr ?? -1)) > .3) {
       b.el.style.setProperty('--kl', kl.toFixed(1) + 'px');
       b.el.style.setProperty('--kr', kr.toFixed(1) + 'px');
       b._kl = kl; b._kr = kr;
@@ -330,7 +327,7 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: без преломления, зелёная подсветка под стеклом', ['start()']);
+    L('open', 'настройки: прозрачные шайбы, зелёный 1:1, плавный морф', ['start()']);
   },
 
   async leave() {
@@ -455,7 +452,6 @@ export const SettingsMenu = {
     host.addEventListener('pointerleave', up, true);
   },
 
-  // ---------- каркас ----------
   _shell(box) {
     box.innerHTML = `
       <div class="settings-layout">
@@ -543,7 +539,6 @@ export const SettingsMenu = {
       if (e.key === 'Home') to = 0; if (e.key === 'End') to = TABS.length - 1;
       if (to !== null) { e.preventDefault(); this._tap(TABS[to].id); } });
 
-    // (?) — делегировано на весь layout
     box.addEventListener('click', e => {
       const ic = e.target.closest('.tip-icon');
       if (!ic) return;
@@ -569,7 +564,7 @@ export const SettingsMenu = {
     el.addEventListener('touchmove', rd, { passive: true });
     el.addEventListener('touchend', () => { c.touchF = 0; }, { passive: true }); },
 
-  // ---------- МОРФ-МЕНЮ (кнопка прячется, Отмена возвращает) ----------
+  // ---------- МОРФ-МЕНЮ: плавный обратный морф ----------
   _menu({ title = '', text = '', items = [], anchor = null }) {
     if (this._dlg) return Promise.resolve(null);
     this._dlg = true; this._buzz(10);
@@ -585,14 +580,12 @@ export const SettingsMenu = {
       </div>`;
       ov.appendChild(pn); lay.appendChild(ov);
 
-      // ★ якорь прячется: дубликата нет ★
       let anchorHidden = false;
       if (anchor) { anchor.style.visibility = 'hidden'; anchorHidden = true; }
 
       const fr = pn.getBoundingClientRect();
       const ar = anchor ? anchor.getBoundingClientRect()
         : { left: fr.left + fr.width / 2 - 48, top: fr.top + fr.height / 2 - 21, width: 96, height: 42 };
-      // rect якоря снят ДО скрытия? visibility не меняет геометрию → ок
       const dx = (ar.left + ar.width / 2) - (fr.left + fr.width / 2);
       const dy = (ar.top + ar.height / 2) - (fr.top + fr.height / 2);
       const sx = clamp(ar.width / fr.width, .12, 1), sy = clamp(ar.height / fr.height, .12, 1);
@@ -601,6 +594,7 @@ export const SettingsMenu = {
       const inner = pn.firstElementChild;
       const btns = [...pn.querySelectorAll('.mn-b')];
       pn.style.transform = T0; pn.style.opacity = '.85';
+      pn.style.borderRadius = '999px';
       inner.style.opacity = '0';
       const anims = [];
       requestAnimationFrame(() => {
@@ -615,7 +609,6 @@ export const SettingsMenu = {
           [{ opacity: 0, transform: 'translateY(12px) scale(.94)' }, { opacity: 1, transform: 'none' }],
           { duration: this._rm ? 100 : 340, delay: (this._rm ? 40 : 170) + i * 55,
             easing: 'cubic-bezier(.22,.9,.24,1)', fill: 'backwards' })));
-        // ★ кликабельны только после полного появления ★
         setTimeout(() => pn.classList.add('ready'), this._rm ? 130 : 470);
       });
 
@@ -626,17 +619,22 @@ export const SettingsMenu = {
         if (snd) this._sndF(snd);
         ov.classList.remove('show'); ov.classList.add('out');
         pn.classList.remove('ready');
+        // ★ старт ОБРАТНОГО морфа = текущая поза (без скачка) ★
+        const cur = getComputedStyle(pn).transform;
         anims.forEach(a => { try { a.cancel(); } catch (e) {} });
+        pn.style.transition = 'none';
+        pn.style.transform = (cur && cur !== 'none') ? cur : 'none';
+        pn.style.borderRadius = '30px';
+        void pn.offsetWidth;
         btns.forEach(b => { b.style.transition = 'opacity .1s'; b.style.opacity = '0'; });
-        inner.style.transition = 'opacity .1s'; inner.style.opacity = '0';
-        pn.style.transition = 'transform .3s cubic-bezier(.4,0,.6,1),opacity .3s';
-        pn.style.transform = T0; pn.style.opacity = '0';
+        inner.style.transition = 'opacity .12s'; inner.style.opacity = '0';
+        if (anchorHidden && anchor.isConnected) anchor.style.visibility = '';
+        pn.style.transition = 'transform .34s cubic-bezier(.32,.72,0,1),opacity .34s ease,border-radius .34s';
+        pn.style.transform = T0;
+        pn.style.opacity = '0';
+        pn.style.borderRadius = '999px';
         this._dlg = false;
-        setTimeout(() => {
-          ov.remove();
-          if (anchorHidden && anchor.isConnected) anchor.style.visibility = '';   // ★ кнопка возвращается ★
-          res(id);
-        }, this._rm ? 100 : 320);
+        setTimeout(() => { ov.remove(); res(id); }, this._rm ? 110 : 350);
       };
       const onKey = e => {
         if (!ov.isConnected) { document.removeEventListener('keydown', onKey); return; }
@@ -654,12 +652,12 @@ export const SettingsMenu = {
     });
   },
 
-  // ---------- ОКНО (?) : капля на матовом стекле ----------
+  // ---------- ОКНО (?) : капля в мембране ----------
   _tipOpen(icon) {
     const text = icon.closest('[data-tooltip]')?.dataset.tooltip;
     if (!text) return;
     if (this._tip && this._tip.icon === icon) { this._tipClose(); return; }
-    this._tipClose(true);                       // прошлое закрывается
+    this._tipClose(true);
 
     const lay = this._lay || document.body;
     const catch_ = document.createElement('div'); catch_.className = 'tip-catch';
@@ -671,13 +669,10 @@ export const SettingsMenu = {
     const lr = lay.getBoundingClientRect();
     const pw = Math.min(260, lr.width - 24);
     pn.style.width = pw + 'px';
-    // позиция: справа-снизу от (?), с зажимом в экран
-    let left = ir.right - lr.left + 8;
-    let top = ir.top - lr.top - 4;
     pn.style.left = '0px'; pn.style.top = '0px';
     const pr0 = pn.getBoundingClientRect();
-    left = clamp(left, 8, lr.width - pr0.width - 8);
-    top = clamp(top, 8, lr.height - pr0.height - 8);
+    let left = clamp(ir.right - lr.left + 8, 8, lr.width - pr0.width - 8);
+    let top = clamp(ir.top - lr.top - 4, 8, lr.height - pr0.height - 8);
     pn.style.left = left + 'px'; pn.style.top = top + 'px';
 
     const pcx = left + pr0.width / 2, pcy = top + pr0.height / 2;
@@ -690,7 +685,7 @@ export const SettingsMenu = {
                  down: false, px: 0, py: 0, moved: false, T0, closing: false, anims: [] };
     this._tip = st;
 
-    pn.style.transform = T0; pn.style.opacity = '.7';
+    pn.style.transform = T0; pn.style.opacity = '.7'; pn.style.borderRadius = '50%';
     requestAnimationFrame(() => {
       st.anims.push(pn.animate(
         [{ transform: T0, opacity: .7, borderRadius: '50%' }, { transform: 'none', opacity: 1, borderRadius: '20px' }],
@@ -705,6 +700,7 @@ export const SettingsMenu = {
       st.down = true; st.moved = false;
       st.px = e.clientX; st.py = e.clientY;
       st.tx = st.ox; st.ty = st.oy;
+      pn.classList.add('grab');
       try { pn.setPointerCapture(e.pointerId); } catch (x) {}
       this._buzz(5);
     });
@@ -713,10 +709,11 @@ export const SettingsMenu = {
       const ddx = e.clientX - st.px, ddy = e.clientY - st.py;
       if (!st.moved && Math.hypot(ddx, ddy) > 5) st.moved = true;
       if (!st.moved) return;
-      st.tx = st.ox + ddx; st.ty = st.oy + ddy;     // цель = куда тянем
+      st.tx = st.ox + ddx * TIP_MEMB;      // мембрана: тянется с сопротивлением
+      st.ty = st.oy + ddy * TIP_MEMB;
     }, { passive: true });
-    const up = () => { if (!st.down) return; st.down = false;
-      if (st.moved) this._tipClose(); };             // отпустил после смаха → схлопнуть из текущей позы
+    const up = () => { if (!st.down) return; st.down = false; pn.classList.remove('grab');
+      if (st.moved) this._tipClose(); };
     pn.addEventListener('pointerup', up);
     pn.addEventListener('pointercancel', up);
 
@@ -727,28 +724,23 @@ export const SettingsMenu = {
     st.closing = true;
     this._tip = null;
     const pn = st.pn;
+    // ★ схлопываемся из ТЕКУЩЕЙ (возможно искажённой) позы ★
+    const cur = getComputedStyle(pn).transform;
     st.anims.forEach(a => { try { a.cancel(); } catch (e) {} });
-    // схлопываемся В (?) из ТЕКУЩЕЙ позы (с учётом смаха)
-    const cur = `translate(${st.ox.toFixed(1)}px,${st.oy.toFixed(1)}px)`;
+    pn.style.transition = 'none';
+    pn.style.transform = (cur && cur !== 'none') ? cur : (st._z ? pn.style.transform : 'none');
+    void pn.offsetWidth;
     pn.querySelector('.tip-in').style.transition = 'opacity .1s';
     pn.querySelector('.tip-in').style.opacity = '0';
-    const a = pn.animate(
-      [{ transform: cur + ' scale(1,1)', opacity: 1 },
-       { transform: st.T0.replace('translate', 'translate').replace(/^/, cur === 'translate(0.0px,0.0px)' ? '' : '') && (st.T0x || (st.T0x = st.T0)), opacity: 0 }],
-      { duration: instant ? 60 : (this._rm ? 90 : 260), easing: 'cubic-bezier(.4,0,.7,1)', fill: 'forwards' });
-    // целевой transform = T0, но с текущим смещением смаха → плавно к иконке
-    pn.style.transition = 'none';
-    a.cancel();
-    pn.animate(
-      [{ transform: `translate(${st.ox.toFixed(1)}px,${st.oy.toFixed(1)}px)`, opacity: 1 },
-       { transform: st.T0, opacity: 0 }],
-      { duration: instant ? 60 : (this._rm ? 90 : 260), easing: 'cubic-bezier(.4,0,.7,1)', fill: 'forwards' });
+    pn.style.transition = 'transform .3s cubic-bezier(.4,0,.7,1),opacity .3s ease,border-radius .3s';
+    pn.style.transform = st.T0;
+    pn.style.opacity = '0';
+    pn.style.borderRadius = '50%';
     st.catch.remove();
-    setTimeout(() => pn.remove(), instant ? 70 : 280);
+    setTimeout(() => pn.remove(), instant ? 70 : 310);
   },
   _tipTick(dt) {
     const st = this._tip; if (!st || st.closing) return;
-    // вода: позиция догоняет цель пружиной
     const [nx, nv] = spr(st.ox, st.vx, st.down ? st.tx : 0, TIP_SPR.k, TIP_SPR.c, dt);
     const [ny, nvy] = spr(st.oy, st.vy, st.down ? st.ty : 0, TIP_SPR.k, TIP_SPR.c, dt);
     st.ox = nx; st.vx = nv; st.oy = ny; st.vy = nvy;
@@ -759,10 +751,11 @@ export const SettingsMenu = {
     }
     const sp = Math.hypot(st.vx, st.vy);
     const stretch = Math.min(sp / 2200, .22);
-    const ang = Math.atan2(st.vy, st.vx);
-    const sk = clamp(-st.vx / 900, -6, 6);
+    const grab = st.down ? .05 : 0;                     // squash захвата
+    const sk = clamp(-st.vx / 900, -7, 7);
     st.pn.style.transform =
-      `translate(${st.ox.toFixed(2)}px,${st.oy.toFixed(2)}px) rotate(${(ang * 0.02).toFixed(3)}rad) skewX(${sk.toFixed(2)}deg) scale(${(1 + stretch).toFixed(4)},${(1 - stretch * .5).toFixed(4)})`;
+      `translate(${st.ox.toFixed(2)}px,${st.oy.toFixed(2)}px) skewX(${sk.toFixed(2)}deg) ` +
+      `scale(${(1 + stretch).toFixed(4)},${(1 - stretch * .5 + grab).toFixed(4)})`;
     st._z = true;
   },
 
@@ -925,6 +918,7 @@ export const SettingsMenu = {
       c.ticks[j].classList.toggle('on', on); c.ticks[j].setAttribute('aria-checked', on); }
     if (c.idx !== i) { c.idx = i; c.changed = true; } },
   _release(c) {
+    if (c.cont) this._hlClear(c);                 // ★ зона не остаётся ★
     if (c.key === 'audioMode') { const val = c.ticks[c.idx]?.dataset.val; if (!val) return;
       this._demoMode(val); this._buzz(this._vib ? [10, 26, 12] : 10, c.knob);
       if (Settings.current[c.key] !== val) { Settings.set(c.key, val); this._audioMode(); this._dirtyNow(); }
@@ -956,7 +950,6 @@ export const SettingsMenu = {
     this._seg.set(seg, c);
     c.measureLb = () => { const r = seg.getBoundingClientRect();
       c.lb = items.map(el => { const b = el.getBoundingClientRect();
-        const tw = el.firstChild?.getBoundingClientRect?.();
         return { el, left: b.left - r.left, w: b.width }; }); };
     c.measure = () => { const r = seg.getBoundingClientRect();
       c.rect = r; c.w = r.width / n - 6; c.h = r.height - 6; c.segW = r.width / n;
@@ -1041,10 +1034,9 @@ export const SettingsMenu = {
       const [wx, wv] = spr(c.kw, c.kwV, c.kwT, SPR_W.k, SPR_W.c, dt);
       c.kw = wx; c.kwV = wv;
       this._hapt(c, dt); this._draw(c);
-      if (!c.downT && Math.abs(c.v) < .05 && Math.abs(c.x - c.target) < .05 &&
-          Math.abs(c.kw - c.kwT) < .3 && c.comp < .002 && c.fS < .002) {
-        c.x = c.target; c.v = 0; c.vS = 0; c.kw = c.kwT; c.kwV = 0;
-        c.comp = 0; c.fS = 0; c.hold = 0;
+      if (!c.downT && Math.abs(c.v) < .02 && Math.abs(c.x - c.target) < .02 &&
+          Math.abs(c.kw - c.kwT) < .2 && c.comp < .002 && c.fS < .002) {
+        c.v = 0; c.vS = 0; c.comp = 0; c.fS = 0; c.hold = 0;
         this._draw(c, true); c._set = true; }
     });
     this._seg.forEach(c => {
@@ -1052,7 +1044,7 @@ export const SettingsMenu = {
       if (!c.measured) c.measure();
       if (c._set) return;
       const brk = !c.drag && now < c.brake;
-      const ad = adapt(TK_K, 1, c.target - c.x, TK_REF, .9);
+      const ad = adapt(TK_K, 1, c.target - c.x, TK_REF, .35);
       const [nx, nv] = spr(c.x, c.v, brk ? c.x : c.target, brk ? 90 : (c.drag ? SPR_D.k : ad.k),
         brk ? BRAKE_C : (c.drag ? SPR_D.c : ad.c), dt);
       c.x = nx; c.v = nv; c.vS = sm(c.vS, c.v, dt, VSM);
@@ -1063,9 +1055,9 @@ export const SettingsMenu = {
       c.comp = sm(c.comp, fc(p), dt, C_SM); c.fS = sm(c.fS, c.f, dt, F_SM);
       c.hold = sm(c.hold, c.downT ? 1 : 0, dt, 13);
       this._hapt(c, dt); this._drawSeg(c);
-      if (!c.downT && Math.abs(c.v) < .05 && Math.abs(c.x - c.target) < .05 && Math.abs(c.y) < .1 &&
+      if (!c.downT && Math.abs(c.v) < .02 && Math.abs(c.x - c.target) < .02 && Math.abs(c.y) < .08 &&
           c.comp < .002 && c.fS < .002) {
-        c.x = c.target; c.y = 0; c.v = 0; c.vy = 0; c.comp = 0; c.fS = 0; c.hold = 0;
+        c.v = 0; c.vy = 0; c.y = 0; c.comp = 0; c.fS = 0; c.hold = 0;
         this._drawSeg(c, true); c._set = true; }
     });
     const tb = this._tab;
@@ -1077,14 +1069,14 @@ export const SettingsMenu = {
       tb.x = nx; tb.v = nv; tb.vS = sm(tb.vS, tb.v, dt, VSM);
       tb.fS = sm(tb.fS, tb.f, dt, F_SM); tb.hold = sm(tb.hold, tb.downT ? 1 : 0, dt, 13);
       const raw = clamp((tb.x - tb.centers[0]) / tb.segW, 0, TABS.length - 1);
-      const pa = adapt(PG_K, 1, raw - this._px, 1.6, .9);
+      const pa = adapt(PG_K, 1, raw - this._px, 1.6, PG_BOOST);
       const z = Math.max(PG_ZM, PG_Z0 - Math.min(Math.abs(tb.vS) / PG_VREF, PG_Z0 - PG_ZM));
       const [px, pv] = sprZ(this._px, this._pv, raw, pa.k, 2 * z * Math.sqrt(pa.k), dt);
       this._px = px; this._pv = pv;
       this._drawTab();
-      const settled = !tb.downT && Math.abs(tb.v) < .05 && Math.abs(tb.x - tb.target) < .05 &&
-        Math.abs(this._pv) < .005 && Math.abs(this._px - raw) < .002 && tb.fS < .002 && tb.hold < .002;
-      if (settled) { tb.x = tb.target; tb.v = 0; tb.vS = 0; tb.fS = 0; tb.hold = 0;
+      const settled = !tb.downT && Math.abs(tb.v) < .02 && Math.abs(tb.x - tb.target) < .02 &&
+        Math.abs(this._pv) < .004 && Math.abs(this._px - raw) < .002 && tb.fS < .002 && tb.hold < .002;
+      if (settled) { tb.v = 0; tb.vS = 0; tb.fS = 0; tb.hold = 0;
         this._px = Math.round(this._px); this._pv = 0;
         this._drawTab(true); tb._set = true; }
     }
@@ -1108,12 +1100,11 @@ export const SettingsMenu = {
     if (force || Math.abs(c._c - c.comp) > .015) {
       k.style.setProperty('--comp', c.comp.toFixed(3));
       k.style.setProperty('--compdir', c.side || 1); c._c = c.comp; }
-    // ★ блик МГНОВЕННО с шайбой: без сглаживания ★
     const tilt = this._rm ? 0 : clamp(-c.vS * .05, -5, 5);
     if (force || Math.abs(c._t - tilt) > .1) { k.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); c._t = tilt; }
     const w = Math.max(0, clamp(c.x, c.min, c.max) - c.min);
     if (c.fill && (force || Math.abs(w - c._fw) > .6)) { c.fill.style.width = w.toFixed(1) + 'px'; c._fw = w; }
-    if (!c.cont) this._hl(c, c.x, c.kw / 2);
+    if (!c.cont) this._hl(c, c.x, (c.kw * sx) / 2);      // ★ 1:1 с видимой шайбой ★
     if (c.cont && c.drag) { const v = c.valAt(c.x);
       if (v !== c.lastV) { c.lastV = v; if (c.lab) c.lab.textContent = v;
         if (c.touched) { if (v !== c.startV) c.changed = true; c.onLive?.(v); } } }
@@ -1134,7 +1125,7 @@ export const SettingsMenu = {
       t.style.setProperty('--compdir', c.side || 1); c._c = c.comp; }
     const tilt = this._rm ? 0 : clamp(-c.vS * .05, -5, 5);
     if (force || Math.abs(c._t - tilt) > .1) { t.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); c._t = tilt; }
-    this._hl(c, c.x, c.w / 2);
+    this._hl(c, c.x, (c.w * sx) / 2);
   },
 
   _initTab() { const bar = document.getElementById('tabbar'); if (!bar) return;
@@ -1173,7 +1164,8 @@ export const SettingsMenu = {
     const w = tb.segW - 8, h = r.height - 12;
     pill.style.width = w + 'px'; pill.style.height = h + 'px'; tb.halfW = w / 2;
     tb.lb = [...bar.querySelectorAll('.tab-lbl')].map(el => { const b = el.getBoundingClientRect();
-      return { el, left: b.left - r.left, w: b.width }; }); },
+      return { el, left: b.left - r.left, w: b.width }; });
+    tb.tabs = [...bar.querySelectorAll('.tab')]; },
   _tDown(e) { if (!this._on) return; this._retryMusic();
     const bar = document.getElementById('tabbar');
     try { bar.setPointerCapture(e.pointerId); } catch (x) {}
@@ -1219,7 +1211,17 @@ export const SettingsMenu = {
     if (force || Math.abs(tb._f - tb.fS) > .02) { pill.style.setProperty('--depth', tb.fS.toFixed(3)); tb._f = tb.fS; }
     const tilt = this._rm ? 0 : clamp(-tb.vS * .05, -5, 5);
     if (force || Math.abs(tb._t - tilt) > .1) { pill.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); tb._t = tilt; }
-    this._hl(tb, tb.x, tb.halfW);
+    const halfVis = tb.halfW * sx;
+    this._hl(tb, tb.x, halfVis);
+    // ★ иконки вкладок под пилюлей тоже зеленеют ★
+    if (tb.tabs.length) {
+      for (let i = 0; i < tb.tabs.length; i++) {
+        const ci = tb.centers[i];
+        const cov = Math.min(tb.x + halfVis, ci + tb.segW / 2) - Math.max(tb.x - halfVis, ci - tb.segW / 2);
+        const on = cov > tb.segW * .3;
+        if (tb._gnd[i] !== on) { tb.tabs[i].classList.toggle('gnd', on); tb._gnd[i] = on; }
+      }
+    }
     if (this._pagesEl) {
       const target = Math.round(this._px * this._vw);
       if (force || target !== this._sl) { this._pagesEl.scrollLeft = target; this._sl = target; }
@@ -1431,7 +1433,6 @@ export const SettingsMenu = {
 .tip-icon:active{transform:scale(.9);background:rgba(255,255,255,.22);}
 .tip-icon.btn-tip{position:absolute;right:14px;top:50%;transform:translateY(-50%);z-index:4;}
 
-/* ★ ЗЕЛЁНЫЙ ТЕКСТ ПОД СТЕКЛОМ: жёсткие стопы градиента по краям шайбы ★ */
 .hl-t{--kl:0px;--kr:0px;color:transparent;
   -webkit-background-clip:text;background-clip:text;
   background-image:linear-gradient(90deg,#fff 0 var(--kl),${GREEN} var(--kl) var(--kr),#fff var(--kr) 100%);}
@@ -1444,9 +1445,10 @@ export const SettingsMenu = {
   background:linear-gradient(90deg,rgba(255,255,255,.8),#fff);
   box-shadow:0 0 16px rgba(255,255,255,.45);pointer-events:none;}
 .ticks .rail,.ticks .fill{top:43px;}
+/* ★ ШАЙБА: ПРОЗРАЧНОЕ стекло — без матовости, текст под ней читается ★ */
 .knob{position:absolute;top:0;left:0;width:46px;height:30px;border-radius:999px;z-index:3;pointer-events:none;
-  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.46);
-  -webkit-backdrop-filter:blur(2px) brightness(1.12);backdrop-filter:blur(2px) brightness(1.12);
+  will-change:transform;
+  background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.46);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.68),inset 0 -1px 2px rgba(255,255,255,.22),
     inset 0 0 12px rgba(255,255,255,calc(var(--comp,0)*.34)),0 var(--lift,8px) 18px rgba(0,0,0,.45);}
 .rim{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;
@@ -1473,7 +1475,6 @@ export const SettingsMenu = {
 .tick.on{color:#fff;}
 .tick-dot{display:block;width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.5;
   transition:opacity .2s,box-shadow .2s,transform .2s;}
-/* ★ точка прячется, когда шайба на стопе — текст не перекрыт ★ */
 .tick.on .tick-dot{opacity:0;transform:scale(.4);}
 .tick-lbl{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
   font-size:10px;font-weight:640;text-align:center;line-height:1.15;white-space:nowrap;
@@ -1483,8 +1484,7 @@ export const SettingsMenu = {
   background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.12);
   box-shadow:inset 0 2px 7px rgba(0,0,0,.5);touch-action:none;user-select:none;-webkit-user-select:none;}
 .seg-thumb{position:absolute;left:0;top:50%;z-index:1;border-radius:999px;pointer-events:none;
-  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.42);
-  -webkit-backdrop-filter:blur(2px) brightness(1.12);backdrop-filter:blur(2px) brightness(1.12);
+  will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.42);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.6),inset 0 -1px 2px rgba(255,255,255,.18),
     inset 0 0 12px rgba(255,255,255,calc(var(--comp,0)*.3)),0 5px 16px rgba(0,0,0,.42);}
 .seg-item{flex:1;position:relative;z-index:2;background:none;border:none;cursor:pointer;
@@ -1504,15 +1504,18 @@ export const SettingsMenu = {
 .tab:active{transform:scale(.93);}
 .tab-ico{width:22px;height:22px;fill:currentColor;stroke:currentColor;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 4px rgba(0,0,0,.6));
-  transition:transform .34s cubic-bezier(.22,.9,.24,1),color .28s ease;color:rgba(255,255,255,.5);}
-.tab.on .tab-ico{transform:scale(1.14) translateY(-1px);color:#fff;}
+  transition:transform .34s cubic-bezier(.22,.9,.24,1),color .18s ease;color:rgba(255,255,255,.5);}
+.tab.on .tab-ico{color:#fff;}
+/* ★ иконка под пилюлей — зелёная ★ */
+.tab.gnd .tab-ico{color:${GREEN};}
+.tab.gnd.on .tab-ico{color:${GREEN};}
+.tab-ico{transform:none;}
+.tab.on .tab-ico{transform:scale(1.14) translateY(-1px);}
 .tab-lbl{font-size:10.5px;font-weight:640;letter-spacing:-.05px;}
 .tabpill{position:absolute;left:0;top:50%;z-index:2;border-radius:999px;pointer-events:none;
-  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.44);
-  -webkit-backdrop-filter:blur(3px) brightness(1.1);backdrop-filter:blur(3px) brightness(1.1);
+  will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.44);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.62),inset 0 -1px 2px rgba(255,255,255,.2),0 6px 20px rgba(0,0,0,.42);}
 
-/* ---------- МОРФ-МЕНЮ ---------- */
 .m-ov{position:absolute;inset:0;z-index:80;background:rgba(0,0,0,0);transition:background .3s ease;}
 .m-ov.show{background:rgba(3,2,8,.5);}
 .m-pn{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:1;
@@ -1532,17 +1535,16 @@ export const SettingsMenu = {
 .m-pn.ready .mn-b{pointer-events:auto;}
 .m-ov.out .mn-b{opacity:0;}
 
-/* ---------- ОКНО (?) : матовое стекло, тянется как капля ---------- */
 .tip-catch{position:absolute;inset:0;z-index:88;background:transparent;}
 .tip-pn{position:absolute;z-index:89;box-sizing:border-box;padding:14px 16px;border-radius:20px;
-  max-width:260px;touch-action:none;cursor:grab;
+  max-width:260px;touch-action:none;cursor:grab;will-change:transform;
   background:rgba(28,24,44,.66);
   -webkit-backdrop-filter:blur(26px) saturate(1.8) brightness(1.05);
   backdrop-filter:blur(26px) saturate(1.8) brightness(1.05);
   border:1px solid rgba(255,255,255,.24);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.38),0 18px 44px rgba(0,0,0,.55);
   transform-origin:center;}
-.tip-pn:active{cursor:grabbing;}
+.tip-pn.grab{cursor:grabbing;}
 .tip-in{font-size:12.5px;line-height:1.5;color:rgba(255,255,255,.92);
   text-shadow:0 1px 3px rgba(0,0,0,.5);}
 

@@ -1,18 +1,20 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. iOS 26 Liquid Glass. ФИНАЛ.
+// Woland's Mansion — Настройки. iOS-стекло БЕЗ преломления и отражений.
 // ----------------------------------------------------------------------------
-// • ОДИН фон: WebGL-туман на весь экран. Страницы листаются СКРОЛЛОМ
-//   (scrollLeft), а не transform → backdrop root не создаётся → преломление
-//   не сбрасывается при перелистывании и дублей фона нет.
-// • Линза без складок: плоская центральная полоса + профиль u^1.8 +
-//   scale, при котором производная смещения < 1 → НЕТ раздвоения;
-//   центр чистый, к кромке — плавный 3D-изгиб.
-// • Шайба селектора растёт под активную надпись: текст целиком под стеклом,
-//   в плоской зоне → читается чётко, не искажается и не обрезается.
-// • Морф-меню: чистый transform (WAAPI) из rect кнопки → текст «из сжатого
-//   в широкий», без переносов по пикселю и без дёрганья.
-// • Отражение: блик смещается по скорости (--tilt).
+// • Преломление/отражения УДАЛЕНЫ. Стекло = матовый blur + кромка.
+// • Текст ПОД шайбой/пилюлей/сегментом становится ЗЕЛЁНЫМ ровно в её границах
+//   (background-clip:text + жёсткие стопы по краям); снаружи остаётся белым.
+// • Блики едут МГНОВЕННО с шайбой (без сглаженного --tilt).
+// • Точка стопа скрывается, когда шайба на ней (не перекрывает текст).
+// • Морф-меню: кнопка-якорь прячется на время окна и возвращается Отменой;
+//   кнопки окна кликабельны только после полного появления.
+// • (?) → маленькое окно на матовом стекле у кнопки; тянется пальцем как капля
+//   (пружина + деформация), при отпускании схлопывается в (?) из текущей позы;
+//   клик вне — тоже схлопывает; открыто всегда не более одного.
+// • Звук сброса: +0.5 c (cut 1.3).
+// • Система: Стереть все данные игры / Рекомендуемые настройки / Логи /
+//   Степень логов. «Очистить шейдеры» удалена.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -36,26 +38,17 @@ const TABS = [
 ];
 
 const SND = { click: 'btn_click', select: 'btn_select', back: 'btn_back', save: 'transition', wipe: 'reset' };
-const SND_LEN = { btn_click: .30, btn_select: .30, btn_back: .35, transition: .50, reset: .80 };
-const WIPE_CUT = 0.8;
+const SND_LEN = { btn_click: .30, btn_select: .30, btn_back: .35, transition: .50, reset: 1.30 };
+const WIPE_CUT = 1.3;                    // сброс: базовые 0.5 + 0.3 + 0.5
 
-// ---------- геометрия ----------
 const KN_W = 46, KN_H = 30, KN_HW = 23;
 const PAD = 30, GROW = 1.22;
 const CY_SL = 28, CY_TK = 46;
-const LBL_PAD = 22;                 // запас ширины шайбы под надпись
+const LBL_PAD = 22;
+const GREEN = '#5BE584';
 
-// ---------- линза: безопасные масштабы (без складок) ----------
-const LENS_BAND = 0.34;             // плоская центральная полоса (доля R)
-const LENS_EXP = 1.8;
-const LENS_SCALE_KNOB = 5.5;        // |d disp/dp| < 1 → нет раздвоения
-const LENS_SCALE_PILL = 8;
-const LENS_SCALE_SEG = 6;
-const LENS_SCALE_BTN = 5;
-
-// ---------- физика ----------
 const SPR = { k: 250, c: 31.6 }, SPR_D = { k: 880, c: 62.4 };
-const SPR_W = { k: 320, c: 36 };    // пружина ширины шайбы
+const SPR_W = { k: 320, c: 36 };
 const BRAKE_MS = 65, BRAKE_C = 86;
 const ST_DIV = 1600, ST_MAX = .20, VOL_P = .46, SKEW = 2.0, VSM = 32, DEAD = .22;
 const P_SOFT = 52, C_MAX = .24, W_PUSH = 5, C_SM = 22;
@@ -64,13 +57,15 @@ const SY = 4, TENS = 28;
 const TK_K = 460, TK_Z = .96, TK_REF = 220, TK_BOOST = 1.2;
 const PG_K = 380, PG_Z0 = .9, PG_ZM = .5, PG_VREF = 2200;
 const HPX = 12;
+// капля-окно (?)
+const TIP_SPR = { k: 190, c: 26 };
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('settings', a, m, c, e); } catch (x) {} };
 
 // ============================================================================
-// ★ ТУМАН: один WebGL-слой на весь экран, 24 к/с ★
+// ★ ТУМАН: один WebGL-слой, 24 к/с ★
 // ============================================================================
 const Fog = {
   _cv: null, _gl: null, _u: null, _raf: null, _t0: 0, _last: 0, _on: false, _onR: null,
@@ -141,7 +136,7 @@ void main(){
         gl.uniform1f(this._u.T, (now - this._t0) / 1000);
         gl.drawArrays(gl.TRIANGLES, 0, 6); };
       this._raf = requestAnimationFrame(loop);
-      L('fog', 'единый туман 24 к/с', ['Fog.mount()']);
+      L('fog', 'туман 24 к/с', ['Fog.mount()']);
       return true;
     } catch (e) { L('fog', 'фолбэк CSS', ['Fog.mount()'], e, 'warn'); return false; }
   },
@@ -154,72 +149,6 @@ void main(){
     try { this._gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch (e) {}
     if (this._cv) this._cv.remove();
     this._cv = null; this._gl = null; }
-};
-
-// ============================================================================
-// ★ ЛИНЗА БЕЗ СКЛАДОК ★
-// Профиль: 0 в плоской полосе |t|<band, далее u^1.8 к кромке.
-// scale подобран так, что |d(smещение)/d(pix)| < 1 → раздвоение невозможно.
-// Одна карта на ВЫСОТУ (тянется по ширине) → рост шайбы не пересобирает её.
-// ============================================================================
-const Lens = {
-  ok: false, _host: null, _cache: new Map(),
-  init() {
-    if (this._host) return this.ok;
-    try {
-      const bf = window.CSS?.supports ? (CSS.supports('backdrop-filter', 'blur(2px)') || CSS.supports('-webkit-backdrop-filter', 'blur(2px)')) : false;
-      if (!bf) { this.ok = false; return false; }
-      const host = document.createElement('div');
-      host.id = 'wm-gl-defs'; host.setAttribute('aria-hidden', 'true');
-      host.style.cssText = 'position:fixed;width:0;height:0;overflow:hidden;opacity:0;pointer-events:none;';
-      host.innerHTML = '<svg width="0" height="0" style="position:absolute" xmlns="http://www.w3.org/2000/svg"><defs></defs></svg>';
-      document.body.appendChild(host); this._host = host; this.ok = true;
-      L('lens', 'линза без складок активна', ['Lens.init()']);
-      return true;
-    } catch (e) { this.ok = false; return false; }
-  },
-  _map(hCss, scale) {
-    const W = 240, H = Math.max(16, Math.round(hCss * 2));
-    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    const cx = cv.getContext('2d'), im = cx.createImageData(W, H), d = im.data;
-    const hw = W / 2, hh = H / 2, R = hh, bx = Math.max(0, hw - R);
-    for (let y = 0; y < H; y++) { const py = (y + .5) - hh;
-      for (let x = 0; x < W; x++) { const px = (x + .5) - hw;
-        const qx = Math.max(0, Math.abs(px) - bx) * (px < 0 ? -1 : 1);
-        const len = Math.hypot(qx, py);
-        let r8 = 128, g8 = 128;
-        const t = len / R;
-        if (t < 1 && t > LENS_BAND && len > 1e-4) {
-          const u = (t - LENS_BAND) / (1 - LENS_BAND);
-          const m = Math.pow(u, LENS_EXP);
-          r8 = 128 - (qx / len) * m * 127;
-          g8 = 128 - (py / len) * m * 127;
-        }
-        const i = (y * W + x) * 4;
-        d[i] = clamp(r8, 0, 255); d[i + 1] = clamp(g8, 0, 255); d[i + 2] = 128; d[i + 3] = 255; } }
-    cx.putImageData(im, 0, 0);
-    return cv.toDataURL('image/png');
-  },
-  css(hCss, scale, o = {}) {
-    const H = Math.round(hCss);
-    const fb = o.fallback || 'blur(16px) saturate(1.7) brightness(1.1)';
-    if (!this.ok || H < 8) return fb;
-    const key = `${H}_${scale}`;
-    let id = this._cache.get(key);
-    if (!id) { id = 'wgl' + this._cache.size;
-      const f = document.createElementNS('http://www.w3.org/2000/svg', 'filter');
-      f.setAttribute('id', id); f.setAttribute('x', '0%'); f.setAttribute('y', '0%');
-      f.setAttribute('width', '100%'); f.setAttribute('height', '100%');
-      f.setAttribute('filterUnits', 'objectBoundingBox');
-      f.setAttribute('color-interpolation-filters', 'sRGB');
-      f.innerHTML = `<feImage result="m" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="${this._map(H, scale)}"/>
-        <feDisplacementMap in="SourceGraphic" in2="m" scale="${scale}" xChannelSelector="R" yChannelSelector="G"/>`;
-      this._host.querySelector('defs').appendChild(f); this._cache.set(key, id); }
-    return `url(#${id}) saturate(${o.sat ?? 1.28}) brightness(${o.br ?? 1.15})`;
-  },
-  applyH(el, hCss, scale, o) { if (!el) return; const v = this.css(hCss, scale, o);
-    el.style.backdropFilter = v; el.style.webkitBackdropFilter = v; },
-  destroy() { if (this._host) this._host.remove(); this._host = null; this._cache.clear(); this.ok = false; }
 };
 
 const Ticker = {
@@ -271,10 +200,10 @@ const TIPS = {
   render3D: 'Качество 3D-рендеринга объектов и окружения.',
   textureQuality: 'Детализация текстур поверхностей.',
   drawDistance: 'Как далеко видны объекты. Влияет на производительность.',
-  resetAll: 'Вернуть все настройки к заводским. Игра перезапустится.',
-  clearCache: 'Очистить кэш медиа и кода. Игра перезапустится.',
-  clearShaders: 'Очистить кэш GPU-шейдеров. Пересоберутся автоматически.',
-  saveLogs: 'Сохранить логи работы приложения в файл.'
+  resetAll: 'Полностью стереть данные игры: кэш, сохранения, настройки и логи. Игра перезапустится.',
+  recommended: 'Вернуть все настройки к рекомендуемым значениям.',
+  logs: 'Сохранить логи работы приложения в файл.',
+  logLevel: 'Насколько подробно вести журнал: всё, обычное или только ошибки.'
 };
 
 export const SettingsMenu = {
@@ -282,22 +211,24 @@ export const SettingsMenu = {
 
   _on: false, _leaving: false, _lock: 0, _vib: false, _rm: false,
   _mus: null, _demo: null, _mt: 0, _mload: null, _mretry: false, _mwatch: null,
-  _vis: null, _ro: null, _tip: null, _tipH: null, _tipHost: null, _dlg: false, _pend: null,
+  _vis: null, _ro: null, _dlg: false, _pend: null,
   _snap: null, _dT: null, _saveBtn: null, _backBtn: null, _lay: null, _lv: null,
   _pagesEl: null, _px: 0, _pv: 0, _vw: 0, _sl: -1,
-  _refr: false, _ctl: new Map(), _seg: new Map(), _pages: [],
-  _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, brake: 0, tilt: 0,
+  _ctl: new Map(), _seg: new Map(), _pages: [],
+  _tip: null,            // окно (?)
+  _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, brake: 0,
           downT: 0, downX: 0, moved: false, downIdx: 0, drag: false,
-          centers: [], segW: 0, pad: 8, halfW: 0, rect: null,
-          pathAcc: 0, lastVib: 0, touchF: 0, _lastX: null, _css: '', _f: -1, _c: -1, _t: -99, _set: false },
+          centers: [], segW: 0, pad: 8, halfW: 0, rect: null, lb: [],
+          pathAcc: 0, lastVib: 0, touchF: 0, _lastX: null, _css: '', _f: -1, _c: -1, _t: -99,
+          _hlI: -2, _set: false },
 
   _snd(kind) { const id = SND[kind]; if (!id) return;
     const e = window.SoundsEngine; if (!e) return;
     const now = performance.now(); if (now < this._lock) return;
-    let sec = e.loadedBuffers?.[id]?.duration ?? SND_LEN[id] ?? .3, cut = 0;
-    if (kind === 'wipe') { cut = WIPE_CUT; sec = Math.min(sec, WIPE_CUT); }
-    this._lock = now + Math.min(140, Math.ceil(sec * 1000) + 20);
-    try { e.play(id, { type: 'effects', dolby: false, volume: 1, cutTo: cut }); } catch (x) {} },
+    let sec = e.loadedBuffers?.[id]?.duration ?? SND_LEN[id] ?? .3;
+    if (kind === 'wipe') sec = Math.min(sec, WIPE_CUT);
+    this._lock = now + Math.min(160, Math.ceil(sec * 1000) + 20);
+    try { e.play(id, { type: 'effects', dolby: false, volume: 1, cutTo: kind === 'wipe' ? WIPE_CUT : 0 }); } catch (x) {} },
   _sndF(kind) { this._lock = 0; this._snd(kind); },
 
   _stopOtherMusic() {
@@ -306,7 +237,7 @@ export const SettingsMenu = {
     e.activeSounds.forEach(s => { try {
       const rec = e._chains?.get?.(s);
       if (rec && rec.type === 'music' && rec.id !== MUSIC_ID) { e.stop(s); n++; } } catch (x) {} });
-    if (n) L('stop-other-music', 'чужих музыкальных источников остановлено: ' + n, ['_stopOtherMusic()']);
+    if (n) L('stop-other-music', 'чужих источников остановлено: ' + n, ['_stopOtherMusic()']);
   },
 
   _buzz(ms, el) { if (this._vib) { try { navigator.vibrate(ms); } catch (e) {} return; }
@@ -335,6 +266,34 @@ export const SettingsMenu = {
   _dirtyNow() { if (this._dT) { clearTimeout(this._dT); this._dT = null; }
     const d = !this._eq(); this.hasUnsavedChanges = d; this._saveBtn?.classList.toggle('show', d); },
 
+  // ---------- ЗЕЛЁНАЯ ПОДСВЕТКА ТЕКСТА ПОД СТЕКЛОМ ----------
+  _hl(c, x, halfW) {
+    if (!c.lb || !c.lb.length) return;
+    let hit = -1, best = 0;
+    for (let i = 0; i < c.lb.length; i++) {
+      const b = c.lb[i];
+      const ov = Math.min(x + halfW, b.left + b.w) - Math.max(x - halfW, b.left);
+      if (ov > best) { best = ov; hit = i; }
+    }
+    if (hit !== c._hlI) {
+      if (c._hlI >= 0 && c.lb[c._hlI]) { const e0 = c.lb[c._hlI].el;
+        e0.style.setProperty('--kl', '0px'); e0.style.setProperty('--kr', '0px'); }
+      c._hlI = hit; c._klv = -1;
+    }
+    if (hit < 0) return;
+    const b = c.lb[hit];
+    const kl = clamp((x - halfW) - b.left, 0, b.w);
+    const kr = clamp((x + halfW) - b.left, 0, b.w);
+    if (Math.abs(kl - (b._kl ?? -1)) > .4 || Math.abs(kr - (b._kr ?? -1)) > .4) {
+      b.el.style.setProperty('--kl', kl.toFixed(1) + 'px');
+      b.el.style.setProperty('--kr', kr.toFixed(1) + 'px');
+      b._kl = kl; b._kr = kr;
+    }
+  },
+  _hlClear(c) { if (c._hlI >= 0 && c.lb?.[c._hlI]) { const e0 = c.lb[c._hlI].el;
+    e0.style.setProperty('--kl', '0px'); e0.style.setProperty('--kr', '0px'); e0._kl = e0._kr = -1; }
+    c._hlI = -2; },
+
   // ---------- вход / выход ----------
   start() {
     const box = document.getElementById('game-container');
@@ -344,7 +303,7 @@ export const SettingsMenu = {
     this._on = true; this._leaving = false; this._lock = 0; this._dlg = false; this._mretry = false;
     this._vib = !!navigator.vibrate;
     this._rm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this._ctl.clear(); this._seg.clear(); this._pages = [];
+    this._ctl.clear(); this._seg.clear(); this._pages = []; this._tip = null;
     this._px = 0; this._pv = 0; this._sl = -1;
     this._lv = { brightness: Settings.current.brightness, minBrightness: Settings.current.minBrightness };
     this._snap = Object.assign({}, Settings.current);
@@ -357,15 +316,12 @@ export const SettingsMenu = {
     this._saveBtn = box.querySelector('#btn-save');
     this._backBtn = box.querySelector('#btn-back');
 
-    try { this._refr = Lens.init(); } catch (e) { this._refr = false; }
     try { Fog.mount(this._lay); } catch (e) { L('fog', 'mount fail', ['Fog.mount()'], e, 'warn'); }
 
     this._initTab();
     this._startMusic();
     this._preloadDemo();
-    this._tooltips(box);
     Ticker.start((dt, now) => this._tick(dt, now));
-    requestAnimationFrame(() => this._glassAll());
 
     if (!this._rm && this._lay?.animate)
       this._lay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease-out' });
@@ -374,13 +330,13 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: один фон, линза без складок, морф-transform', ['start()']);
+    L('open', 'настройки: без преломления, зелёная подсветка под стеклом', ['start()']);
   },
 
   async leave() {
     if (this._leaving) return;
     this._leaving = true; this._on = false; this._mt++;
-    this._stopDemo(); Ticker.stop();
+    this._stopDemo(); this._tipClose(true); Ticker.stop();
     const clean = this._eq();
     if (!clean && this._snap) { Settings.current = Object.assign({}, this._snap); Settings.apply(); }
     const F = this._rm ? 200 : 1500;
@@ -395,13 +351,12 @@ export const SettingsMenu = {
     this._cleanup();
     L('close', 'выход: затемнение ' + F + 'мс', ['leave()']);
   },
-  _cleanup() { Ticker.stop(); Fog.unmount(); this._unTips();
+  _cleanup() { Ticker.stop(); Fog.unmount();
     if (this._ro) { this._ro.disconnect(); this._ro = null; }
     if (this._vis) { document.removeEventListener('visibilitychange', this._vis); this._vis = null; }
     if (this._dT) { clearTimeout(this._dT); this._dT = null; }
     if (this._mwatch) { clearInterval(this._mwatch); this._mwatch = null; }
-    this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null; this._pagesEl = null;
-    Lens.destroy(); },
+    this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null; this._pagesEl = null; },
 
   // ---------- музыка ----------
   _ensureBuf(e) { if (e.loadedBuffers[MUSIC_ID] || this._mload) return;
@@ -499,42 +454,6 @@ export const SettingsMenu = {
     host.addEventListener('pointercancel', up, true);
     host.addEventListener('pointerleave', up, true);
   },
-  _glassAll() {
-    if (!this._lay) return;
-    try {
-      this._lay.querySelectorAll('.g-btn').forEach(b => {
-        const r = b.getBoundingClientRect(); if (r.height < 8) return;
-        if (r.width > 280) { const v = 'blur(18px) saturate(1.7) brightness(1.1)';
-          b.style.backdropFilter = v; b.style.webkitBackdropFilter = v; return; }
-        Lens.applyH(b, r.height, LENS_SCALE_BTN, { sat: 1.3, br: 1.16 });
-      });
-      this._lay.querySelectorAll('.knob').forEach(k =>
-        Lens.applyH(k, KN_H * GROW, LENS_SCALE_KNOB, { sat: 1.32, br: 1.18 }));
-      this._lay.querySelectorAll('.seg-thumb').forEach(t => { const r = t.getBoundingClientRect();
-        if (r.height > 8) Lens.applyH(t, r.height, LENS_SCALE_SEG, { sat: 1.28, br: 1.15 }); });
-      const pill = document.getElementById('tabpill');
-      if (pill) { const r = pill.getBoundingClientRect();
-        if (r.height > 8) Lens.applyH(pill, r.height, LENS_SCALE_PILL, { sat: 1.32, br: 1.16 }); }
-    } catch (e) { L('glass-all', 'ошибка навешивания стекла', ['_glassAll()'], e, 'warn'); }
-  },
-
-  _tooltips(host) { this._unTips();
-    const h = e => { const i = e.target.closest('.tip-icon'); if (e.type !== 'click') return;
-      if (i) { e.preventDefault(); e.stopPropagation(); this._snd('click');
-        if (this._tip?.classList.contains('show')) this._hideTip(); else this._showTip(i); }
-      else if (this._tip && !this._tip.contains(e.target)) this._hideTip(); };
-    host.addEventListener('click', h, true); this._tipH = h; this._tipHost = host; },
-  _unTips() { if (this._tipHost && this._tipH) this._tipHost.removeEventListener('click', this._tipH, true);
-    this._hideTip(); this._tipH = null; this._tipHost = null; },
-  _showTip(i) { const t = i.closest('[data-tooltip]')?.dataset.tooltip; if (!t) return;
-    this._hideTip();
-    const el = document.createElement('div'); el.className = 'wm-tooltip'; el.textContent = t;
-    document.body.appendChild(el); this._tip = el;
-    requestAnimationFrame(() => { if (!el.isConnected) return;
-      const r = i.getBoundingClientRect(), b = el.getBoundingClientRect();
-      el.style.left = Math.max(8, Math.min(innerWidth - b.width - 8, r.left + r.width / 2 - b.width / 2)) + 'px';
-      el.style.top = Math.max(8, r.top - b.height - 8) + 'px'; el.classList.add('show'); }); },
-  _hideTip() { if (this._tip) { this._tip.remove(); this._tip = null; } },
 
   // ---------- каркас ----------
   _shell(box) {
@@ -552,7 +471,7 @@ export const SettingsMenu = {
             ${TABS.map(t => `<button class="tab ${this.currentTab === t.id ? 'on' : ''}" role="tab"
               aria-selected="${this.currentTab === t.id}" tabindex="${this.currentTab === t.id ? 0 : -1}" data-cat="${esc(t.id)}">
               <svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[t.icon]}</svg>
-              <span class="tab-lbl">${esc(t.label)}</span></button>`).join('')}
+              <span class="tab-lbl hl-t">${esc(t.label)}</span></button>`).join('')}
             <div class="tabpill" id="tabpill" aria-hidden="true"><span class="rim"></span><span class="spec"></span></div>
           </div>
         </nav>
@@ -575,6 +494,7 @@ export const SettingsMenu = {
 
     backBtn.onclick = async () => {
       if (this._dlg || this._leaving) return;
+      this._tipClose(true);
       this._dirtyNow();
       if (!this.hasUnsavedChanges) { this._snd('back'); await this._exit(); return; }
       this._snd('click');
@@ -590,6 +510,7 @@ export const SettingsMenu = {
 
     saveBtn.onclick = async () => {
       if (this._dlg || this._leaving) return;
+      this._tipClose(true);
       this._dirtyNow();
       if (!this.hasUnsavedChanges) { this._snd('save'); Settings.save();
         this._snap = Object.assign({}, Settings.current); this._dirtyNow(); return; }
@@ -621,6 +542,15 @@ export const SettingsMenu = {
       if (e.key === 'ArrowLeft') to = clamp(i - 1, 0, TABS.length - 1);
       if (e.key === 'Home') to = 0; if (e.key === 'End') to = TABS.length - 1;
       if (to !== null) { e.preventDefault(); this._tap(TABS[to].id); } });
+
+    // (?) — делегировано на весь layout
+    box.addEventListener('click', e => {
+      const ic = e.target.closest('.tip-icon');
+      if (!ic) return;
+      e.preventDefault(); e.stopPropagation();
+      this._snd('click');
+      this._tipOpen(ic);
+    }, true);
   },
   async _exit() {
     const mp = import('./menu.js').catch(e => { L('back', 'menu.js не загружен', ["import('./menu.js')"], e, 'error');
@@ -639,7 +569,7 @@ export const SettingsMenu = {
     el.addEventListener('touchmove', rd, { passive: true });
     el.addEventListener('touchend', () => { c.touchF = 0; }, { passive: true }); },
 
-  // ---------- МОРФ-МЕНЮ: чистый transform, текст из сжатого в широкий ----------
+  // ---------- МОРФ-МЕНЮ (кнопка прячется, Отмена возвращает) ----------
   _menu({ title = '', text = '', items = [], anchor = null }) {
     if (this._dlg) return Promise.resolve(null);
     this._dlg = true; this._buzz(10);
@@ -654,12 +584,15 @@ export const SettingsMenu = {
           `<button class="g-btn ${esc(b.cls || 'ghost')} mn-b" data-i="${i}"><span class="g-face">${esc(b.label)}</span><span class="b-rip"></span></button>`).join('')}</div>
       </div>`;
       ov.appendChild(pn); lay.appendChild(ov);
-      this._hideTip();
 
-      // финальная геометрия сразу (вёрстка фиксирована → текст НЕ переносится)
+      // ★ якорь прячется: дубликата нет ★
+      let anchorHidden = false;
+      if (anchor) { anchor.style.visibility = 'hidden'; anchorHidden = true; }
+
       const fr = pn.getBoundingClientRect();
       const ar = anchor ? anchor.getBoundingClientRect()
         : { left: fr.left + fr.width / 2 - 48, top: fr.top + fr.height / 2 - 21, width: 96, height: 42 };
+      // rect якоря снят ДО скрытия? visibility не меняет геометрию → ок
       const dx = (ar.left + ar.width / 2) - (fr.left + fr.width / 2);
       const dy = (ar.top + ar.height / 2) - (fr.top + fr.height / 2);
       const sx = clamp(ar.width / fr.width, .12, 1), sy = clamp(ar.height / fr.height, .12, 1);
@@ -667,10 +600,8 @@ export const SettingsMenu = {
 
       const inner = pn.firstElementChild;
       const btns = [...pn.querySelectorAll('.mn-b')];
-      pn.style.transform = T0;
-      pn.style.opacity = '.85';
+      pn.style.transform = T0; pn.style.opacity = '.85';
       inner.style.opacity = '0';
-
       const anims = [];
       requestAnimationFrame(() => {
         ov.classList.add('show');
@@ -684,7 +615,8 @@ export const SettingsMenu = {
           [{ opacity: 0, transform: 'translateY(12px) scale(.94)' }, { opacity: 1, transform: 'none' }],
           { duration: this._rm ? 100 : 340, delay: (this._rm ? 40 : 170) + i * 55,
             easing: 'cubic-bezier(.22,.9,.24,1)', fill: 'backwards' })));
-        setTimeout(() => this._glassIn(pn), 80);
+        // ★ кликабельны только после полного появления ★
+        setTimeout(() => pn.classList.add('ready'), this._rm ? 130 : 470);
       });
 
       let closing = false;
@@ -693,29 +625,146 @@ export const SettingsMenu = {
         document.removeEventListener('keydown', onKey);
         if (snd) this._sndF(snd);
         ov.classList.remove('show'); ov.classList.add('out');
+        pn.classList.remove('ready');
         anims.forEach(a => { try { a.cancel(); } catch (e) {} });
         btns.forEach(b => { b.style.transition = 'opacity .1s'; b.style.opacity = '0'; });
         inner.style.transition = 'opacity .1s'; inner.style.opacity = '0';
         pn.style.transition = 'transform .3s cubic-bezier(.4,0,.6,1),opacity .3s';
         pn.style.transform = T0; pn.style.opacity = '0';
         this._dlg = false;
-        setTimeout(() => { ov.remove(); res(id); }, this._rm ? 100 : 320);
+        setTimeout(() => {
+          ov.remove();
+          if (anchorHidden && anchor.isConnected) anchor.style.visibility = '';   // ★ кнопка возвращается ★
+          res(id);
+        }, this._rm ? 100 : 320);
       };
       const onKey = e => {
         if (!ov.isConnected) { document.removeEventListener('keydown', onKey); return; }
         if (e.key === 'Escape') { e.preventDefault(); const c = items.find(x => x.id === 'stay') || items[items.length - 1]; close(c.id, c.snd || 'back'); }
-        if (e.key === 'Enter') { e.preventDefault(); const f = items[0]; close(f.id, f.snd || 'select'); }
+        if (e.key === 'Enter') { e.preventDefault(); if (pn.classList.contains('ready')) { const f = items[0]; close(f.id, f.snd || 'select'); } }
         if (e.key === 'Tab') { e.preventDefault();
           const a = [...pn.querySelectorAll('.mn-b')];
           a[(a.indexOf(document.activeElement) + 1) % a.length].focus(); } };
       document.addEventListener('keydown', onKey);
-      btns.forEach(b => { b.onclick = () => { const it = items[+b.dataset.i]; close(it.id, it.snd || 'select'); }; });
-      ov.onclick = e => { if (e.target === ov) { const c = items.find(x => x.id === 'stay') || items[items.length - 1]; close(c.id, 'back'); } };
-      requestAnimationFrame(() => btns[0]?.focus());
+      btns.forEach(b => { b.onclick = () => { if (!pn.classList.contains('ready')) return;
+        const it = items[+b.dataset.i]; close(it.id, it.snd || 'select'); }; });
+      ov.onclick = e => { if (e.target === ov && pn.classList.contains('ready')) {
+        const c = items.find(x => x.id === 'stay') || items[items.length - 1]; close(c.id, 'back'); } };
+      setTimeout(() => { if (!closing) btns[0]?.focus(); }, this._rm ? 130 : 480);
     });
   },
-  _glassIn(root) { try { root.querySelectorAll('.g-btn').forEach(b => { const r = b.getBoundingClientRect();
-    if (r.height > 8 && r.width <= 280) Lens.applyH(b, r.height, LENS_SCALE_BTN, { sat: 1.28, br: 1.15 }); }); } catch (e) {} },
+
+  // ---------- ОКНО (?) : капля на матовом стекле ----------
+  _tipOpen(icon) {
+    const text = icon.closest('[data-tooltip]')?.dataset.tooltip;
+    if (!text) return;
+    if (this._tip && this._tip.icon === icon) { this._tipClose(); return; }
+    this._tipClose(true);                       // прошлое закрывается
+
+    const lay = this._lay || document.body;
+    const catch_ = document.createElement('div'); catch_.className = 'tip-catch';
+    const pn = document.createElement('div'); pn.className = 'tip-pn';
+    pn.innerHTML = `<div class="tip-in">${esc(text)}</div>`;
+    lay.appendChild(catch_); lay.appendChild(pn);
+
+    const ir = icon.getBoundingClientRect();
+    const lr = lay.getBoundingClientRect();
+    const pw = Math.min(260, lr.width - 24);
+    pn.style.width = pw + 'px';
+    // позиция: справа-снизу от (?), с зажимом в экран
+    let left = ir.right - lr.left + 8;
+    let top = ir.top - lr.top - 4;
+    pn.style.left = '0px'; pn.style.top = '0px';
+    const pr0 = pn.getBoundingClientRect();
+    left = clamp(left, 8, lr.width - pr0.width - 8);
+    top = clamp(top, 8, lr.height - pr0.height - 8);
+    pn.style.left = left + 'px'; pn.style.top = top + 'px';
+
+    const pcx = left + pr0.width / 2, pcy = top + pr0.height / 2;
+    const icx = ir.left - lr.left + ir.width / 2, icy = ir.top - lr.top + ir.height / 2;
+    const dx = icx - pcx, dy = icy - pcy;
+    const sx = clamp(ir.width / pr0.width, .1, 1), sy = clamp(ir.height / pr0.height, .1, 1);
+    const T0 = `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
+
+    const st = { icon, pn, catch: catch_, ox: 0, oy: 0, vx: 0, vy: 0, tx: 0, ty: 0,
+                 down: false, px: 0, py: 0, moved: false, T0, closing: false, anims: [] };
+    this._tip = st;
+
+    pn.style.transform = T0; pn.style.opacity = '.7';
+    requestAnimationFrame(() => {
+      st.anims.push(pn.animate(
+        [{ transform: T0, opacity: .7, borderRadius: '50%' }, { transform: 'none', opacity: 1, borderRadius: '20px' }],
+        { duration: this._rm ? 100 : 340, easing: 'cubic-bezier(.22,.9,.24,1)', fill: 'forwards' }));
+      pn.querySelector('.tip-in').animate([{ opacity: 0 }, { opacity: 0, offset: .4 }, { opacity: 1 }],
+        { duration: this._rm ? 100 : 340, easing: 'ease-out', fill: 'forwards' });
+    });
+
+    catch_.addEventListener('pointerdown', () => this._tipClose());
+    pn.addEventListener('pointerdown', e => {
+      if (st.closing) return;
+      st.down = true; st.moved = false;
+      st.px = e.clientX; st.py = e.clientY;
+      st.tx = st.ox; st.ty = st.oy;
+      try { pn.setPointerCapture(e.pointerId); } catch (x) {}
+      this._buzz(5);
+    });
+    pn.addEventListener('pointermove', e => {
+      if (!st.down) return;
+      const ddx = e.clientX - st.px, ddy = e.clientY - st.py;
+      if (!st.moved && Math.hypot(ddx, ddy) > 5) st.moved = true;
+      if (!st.moved) return;
+      st.tx = st.ox + ddx; st.ty = st.oy + ddy;     // цель = куда тянем
+    }, { passive: true });
+    const up = () => { if (!st.down) return; st.down = false;
+      if (st.moved) this._tipClose(); };             // отпустил после смаха → схлопнуть из текущей позы
+    pn.addEventListener('pointerup', up);
+    pn.addEventListener('pointercancel', up);
+
+    L('tip-open', 'окно справки: ' + text.slice(0, 30), ['_tipOpen(icon)']);
+  },
+  _tipClose(instant) {
+    const st = this._tip; if (!st || st.closing) return;
+    st.closing = true;
+    this._tip = null;
+    const pn = st.pn;
+    st.anims.forEach(a => { try { a.cancel(); } catch (e) {} });
+    // схлопываемся В (?) из ТЕКУЩЕЙ позы (с учётом смаха)
+    const cur = `translate(${st.ox.toFixed(1)}px,${st.oy.toFixed(1)}px)`;
+    pn.querySelector('.tip-in').style.transition = 'opacity .1s';
+    pn.querySelector('.tip-in').style.opacity = '0';
+    const a = pn.animate(
+      [{ transform: cur + ' scale(1,1)', opacity: 1 },
+       { transform: st.T0.replace('translate', 'translate').replace(/^/, cur === 'translate(0.0px,0.0px)' ? '' : '') && (st.T0x || (st.T0x = st.T0)), opacity: 0 }],
+      { duration: instant ? 60 : (this._rm ? 90 : 260), easing: 'cubic-bezier(.4,0,.7,1)', fill: 'forwards' });
+    // целевой transform = T0, но с текущим смещением смаха → плавно к иконке
+    pn.style.transition = 'none';
+    a.cancel();
+    pn.animate(
+      [{ transform: `translate(${st.ox.toFixed(1)}px,${st.oy.toFixed(1)}px)`, opacity: 1 },
+       { transform: st.T0, opacity: 0 }],
+      { duration: instant ? 60 : (this._rm ? 90 : 260), easing: 'cubic-bezier(.4,0,.7,1)', fill: 'forwards' });
+    st.catch.remove();
+    setTimeout(() => pn.remove(), instant ? 70 : 280);
+  },
+  _tipTick(dt) {
+    const st = this._tip; if (!st || st.closing) return;
+    // вода: позиция догоняет цель пружиной
+    const [nx, nv] = spr(st.ox, st.vx, st.down ? st.tx : 0, TIP_SPR.k, TIP_SPR.c, dt);
+    const [ny, nvy] = spr(st.oy, st.vy, st.down ? st.ty : 0, TIP_SPR.k, TIP_SPR.c, dt);
+    st.ox = nx; st.vx = nv; st.oy = ny; st.vy = nvy;
+    if (!st.down && Math.abs(st.ox) < .3 && Math.abs(st.oy) < .3 && Math.abs(st.vx) < 2 && Math.abs(st.vy) < 2) {
+      st.ox = st.oy = st.vx = st.vy = 0;
+      if (st._z) { st.pn.style.transform = ''; st._z = false; }
+      return;
+    }
+    const sp = Math.hypot(st.vx, st.vy);
+    const stretch = Math.min(sp / 2200, .22);
+    const ang = Math.atan2(st.vy, st.vx);
+    const sk = clamp(-st.vx / 900, -6, 6);
+    st.pn.style.transform =
+      `translate(${st.ox.toFixed(2)}px,${st.oy.toFixed(2)}px) rotate(${(ang * 0.02).toFixed(3)}rad) skewX(${sk.toFixed(2)}deg) scale(${(1 + stretch).toFixed(4)},${(1 - stretch * .5).toFixed(4)})`;
+    st._z = true;
+  },
 
   _tap(cat) { const i = TABS.findIndex(t => t.id === cat); if (i < 0) return;
     const tb = this._tab;
@@ -725,15 +774,13 @@ export const SettingsMenu = {
   _commit(i) { const cat = TABS[i].id; if (cat === this.currentTab) return;
     this.currentTab = cat; this.activeCategory = cat;
     this._lay?.querySelectorAll('.tab').forEach(b => { const on = b.dataset.cat === cat;
-      b.classList.toggle('on', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
-    requestAnimationFrame(() => this._glassAll()); },
+      b.classList.toggle('on', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }); },
   _rebuild(i) { const p = this._pages[i]; if (!p) return;
     const sc = this._pagesEl ? this._pagesEl.scrollLeft : 0;
     p.innerHTML = ''; this._fill(p, TABS[i].id);
     this._ctl.forEach((c, el) => { if (!el.isConnected) this._ctl.delete(el); });
     this._seg.forEach((c, el) => { if (!el.isConnected) this._seg.delete(el); });
-    if (this._pagesEl) this._pagesEl.scrollLeft = sc;
-    requestAnimationFrame(() => this._glassAll()); },
+    if (this._pagesEl) this._pagesEl.scrollLeft = sc; },
   _fill(p, cat) { p.setAttribute('role', 'tabpanel');
     if (cat === 'audio') this._pAudio(p);
     else if (cat === 'brightness') this._pBright(p);
@@ -760,7 +807,7 @@ export const SettingsMenu = {
         <span class="rail"></span><span class="fill"></span>
         ${opts.map(([v, t], i) => `<button type="button" class="tick ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${esc(v)}"
           style="--t:${n > 1 ? i / (n - 1) : .5}" role="radio" aria-checked="${i === idx}">
-          <span class="tick-lbl">${esc(t)}</span><span class="tick-dot"></span></button>`).join('')}
+          <span class="tick-lbl hl-t">${esc(t)}</span><span class="tick-dot"></span></button>`).join('')}
         <span class="knob"><span class="rim"></span><span class="spec"></span><span class="ripple"></span></span>
       </div></section>`;
   },
@@ -770,13 +817,12 @@ export const SettingsMenu = {
       ${this._head(label, null, null, tip)}
       <div class="seg" id="seg-${esc(id)}" data-key="${esc(id)}" data-idx="${idx}" role="radiogroup" tabindex="0">
         <span class="seg-thumb" aria-hidden="true"><span class="rim"></span><span class="spec"></span></span>
-        ${opts.map(([v, t], i) => `<button type="button" class="seg-item ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${esc(v)}"
+        ${opts.map(([v, t], i) => `<button type="button" class="seg-item hl-t ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${esc(v)}"
           role="radio" aria-checked="${i === idx}">${esc(t)}</button>`).join('')}
       </div></section>`;
   },
-  _recBtn() { return `<div class="rec-wrap"><button id="btn-rec" class="g-btn ghost recbtn"><span class="g-face">Рекомендуемые значения</span><span class="b-rip"></span></button></div>`; },
+  _recBtn() { return `<div class="rec-wrap"><button id="btn-rec" class="g-btn ghost recbtn"><span class="g-face">Рекомендуемые настройки</span><span class="b-rip"></span></button></div>`; },
 
-  // ---------- слайдеры ----------
   _bindLine(page, id, key, o = {}) {
     const line = page.querySelector('#set-' + id); if (!line) return;
     const ticks = [...line.querySelectorAll('.tick')], n = ticks.length;
@@ -784,27 +830,30 @@ export const SettingsMenu = {
     const lab = page.querySelector('#val-' + id);
     const pg = line.closest('.page');
     const cy = cont ? CY_SL : CY_TK;
-    const lw = ticks.map(t => Math.ceil(t.querySelector('.tick-lbl')?.offsetWidth || 0));
-    const c = { el: line, n, cont, key, lab, ticks, lw, cy, pageIdx: pg ? +pg.dataset.idx : -1,
+    const c = { el: line, n, cont, key, lab, ticks, cy, pageIdx: pg ? +pg.dataset.idx : -1,
       knob: line.querySelector('.knob'), fill: line.querySelector('.fill'),
       cMin: cont ? +line.dataset.min : 0, cMax: cont ? +line.dataset.max : 150,
-      idx: +line.dataset.idx || 0,
-      x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, brake: 0, tilt: 0,
+      idx: +line.dataset.idx || 0, lb: [],
+      x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, brake: 0,
       kw: KN_W, kwV: 0, kwT: KN_W, kwW: KN_W,
       over: 0, comp: 0, side: 0, drag: false, grab: false, moved: false,
       downT: 0, downX: 0, lastTick: -1, pathAcc: 0, lastVib: 0, touchF: 0, touched: false, _wv: false,
       startV: null, changed: false, lastV: null, _set: false,
       min: 0, max: 0, pos: [], rectL: 0, measured: false,
-      _css: '', _fw: -1, _f: -1, _c: -1, _w: -1, _t: -99, onLive: o.onLive, onRelease: o.onRelease };
+      _css: '', _fw: -1, _f: -1, _c: -1, _w: -1, _t: -99, _hlI: -2,
+      onLive: o.onLive, onRelease: o.onRelease };
     this._ctl.set(line, c);
     c.valAt = x => Math.round(c.cMin + (clamp(x, c.min, c.max) - c.min) / ((c.max - c.min) || 1) * (c.cMax - c.cMin));
+    c.measureLb = () => { const r = line.getBoundingClientRect();
+      c.lb = ticks.map(t => { const el = t.querySelector('.tick-lbl'); const b = el.getBoundingClientRect();
+        return { el, left: b.left - r.left, w: b.width }; }); };
     c.measure = () => { const r = line.getBoundingClientRect();
       c.rectL = r.left; c.min = PAD; c.max = Math.max(c.min + 10, r.width - PAD);
       if (!cont) c.pos = ticks.map((_, i) => c.min + (c.max - c.min) * (n > 1 ? i / (n - 1) : .5));
       if (!c.measured) { if (cont) { const v0 = +line.dataset.val || c.cMin; c.lastV = v0;
           c.x = c.target = c.min + (c.max - c.min) * ((v0 - c.cMin) / ((c.cMax - c.cMin) || 1));
           if (lab) lab.textContent = v0; } else c.x = c.target = c.pos[c.idx];
-        c.measured = true; }
+        c.measured = true; c.measureLb(); }
       c._set = false; };
     c.measure(); this._tf(line, c);
 
@@ -896,21 +945,24 @@ export const SettingsMenu = {
     const seg = page.querySelector('#seg-' + id); if (!seg) return;
     const items = [...seg.querySelectorAll('.seg-item')], n = items.length;
     const pg = seg.closest('.page');
-    const c = { el: seg, n, key, items, pageIdx: pg ? +pg.dataset.idx : -1,
+    const c = { el: seg, n, key, items, pageIdx: pg ? +pg.dataset.idx : -1, lb: [],
       thumb: seg.querySelector('.seg-thumb'), idx: +seg.dataset.idx || 0,
-      x: 0, v: 0, target: 0, vS: 0, y: 0, vy: 0, yT: 0, tilt: 0,
+      x: 0, v: 0, target: 0, vS: 0, y: 0, vy: 0, yT: 0,
       f: 0, fS: 0, hold: 0, brake: 0, comp: 0, over: 0, side: 0,
       drag: false, moved: false, downT: 0, downX: 0, downIdx: 0,
-      pathAcc: 0, lastVib: 0, touchF: 0, _wv: false, _set: false,
+      pathAcc: 0, lastVib: 0, touchF: 0, _wv: false, _set: false, _hlI: -2,
       centers: [], segW: 0, w: 0, h: 0, rect: null, measured: false,
       _css: '', _f: -1, _c: -1, _t: -99, onRelease: o.onRelease };
     this._seg.set(seg, c);
+    c.measureLb = () => { const r = seg.getBoundingClientRect();
+      c.lb = items.map(el => { const b = el.getBoundingClientRect();
+        const tw = el.firstChild?.getBoundingClientRect?.();
+        return { el, left: b.left - r.left, w: b.width }; }); };
     c.measure = () => { const r = seg.getBoundingClientRect();
       c.rect = r; c.w = r.width / n - 6; c.h = r.height - 6; c.segW = r.width / n;
       c.centers = items.map((_, i) => c.segW * (i + .5));
-      if (c.thumb) { c.thumb.style.width = c.w + 'px'; c.thumb.style.height = c.h + 'px';
-        Lens.applyH(c.thumb, c.h, LENS_SCALE_SEG, { sat: 1.28, br: 1.15 }); }
-      if (!c.measured) { c.x = c.target = c.centers[c.idx]; c.measured = true; }
+      if (c.thumb) { c.thumb.style.width = c.w + 'px'; c.thumb.style.height = c.h + 'px'; }
+      if (!c.measured) { c.x = c.target = c.centers[c.idx]; c.measured = true; c.measureLb(); }
       c._set = false; };
     c.measure(); this._tf(seg, c);
     seg.addEventListener('pointerdown', e => { if (!this._on) return; this._retryMusic();
@@ -967,6 +1019,7 @@ export const SettingsMenu = {
   // ---------- тик ----------
   _tick(dt, now) {
     if (!this._on) { Ticker.stop(); return; }
+    this._tipTick(dt);
     const act = TABS.findIndex(t => t.id === this.currentTab);
     this._ctl.forEach(c => {
       if (!c.el.isConnected || c.pageIdx !== act) return;
@@ -979,21 +1032,19 @@ export const SettingsMenu = {
       c.comp = sm(c.comp, fc(p), dt, C_SM); c.fS = sm(c.fS, c.f, dt, F_SM);
       c.hold = sm(c.hold, c.downT ? 1 : 0, dt, 13);
       c.x = clamp(c.x, c.min - W_PUSH, c.max + W_PUSH);
-      // ★ ширина под надпись: растёт у стопа, сжимается между ★
       if (!c.cont && c.n) {
         const fi = clamp(Math.round((clamp(c.x, c.min, c.max) - c.min) / ((c.max - c.min) / (c.n - 1 || 1))), 0, c.n - 1);
         const dist = Math.abs(c.pos[fi] - c.x);
         const g = clamp(1 - dist / 70, 0, 1);
-        c.kwT = KN_W + Math.max(0, (c.lw[fi] + LBL_PAD) - KN_W) * g * g;
+        c.kwT = KN_W + Math.max(0, (c.lb[fi]?.w ?? 0) + LBL_PAD - KN_W) * g * g;
       } else c.kwT = KN_W;
       const [wx, wv] = spr(c.kw, c.kwV, c.kwT, SPR_W.k, SPR_W.c, dt);
       c.kw = wx; c.kwV = wv;
-      c.tilt = sm(c.tilt, clamp(-c.vS * .06, -6, 6), dt, 14);
       this._hapt(c, dt); this._draw(c);
       if (!c.downT && Math.abs(c.v) < .05 && Math.abs(c.x - c.target) < .05 &&
-          Math.abs(c.kw - c.kwT) < .3 && c.comp < .002 && c.fS < .002 && Math.abs(c.tilt) < .05) {
+          Math.abs(c.kw - c.kwT) < .3 && c.comp < .002 && c.fS < .002) {
         c.x = c.target; c.v = 0; c.vS = 0; c.kw = c.kwT; c.kwV = 0;
-        c.comp = 0; c.fS = 0; c.hold = 0; c.tilt = 0;
+        c.comp = 0; c.fS = 0; c.hold = 0;
         this._draw(c, true); c._set = true; }
     });
     this._seg.forEach(c => {
@@ -1011,11 +1062,10 @@ export const SettingsMenu = {
       const p = fp(c.over);
       c.comp = sm(c.comp, fc(p), dt, C_SM); c.fS = sm(c.fS, c.f, dt, F_SM);
       c.hold = sm(c.hold, c.downT ? 1 : 0, dt, 13);
-      c.tilt = sm(c.tilt, clamp(-c.vS * .05, -5, 5), dt, 14);
       this._hapt(c, dt); this._drawSeg(c);
       if (!c.downT && Math.abs(c.v) < .05 && Math.abs(c.x - c.target) < .05 && Math.abs(c.y) < .1 &&
-          c.comp < .002 && c.fS < .002 && Math.abs(c.tilt) < .05) {
-        c.x = c.target; c.y = 0; c.v = 0; c.vy = 0; c.comp = 0; c.fS = 0; c.hold = 0; c.tilt = 0;
+          c.comp < .002 && c.fS < .002) {
+        c.x = c.target; c.y = 0; c.v = 0; c.vy = 0; c.comp = 0; c.fS = 0; c.hold = 0;
         this._drawSeg(c, true); c._set = true; }
     });
     const tb = this._tab;
@@ -1026,7 +1076,6 @@ export const SettingsMenu = {
         brk ? BRAKE_C : (tb.drag ? SPR_D.c : ad.c), dt);
       tb.x = nx; tb.v = nv; tb.vS = sm(tb.vS, tb.v, dt, VSM);
       tb.fS = sm(tb.fS, tb.f, dt, F_SM); tb.hold = sm(tb.hold, tb.downT ? 1 : 0, dt, 13);
-      tb.tilt = sm(tb.tilt, clamp(-tb.vS * .05, -5, 5), dt, 14);
       const raw = clamp((tb.x - tb.centers[0]) / tb.segW, 0, TABS.length - 1);
       const pa = adapt(PG_K, 1, raw - this._px, 1.6, .9);
       const z = Math.max(PG_ZM, PG_Z0 - Math.min(Math.abs(tb.vS) / PG_VREF, PG_Z0 - PG_ZM));
@@ -1034,8 +1083,8 @@ export const SettingsMenu = {
       this._px = px; this._pv = pv;
       this._drawTab();
       const settled = !tb.downT && Math.abs(tb.v) < .05 && Math.abs(tb.x - tb.target) < .05 &&
-        Math.abs(this._pv) < .005 && Math.abs(this._px - raw) < .002 && tb.fS < .002 && tb.hold < .002 && Math.abs(tb.tilt) < .05;
-      if (settled) { tb.x = tb.target; tb.v = 0; tb.vS = 0; tb.fS = 0; tb.hold = 0; tb.tilt = 0;
+        Math.abs(this._pv) < .005 && Math.abs(this._px - raw) < .002 && tb.fS < .002 && tb.hold < .002;
+      if (settled) { tb.x = tb.target; tb.v = 0; tb.vS = 0; tb.fS = 0; tb.hold = 0;
         this._px = Math.round(this._px); this._pv = 0;
         this._drawTab(true); tb._set = true; }
     }
@@ -1051,7 +1100,6 @@ export const SettingsMenu = {
     const sk = this._rm ? 0 : clamp(-c.vS / 1050, -SKEW, SKEW);
     const css = `translate3d(${c.x.toFixed(2)}px,${c.cy}px,0) translate(-50%,-50%) skewX(${sk.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
     if (force || css !== c._css) { k.style.transform = css; c._css = css; }
-    // ★ ширина шайбы под надпись ★
     const wpx = Math.round(c.kw);
     if (force || wpx !== c._w) { k.style.width = wpx + 'px'; c._w = wpx; }
     if (force || Math.abs(c._f - c.fS) > .02) {
@@ -1060,10 +1108,12 @@ export const SettingsMenu = {
     if (force || Math.abs(c._c - c.comp) > .015) {
       k.style.setProperty('--comp', c.comp.toFixed(3));
       k.style.setProperty('--compdir', c.side || 1); c._c = c.comp; }
-    if (force || Math.abs(c._t - c.tilt) > .15) {
-      k.style.setProperty('--tilt', c.tilt.toFixed(2) + 'px'); c._t = c.tilt; }
+    // ★ блик МГНОВЕННО с шайбой: без сглаживания ★
+    const tilt = this._rm ? 0 : clamp(-c.vS * .05, -5, 5);
+    if (force || Math.abs(c._t - tilt) > .1) { k.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); c._t = tilt; }
     const w = Math.max(0, clamp(c.x, c.min, c.max) - c.min);
     if (c.fill && (force || Math.abs(w - c._fw) > .6)) { c.fill.style.width = w.toFixed(1) + 'px'; c._fw = w; }
+    if (!c.cont) this._hl(c, c.x, c.kw / 2);
     if (c.cont && c.drag) { const v = c.valAt(c.x);
       if (v !== c.lastV) { c.lastV = v; if (c.lab) c.lab.textContent = v;
         if (c.touched) { if (v !== c.startV) c.changed = true; c.onLive?.(v); } } }
@@ -1082,7 +1132,9 @@ export const SettingsMenu = {
     if (force || Math.abs(c._c - c.comp) > .015) {
       t.style.setProperty('--comp', c.comp.toFixed(3));
       t.style.setProperty('--compdir', c.side || 1); c._c = c.comp; }
-    if (force || Math.abs(c._t - c.tilt) > .15) { t.style.setProperty('--tilt', c.tilt.toFixed(2) + 'px'); c._t = c.tilt; }
+    const tilt = this._rm ? 0 : clamp(-c.vS * .05, -5, 5);
+    if (force || Math.abs(c._t - tilt) > .1) { t.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); c._t = tilt; }
+    this._hl(c, c.x, c.w / 2);
   },
 
   _initTab() { const bar = document.getElementById('tabbar'); if (!bar) return;
@@ -1110,8 +1162,7 @@ export const SettingsMenu = {
         c._css = ''; c._fw = -1; this._draw(c, true); });
       this._seg.forEach(c => { if (!c.el.isConnected) return;
         c.measured = false; c.measure(); c.x = c.target = c.centers[c.idx];
-        c._css = ''; this._drawSeg(c, true); });
-      this._glassAll(); };
+        c._css = ''; this._drawSeg(c, true); }); };
     if ('ResizeObserver' in window) { this._ro = new ResizeObserver(onR); this._ro.observe(bar); }
     else window.addEventListener('resize', onR); },
   _measureTab() { const bar = document.getElementById('tabbar'), pill = document.getElementById('tabpill');
@@ -1121,7 +1172,8 @@ export const SettingsMenu = {
     tb.centers = TABS.map((_, i) => tb.pad + tb.segW * (i + .5));
     const w = tb.segW - 8, h = r.height - 12;
     pill.style.width = w + 'px'; pill.style.height = h + 'px'; tb.halfW = w / 2;
-    Lens.applyH(pill, h, LENS_SCALE_PILL, { sat: 1.32, br: 1.16 }); },
+    tb.lb = [...bar.querySelectorAll('.tab-lbl')].map(el => { const b = el.getBoundingClientRect();
+      return { el, left: b.left - r.left, w: b.width }; }); },
   _tDown(e) { if (!this._on) return; this._retryMusic();
     const bar = document.getElementById('tabbar');
     try { bar.setPointerCapture(e.pointerId); } catch (x) {}
@@ -1155,8 +1207,6 @@ export const SettingsMenu = {
     tb.target = tb.centers[i]; this._commit(i); },
   _tCancel() { const tb = this._tab; tb.downT = 0; tb.drag = false; tb.f = 0; tb._lastX = null; tb._set = false;
     tb.target = tb.centers[TABS.findIndex(t => t.id === this.currentTab)]; },
-
-  // ★ листание = scrollLeft (не transform) → backdrop root не создаётся ★
   _drawTab(force) {
     const pill = document.getElementById('tabpill'); if (!pill) return;
     const tb = this._tab, sp = Math.abs(tb.vS);
@@ -1167,7 +1217,9 @@ export const SettingsMenu = {
     const css = `translate3d(${tb.x.toFixed(2)}px,0,0) translate(-50%,-50%) skewX(${sk.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
     if (force || css !== tb._css) { pill.style.transform = css; tb._css = css; }
     if (force || Math.abs(tb._f - tb.fS) > .02) { pill.style.setProperty('--depth', tb.fS.toFixed(3)); tb._f = tb.fS; }
-    if (force || Math.abs(tb._t - tb.tilt) > .15) { pill.style.setProperty('--tilt', tb.tilt.toFixed(2) + 'px'); tb._t = tb.tilt; }
+    const tilt = this._rm ? 0 : clamp(-tb.vS * .05, -5, 5);
+    if (force || Math.abs(tb._t - tilt) > .1) { pill.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); tb._t = tilt; }
+    this._hl(tb, tb.x, tb.halfW);
     if (this._pagesEl) {
       const target = Math.round(this._px * this._vw);
       if (force || target !== this._sl) { this._pagesEl.scrollLeft = target; this._sl = target; }
@@ -1221,57 +1273,75 @@ export const SettingsMenu = {
         this._lv.minBrightness = Settings.current.minBrightness; this._bright(); }
       TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
       L('reset-category', 'категория: ' + cat, ['Settings.resetCategory()']); }; },
+
   _pSys(p) {
     p.insertAdjacentHTML('beforeend', `<div class="hint">Данные и обслуживание</div>
       <section class="card sys">
-        <button id="s-reset" class="g-btn danger wide" data-tooltip="${esc(TIPS.resetAll)}"><span class="g-face">Сбросить все настройки</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
-        <button id="s-cache" class="g-btn danger wide" data-tooltip="${esc(TIPS.clearCache)}"><span class="g-face">Сбросить кэш медиа и кода</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
+        <button id="s-wipe" class="g-btn danger wide" data-tooltip="${esc(TIPS.resetAll)}"><span class="g-face">Стереть все данные игры</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
+        <button id="s-rec" class="g-btn ghost wide" data-tooltip="${esc(TIPS.recommended)}"><span class="g-face">Рекомендуемые настройки</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
       </section>
       <section class="card sys">
-        <button id="s-shaders" class="g-btn ghost wide" data-tooltip="${esc(TIPS.clearShaders)}"><span class="g-face">Очистить шейдеры</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
-        <button id="s-logs" class="g-btn ghost wide" data-tooltip="${esc(TIPS.saveLogs)}"><span class="g-face">Сохранить логи</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
+        <button id="s-logs" class="g-btn ghost wide" data-tooltip="${esc(TIPS.logs)}"><span class="g-face">Логи</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
+        <button id="s-lvl" class="g-btn ghost wide" data-tooltip="${esc(TIPS.logLevel)}"><span class="g-face">Степень логов</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
       </section>`);
-    p.querySelector('#s-reset').onclick = async e => { if (this._dlg) return;
+
+    p.querySelector('#s-wipe').onclick = async e => { if (this._dlg) return;
       this._snd('click');
-      const r = await this._menu({ title: 'Сброс всех настроек', text: 'Игра перезапустится.', anchor: e.currentTarget, items: [
-        { id: 'ok', label: 'Сбросить всё', cls: 'danger', snd: 'wipe' },
-        { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
-      if (r !== 'ok') return;
-      Settings.reset(); this._snap = Object.assign({}, Settings.current); this._dirtyNow();
-      setTimeout(() => location.reload(), 900); };
-    p.querySelector('#s-cache').onclick = async e => { if (this._dlg) return;
-      this._snd('click');
-      const r = await this._menu({ title: 'Очистка кэша', text: 'Медиа и код будут скачаны заново.', anchor: e.currentTarget, items: [
-        { id: 'ok', label: 'Очистить', cls: 'danger', snd: 'wipe' },
-        { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
+      const r = await this._menu({ title: 'Стереть все данные игры',
+        text: 'Кэш, сохранения, настройки и логи будут удалены. Игра перезапустится.',
+        anchor: e.currentTarget, items: [
+          { id: 'ok', label: 'Стереть всё', cls: 'danger', snd: 'wipe' },
+          { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
       if (r !== 'ok') return;
       this._stopMusic(150); this._cleanup();
-      const rl = () => { try { localStorage.removeItem('woland_version'); } catch (x) {} location.reload(); };
+      const rl = () => { try { localStorage.clear(); sessionStorage.clear(); } catch (x) {} location.reload(); };
       setTimeout(rl, 1400);
-      try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); }
-        const rg = await navigator.serviceWorker?.getRegistration(); await rg?.update?.(); } catch (x) {}
-      try { const q = indexedDB.deleteDatabase('woland_db'); q.onsuccess = q.onerror = q.onblocked = rl; } catch (x) { rl(); } };
-    p.querySelector('#s-shaders').onclick = async e => { if (this._dlg) return;
+      try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); } } catch (x) {}
+      try { await new Promise(res => { const q = indexedDB.deleteDatabase('woland_db');
+        q.onsuccess = q.onerror = q.onblocked = res; setTimeout(res, 2000); }); } catch (x) {}
+      try { await new Promise(res => { const q = indexedDB.deleteDatabase('woland_logs');
+        q.onsuccess = q.onerror = q.onblocked = res; setTimeout(res, 2000); }); } catch (x) {}
+      L('wipe-all', 'все данные стёрты → перезагрузка', ['deleteDatabase x2', 'localStorage.clear()']); };
+
+    p.querySelector('#s-rec').onclick = async e => { if (this._dlg) return;
       this._snd('click');
-      const r = await this._menu({ title: 'Очистить шейдеры', text: 'Пересоберутся автоматически.', anchor: e.currentTarget, items: [
-        { id: 'ok', label: 'Очистить', cls: 'primary', snd: 'wipe' },
-        { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
+      const r = await this._menu({ title: 'Рекомендуемые настройки',
+        text: 'Все категории вернутся к рекомендуемым значениям.',
+        anchor: e.currentTarget, items: [
+          { id: 'ok', label: 'Применить', cls: 'primary', snd: 'select' },
+          { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
       if (r !== 'ok') return;
-      if (window.WShaders?.clearCache) { try { await WShaders.clearCache(); } catch (x) {} } };
-    p.querySelector('#s-logs').onclick = async () => { if (this._dlg) return;
-      this._snd('click'); await this._logsDlg(); };
-  },
-  async _logsDlg() {
-    if (!window.WLogs) { await this._menu({ title: 'Логи', text: 'Блок логов не загружен.', items: [{ id: 'ok', label: 'OK', cls: 'primary', snd: 'back' }] }); return; }
-    const today = new Date().toISOString().slice(0, 10);
-    const r = await this._menu({ title: 'Сохранить логи',
-      text: 'Диапазон: с ' + today + ' по ' + today + '. Формат и фильтры — в логах восстановления.',
-      items: [
-        { id: 'txt', label: 'Скачать .txt (вся история)', cls: 'primary', snd: 'click' },
-        { id: 'json', label: 'Скачать .json (вся история)', cls: 'ghost', snd: 'click' },
+      Settings.reset();
+      this._snap = Object.assign({}, Settings.current);
+      this._lv.brightness = Settings.current.brightness; this._lv.minBrightness = Settings.current.minBrightness;
+      this._bright(); this.applyEngineVolumes(160); this._audioMode();
+      TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
+      L('recommended-all', 'применены рекомендуемые настройки', ['Settings.reset()']); };
+
+    p.querySelector('#s-logs').onclick = async e => { if (this._dlg) return;
+      this._snd('click');
+      const r = await this._menu({ title: 'Логи', text: 'Что сохранить?', anchor: e.currentTarget, items: [
+        { id: 'txt', label: 'Всю историю (.txt)', cls: 'primary', snd: 'click' },
+        { id: 'json', label: 'Всю историю (.json)', cls: 'ghost', snd: 'click' },
+        { id: 'err', label: 'Только ошибки (.txt)', cls: 'ghost', snd: 'click' },
         { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
-    if (r === 'txt') await WLogs.saveAsAsync({}, 'wm.logs.txt');
-    else if (r === 'json' && WLogs.saveJSONAsync) await WLogs.saveJSONAsync({}, 'wm.logs.json');
+      if (!r || r === 'stay') return;
+      if (!window.WLogs) return;
+      if (r === 'txt') await WLogs.saveAsAsync({}, 'wm.logs.all.txt');
+      else if (r === 'json' && WLogs.saveJSONAsync) await WLogs.saveJSONAsync({}, 'wm.logs.all.json');
+      else if (r === 'err') await WLogs.saveAsAsync({ errorsOnly: true }, 'wm.errors.all.txt'); };
+
+    p.querySelector('#s-lvl').onclick = async e => { if (this._dlg) return;
+      this._snd('click');
+      const cur = localStorage.getItem('woland_log_level') || 'info';
+      const mk = id => ({ id, label: id === 'debug' ? 'Полные (debug)' : id === 'info' ? 'Обычные (info)' : 'Только ошибки',
+        cls: id === cur ? 'primary' : 'ghost', snd: 'select' });
+      const r = await this._menu({ title: 'Степень логов', text: 'Текущая: ' + cur,
+        anchor: e.currentTarget, items: [mk('debug'), mk('info'), mk('error'), { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
+      if (!r || r === 'stay') return;
+      try { localStorage.setItem('woland_log_level', r); } catch (x) {}
+      if (window.WLogs?.setLimits) { try { WLogs.setLimits({ mirrorConsole: r === 'debug' }); } catch (x) {} }
+      L('log-level', 'степень логов: ' + r, ['localStorage.setItem(woland_log_level)']); };
   },
 
   markChanged() { this._dirty(); },
@@ -1287,7 +1357,7 @@ export const SettingsMenu = {
 .veil{position:absolute;inset:0;z-index:1;pointer-events:none;
   background:radial-gradient(ellipse 130% 85% at 50% -5%,rgba(0,0,0,0) 42%,rgba(4,3,10,.5) 100%),
              linear-gradient(180deg,rgba(6,5,14,.42),rgba(6,5,14,0) 20%,rgba(6,5,14,0) 70%,rgba(6,5,14,.55));}
-.settings-layout>*:not(.fog-gl):not(.veil):not(.m-ov):not(#settings-exit-veil){position:relative;z-index:2;}
+.settings-layout>*:not(.fog-gl):not(.veil):not(.m-ov):not(.tip-pn):not(.tip-catch):not(#settings-exit-veil){position:relative;z-index:2;}
 
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:10px 16px 6px;padding-top:calc(10px + env(safe-area-inset-top));flex-shrink:0;}
@@ -1296,6 +1366,7 @@ export const SettingsMenu = {
 .g-btn{position:relative;padding:0;height:40px;min-width:96px;border:none;cursor:pointer;
   font-family:inherit;color:#fff;border-radius:999px;overflow:hidden;--gx:50%;--gy:50%;
   background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.30);
+  -webkit-backdrop-filter:blur(14px) saturate(1.6);backdrop-filter:blur(14px) saturate(1.6);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.55),inset 0 -1px 2px rgba(255,255,255,.14),0 6px 22px rgba(0,0,0,.45);
   transition:transform .3s cubic-bezier(.22,.9,.24,1),filter .2s ease,opacity .32s ease,box-shadow .24s ease,border-color .24s ease;}
 .g-btn::before{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:1;
@@ -1327,10 +1398,8 @@ export const SettingsMenu = {
 .hapt{animation:hapt .13s ease;}
 @keyframes hapt{35%{transform:scale(1.03)}70%{transform:scale(.99)}100%{transform:scale(1)}}
 
-/* ★ страницы: горизонтальный СКРОЛЛ (не transform) → стекло не сбрасывается ★ */
-.pages{position:relative;flex:1;overflow-x:auto;overflow-y:hidden;
-  display:flex;scrollbar-width:none;-ms-overflow-style:none;
-  overscroll-behavior-x:contain;touch-action:pan-y;}
+.pages{position:relative;flex:1;overflow-x:auto;overflow-y:hidden;display:flex;
+  scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior-x:contain;touch-action:pan-y;}
 .pages::-webkit-scrollbar{display:none;}
 .page{flex:0 0 100%;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;
   padding:2px 0 18px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:11px;
@@ -1358,8 +1427,14 @@ export const SettingsMenu = {
   text-shadow:0 0 16px rgba(255,255,255,.35);}
 .tip-icon{display:inline-flex;align-items:center;justify-content:center;width:19px;height:19px;border-radius:50%;
   font-size:11px;font-weight:700;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.22);
-  color:rgba(255,255,255,.8);cursor:help;flex-shrink:0;}
+  color:rgba(255,255,255,.8);cursor:pointer;flex-shrink:0;transition:background .2s,transform .2s;}
+.tip-icon:active{transform:scale(.9);background:rgba(255,255,255,.22);}
 .tip-icon.btn-tip{position:absolute;right:14px;top:50%;transform:translateY(-50%);z-index:4;}
+
+/* ★ ЗЕЛЁНЫЙ ТЕКСТ ПОД СТЕКЛОМ: жёсткие стопы градиента по краям шайбы ★ */
+.hl-t{--kl:0px;--kr:0px;color:transparent;
+  -webkit-background-clip:text;background-clip:text;
+  background-image:linear-gradient(90deg,#fff 0 var(--kl),${GREEN} var(--kl) var(--kr),#fff var(--kr) 100%);}
 
 .line{position:relative;height:56px;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;overflow:visible;}
 .line.ticks{height:68px;}
@@ -1370,14 +1445,14 @@ export const SettingsMenu = {
   box-shadow:0 0 16px rgba(255,255,255,.45);pointer-events:none;}
 .ticks .rail,.ticks .fill{top:43px;}
 .knob{position:absolute;top:0;left:0;width:46px;height:30px;border-radius:999px;z-index:3;pointer-events:none;
-  background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.46);
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.46);
+  -webkit-backdrop-filter:blur(2px) brightness(1.12);backdrop-filter:blur(2px) brightness(1.12);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.68),inset 0 -1px 2px rgba(255,255,255,.22),
     inset 0 0 12px rgba(255,255,255,calc(var(--comp,0)*.34)),0 var(--lift,8px) 18px rgba(0,0,0,.45);}
 .rim{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;
   background:linear-gradient(156deg,rgba(255,255,255,.85),rgba(255,255,255,.16) 32%,rgba(255,255,255,0) 56%,rgba(255,255,255,.48));
   -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 60%,#000 92%);
   mask-image:radial-gradient(ellipse at 50% 50%,transparent 60%,#000 92%);}
-/* отражение: блик ездит по скорости (--tilt) */
 .spec{position:absolute;left:11%;right:11%;top:9%;height:32%;border-radius:999px;pointer-events:none;z-index:3;
   background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,0));filter:blur(1px);opacity:.75;
   transform:translateX(var(--tilt,0px));}
@@ -1397,28 +1472,25 @@ export const SettingsMenu = {
 .tick:active{transform:translate(-50%,-50%) scale(.9);}
 .tick.on{color:#fff;}
 .tick-dot{display:block;width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.5;
-  transition:opacity .24s,box-shadow .24s,transform .24s;}
-.tick.on .tick-dot{opacity:1;box-shadow:0 0 10px rgba(255,255,255,.75);transform:scale(1.2);}
+  transition:opacity .2s,box-shadow .2s,transform .2s;}
+/* ★ точка прячется, когда шайба на стопе — текст не перекрыт ★ */
+.tick.on .tick-dot{opacity:0;transform:scale(.4);}
 .tick-lbl{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
   font-size:10px;font-weight:640;text-align:center;line-height:1.15;white-space:nowrap;
-  padding:2px 7px;border-radius:8px;pointer-events:none;
-  color:rgba(255,255,255,.72);text-shadow:0 1px 4px rgba(0,0,0,.7);
-  transition:color .24s ease,text-shadow .24s ease;}
-.tick.on .tick-lbl{color:#fff;text-shadow:0 0 10px rgba(255,255,255,.5),0 1px 4px rgba(0,0,0,.7);}
+  padding:2px 7px;border-radius:8px;pointer-events:none;}
 
 .seg{position:relative;display:flex;height:44px;border-radius:999px;overflow:visible;
   background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.12);
   box-shadow:inset 0 2px 7px rgba(0,0,0,.5);touch-action:none;user-select:none;-webkit-user-select:none;}
 .seg-thumb{position:absolute;left:0;top:50%;z-index:1;border-radius:999px;pointer-events:none;
-  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.42);
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.42);
+  -webkit-backdrop-filter:blur(2px) brightness(1.12);backdrop-filter:blur(2px) brightness(1.12);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.6),inset 0 -1px 2px rgba(255,255,255,.18),
     inset 0 0 12px rgba(255,255,255,calc(var(--comp,0)*.3)),0 5px 16px rgba(0,0,0,.42);}
 .seg-item{flex:1;position:relative;z-index:2;background:none;border:none;cursor:pointer;
   color:rgba(255,255,255,.54);font-size:12.5px;font-weight:640;font-family:inherit;letter-spacing:-.1px;
-  border-radius:999px;padding:0 4px;text-shadow:0 1px 4px rgba(0,0,0,.6);
-  transition:color .26s ease,transform .22s cubic-bezier(.22,.9,.24,1);}
+  border-radius:999px;padding:0 4px;transition:transform .22s cubic-bezier(.22,.9,.24,1);}
 .seg-item:active{transform:scale(.94);}
-.seg-item.on{color:#fff;}
 
 .tabbar-wrap{padding:8px 14px;padding-bottom:calc(8px + env(safe-area-inset-bottom));flex-shrink:0;}
 .tabbar{position:relative;display:flex;height:64px;border-radius:999px;max-width:600px;margin:0 auto;
@@ -1428,26 +1500,27 @@ export const SettingsMenu = {
   box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 14px 40px rgba(0,0,0,.55);}
 .tab{flex:1;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
   background:none;border:none;cursor:pointer;font-family:inherit;border-radius:999px;
-  color:rgba(255,255,255,.5);transition:color .28s ease,transform .24s cubic-bezier(.22,.9,.24,1);}
+  transition:transform .24s cubic-bezier(.22,.9,.24,1);}
 .tab:active{transform:scale(.93);}
-.tab.on{color:#fff;}
 .tab-ico{width:22px;height:22px;fill:currentColor;stroke:currentColor;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 4px rgba(0,0,0,.6));
-  transition:transform .34s cubic-bezier(.22,.9,.24,1);}
-.tab.on .tab-ico{transform:scale(1.14) translateY(-1px);}
-.tab-lbl{font-size:10.5px;font-weight:640;letter-spacing:-.05px;text-shadow:0 1px 4px rgba(0,0,0,.65);}
+  transition:transform .34s cubic-bezier(.22,.9,.24,1),color .28s ease;color:rgba(255,255,255,.5);}
+.tab.on .tab-ico{transform:scale(1.14) translateY(-1px);color:#fff;}
+.tab-lbl{font-size:10.5px;font-weight:640;letter-spacing:-.05px;}
 .tabpill{position:absolute;left:0;top:50%;z-index:2;border-radius:999px;pointer-events:none;
   background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.44);
+  -webkit-backdrop-filter:blur(3px) brightness(1.1);backdrop-filter:blur(3px) brightness(1.1);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.62),inset 0 -1px 2px rgba(255,255,255,.2),0 6px 20px rgba(0,0,0,.42);}
 
+/* ---------- МОРФ-МЕНЮ ---------- */
 .m-ov{position:absolute;inset:0;z-index:80;background:rgba(0,0,0,0);transition:background .3s ease;}
 .m-ov.show{background:rgba(3,2,8,.5);}
 .m-pn{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:1;
   width:min(90%,362px);box-sizing:border-box;padding:20px;border-radius:30px;
-  background:linear-gradient(165deg,rgba(255,255,255,.10),rgba(255,255,255,.04));
-  border:1px solid rgba(255,255,255,.26);
-  -webkit-backdrop-filter:blur(30px) saturate(2) brightness(1.1);
-  backdrop-filter:blur(30px) saturate(2) brightness(1.1);
+  background:rgba(30,26,46,.62);
+  -webkit-backdrop-filter:blur(34px) saturate(1.9) brightness(1.06);
+  backdrop-filter:blur(34px) saturate(1.9) brightness(1.06);
+  border:1px solid rgba(255,255,255,.22);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 30px 70px rgba(0,0,0,.6);
   overflow:hidden;transform-origin:center;}
 .m-in{display:flex;flex-direction:column;}
@@ -1455,20 +1528,26 @@ export const SettingsMenu = {
   text-shadow:0 2px 12px rgba(0,0,0,.6);}
 .mn-text{font-size:13px;color:rgba(255,255,255,.76);line-height:1.45;margin-bottom:14px;text-align:center;}
 .mn-items{display:flex;flex-direction:column;gap:9px;}
-.mn-b{width:100%;height:46px;}
+.mn-b{width:100%;height:46px;pointer-events:none;}
+.m-pn.ready .mn-b{pointer-events:auto;}
 .m-ov.out .mn-b{opacity:0;}
 
-.wm-tooltip{position:fixed;z-index:130;padding:12px 16px;max-width:272px;
-  background:rgba(34,28,52,.92);color:#fff;font-size:13px;line-height:1.45;
-  border:1px solid rgba(255,255,255,.18);border-radius:18px;
-  -webkit-backdrop-filter:blur(22px) saturate(1.8);backdrop-filter:blur(22px) saturate(1.8);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.26),0 16px 40px rgba(0,0,0,.6);
-  opacity:0;transform:translateY(8px) scale(.95);
-  transition:opacity .2s,transform .3s cubic-bezier(.22,.9,.24,1);pointer-events:none;}
-.wm-tooltip.show{opacity:1;transform:none;}
+/* ---------- ОКНО (?) : матовое стекло, тянется как капля ---------- */
+.tip-catch{position:absolute;inset:0;z-index:88;background:transparent;}
+.tip-pn{position:absolute;z-index:89;box-sizing:border-box;padding:14px 16px;border-radius:20px;
+  max-width:260px;touch-action:none;cursor:grab;
+  background:rgba(28,24,44,.66);
+  -webkit-backdrop-filter:blur(26px) saturate(1.8) brightness(1.05);
+  backdrop-filter:blur(26px) saturate(1.8) brightness(1.05);
+  border:1px solid rgba(255,255,255,.24);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.38),0 18px 44px rgba(0,0,0,.55);
+  transform-origin:center;}
+.tip-pn:active{cursor:grabbing;}
+.tip-in{font-size:12.5px;line-height:1.5;color:rgba(255,255,255,.92);
+  text-shadow:0 1px 3px rgba(0,0,0,.5);}
 
 @media (prefers-reduced-motion:reduce){
   .page>*{animation:none;}
-  .g-btn,.tab,.seg-item,.m-pn,.mn-b,.wm-tooltip,.hapt,.ripple,.b-rip,.tick,.tick-dot,.tick-lbl,.tab-ico{transition:none;animation:none;}}
+  .g-btn,.tab,.seg-item,.m-pn,.mn-b,.tip-pn,.hapt,.ripple,.b-rip,.tick,.tick-dot,.tab-ico{transition:none;animation:none;}}
 `; }
 };

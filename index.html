@@ -10,7 +10,6 @@
 
 <script src="./Фон/logs.js"></script>
 <script src="./Фон/Error.js"></script>
-<script src="./Фон/display.js"></script>
 
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./icon/icon.jpg" type="image/jpeg">
@@ -57,7 +56,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease, transform .3s ease;}
-#disclaimer-gl{display:none;}
 #disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
 @keyframes disc-in{
   0%{opacity:0;transform:scale(1.10);filter:blur(16px) brightness(2.2);}
@@ -413,7 +411,6 @@ let SettingsModule = null;
 try {
   const mod = await import('./Фон/settings-manager.js');
   SettingsModule = mod.Settings;
-  if (window.WDisplay) { try { await WDisplay.ready; } catch (e) {} }
   SettingsModule.init();
   L('settings-init', 'менеджер настроек инициализирован', ["import('./Фон/settings-manager.js')", 'SettingsModule.init()']);
 } catch (e) {
@@ -423,94 +420,219 @@ try {
 await import('./Фон/sounds.js').catch(e => L('sounds-import', 'звуковой движок не загружен', ["import('./Фон/sounds.js')"], e, 'error'));
 
 // ============================================================================
-// ★ ЭНЕРГОСБЕРЕЖЕНИЕ ДЕКОДЕРА (-45%) + ПРОПУСК ГОТОВЫХ WAV ★
+// ★ IndexedDB: КЭШ НАВСЕГДА ★
+// dec:<id>  — готовый декодированный WAV (не удаляется, не перекодируется)
+// tex:<url> — текстура
+// Старые прямые url-ключи звуков стираются после успешного декода.
 // ============================================================================
-const DECODE_DUTY_PAUSE = 22;
-let decodeChain = Promise.resolve();
+const DB_NAME = 'woland_db';
+let STORE_NAME = 'assets', db = null;
 
+const DEC_PREFIX = 'dec:';
+const TEX_PREFIX = 'tex:';
+const decKey = id => DEC_PREFIX + id;
+const texKey = url => TEX_PREFIX + url;
+const isWavUrl = url => !!url && url.toLowerCase().endsWith('.wav');
+
+function initDB() {
+  return new Promise((resolve, reject) => {
+    let rq; try { rq = indexedDB.open(DB_NAME); } catch (e) { reject(e); return; }
+    rq.onupgradeneeded = e => { const d = e.target.result; if (!d.objectStoreNames.contains(STORE_NAME)) d.createObjectStore(STORE_NAME); };
+    rq.onsuccess = () => { db = rq.result; const n = [...db.objectStoreNames]; if (n.length) STORE_NAME = n.includes('assets') ? 'assets' : n[0]; db.onversionchange = () => { try { db.close(); } catch (e) {} db = null; }; resolve(); };
+    rq.onerror = () => reject(rq.error || new Error('IDB open'));
+    rq.onblocked = () => reject(new Error('IDB blocked'));
+  });
+}
+function getAsset(key) { return new Promise(res => { if (!db) return res(null); try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (e) { res(null); } }); }
+function putAsset(key, blob) { return new Promise((res, rej) => { if (!db) return rej(new Error('no db')); try { const tx = db.transaction(STORE_NAME, 'readwrite'); tx.objectStore(STORE_NAME).put(blob, key); tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error || new Error('IDB write')); tx.onabort = () => rej(tx.error || new Error('IDB abort')); } catch (e) { rej(e); } }); }
+function deleteAsset(key) { return new Promise(res => { if (!db) return res(false); try { const tx = db.transaction(STORE_NAME, 'readwrite'); tx.objectStore(STORE_NAME).delete(key); tx.oncomplete = () => res(true); tx.onerror = () => res(false); } catch (e) { res(false); } }); }
+function allKeys() { return new Promise(res => { if (!db) return res([]); try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); } catch (e) { res([]); } }); }
+
+// ★ ДЕШЁВАЯ проверка целостности WAV: читаем только 44 байта заголовка ★
+async function wavIntact(blob) {
+  if (!blob || typeof blob.size !== 'number' || blob.size <= 44) return false;
+  try {
+    const head = await blob.slice(0, 44).arrayBuffer();
+    const v = new DataView(head);
+    const tag = o => String.fromCharCode(v.getUint8(o), v.getUint8(o+1), v.getUint8(o+2), v.getUint8(o+3));
+    if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return false;
+    if (v.getUint32(4, true) + 8 !== blob.size) return false;
+    if (v.getUint32(40, true) + 44 !== blob.size) return false;
+    const ch = v.getUint16(22, true), sr = v.getUint32(24, true), bits = v.getUint16(34, true);
+    if (!ch || ch > 8 || !sr || sr < 3000 || sr > 384000 || (bits !== 16 && bits !== 32)) return false;
+    return true;
+  } catch (e) { return false; }
+}
+
+// ★ ЭНЕРГОСБЕРЕЖЕНИЕ: уступаем поток рендеру между тяжёлыми операциями ★
+const DECODE_DUTY_PAUSE = 22;
 function yieldToRender(ms = DECODE_DUTY_PAUSE) {
   return new Promise(res => requestAnimationFrame(() => setTimeout(res, ms)));
 }
 
-function isWavUrl(url) { return !!url && url.toLowerCase().endsWith('.wav'); }
-
-function scheduleDecode(blob, id, kind, url) {
+// отдаёт AudioBuffer из готового WAV (без перекодирования)
+async function bufferFromWav(blob, id) {
   const eng = window.SoundsEngine;
-  if (!eng) return Promise.resolve(null);
-  const wav = isWavUrl(url);
+  if (!eng || !eng.ctx) return null;
+  const buf = await eng.ctx.decodeAudioData(await blob.arrayBuffer());
+  eng.loadedBuffers[id] = buf;
+  if (!eng.normGain) eng.normGain = {};
+  eng.normGain[id] = eng._normalize ? eng._normalize(id, buf) : 1;
+  return buf;
+}
+
+// собирает WAV из AudioBuffer (если движок не отдал готовый)
+function wavFromBuffer(buf) {
+  const eng = window.SoundsEngine;
+  if (eng && typeof eng._audioBufferToWav === 'function') return eng._audioBufferToWav(buf);
+  const ch = Math.min(2, buf.numberOfChannels), sr = buf.sampleRate;
+  const frames = buf.length, dataLen = frames * ch * 2;
+  const ab = new ArrayBuffer(44 + dataLen), v = new DataView(ab);
+  const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  ws(0,'RIFF'); v.setUint32(4, 36 + dataLen, true); ws(8,'WAVE');
+  ws(12,'fmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,ch,true);
+  v.setUint32(24,sr,true); v.setUint32(28,sr*ch*2,true); v.setUint16(32,ch*2,true); v.setUint16(34,16,true);
+  ws(36,'data'); v.setUint32(40,dataLen,true);
+  const Lc = buf.getChannelData(0), Rc = ch > 1 ? buf.getChannelData(1) : Lc;
+  let o = 44;
+  for (let i = 0; i < frames; i++) {
+    let s = Math.max(-1, Math.min(1, Lc[i])); v.setInt16(o, s < 0 ? s*0x8000 : s*0x7FFF, true); o += 2;
+    if (ch > 1) { s = Math.max(-1, Math.min(1, Rc[i])); v.setInt16(o, s < 0 ? s*0x8000 : s*0x7FFF, true); o += 2; }
+  }
+  return new Blob([ab], { type: 'audio/wav' });
+}
+
+// ★ ЕДИНАЯ очередь декода: скачал → декодировал → вернул WAV ★
+let decodeChain = Promise.resolve();
+function decodeToWav(srcBlob, id, alreadyWav) {
+  const eng = window.SoundsEngine;
+  if (!eng) return Promise.reject(new Error('no engine'));
   const job = decodeChain.then(async () => {
-    if (LOAD_FAILED) return null;
-    try {
-      if (wav) {
-        // ★ WAV уже готов — НЕ перекодируем, просто декодируем в AudioBuffer ★
-        const arrayBuffer = await blob.arrayBuffer();
-        const audioBuffer = await eng.ctx.decodeAudioData(arrayBuffer);
-        eng.loadedBuffers[id] = audioBuffer;
-        eng.normGain[id] = eng._normalize(id, audioBuffer);
-      } else {
-        const rec = await eng.decodeAndCache(blob, id);
-        const audioBuffer = rec.audioBuffer || rec;
-        eng.loadedBuffers[id] = audioBuffer;
-        eng.normGain[id] = eng._normalize(id, audioBuffer);
-      }
-      await yieldToRender();
-      return eng.loadedBuffers[id];
-    } catch (e) {
-      await yieldToRender(8);
-      throw e;
+    if (alreadyWav) {
+      // исходник уже WAV — берём как есть, БЕЗ перекодирования
+      await bufferFromWav(srcBlob, id);
+      await yieldToRender(6);
+      return srcBlob;
     }
+    let rec = null;
+    if (typeof eng.decodeAndCache === 'function') rec = await eng.decodeAndCache(srcBlob, id);
+    else {
+      const buf = await eng.ctx.decodeAudioData(await srcBlob.arrayBuffer());
+      eng.loadedBuffers[id] = buf;
+      rec = { audioBuffer: buf };
+    }
+    const buf = (rec && rec.audioBuffer) || rec || eng.loadedBuffers[id];
+    if (buf && !eng.loadedBuffers[id]) {
+      eng.loadedBuffers[id] = buf;
+      if (!eng.normGain) eng.normGain = {};
+      eng.normGain[id] = eng._normalize ? eng._normalize(id, buf) : 1;
+    }
+    const wav = (rec && rec.wavBlob) ? rec.wavBlob : wavFromBuffer(eng.loadedBuffers[id]);
+    await yieldToRender();
+    return wav;
   });
   decodeChain = job.catch(() => {});
   return job;
 }
 
-// ★ ПРЕДЗАГРУЗКА Загрузка.opus ★
+async function buildQueue() {
+  const resp = await fetch('./load.json?t=' + Date.now(), { cache: 'no-store' });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const m = await resp.json();
+  const list = [
+    ...Object.entries(m.sounds || {}).map(([id, d]) => ({
+      id, url: d.url, size: d.size || 0, type: 'Звуки',
+      kind: d.music ? 'music' : 'effects',
+      key: decKey(id), alreadyWav: isWavUrl(d.url)
+    })),
+    ...Object.entries(m.textures || {}).map(([id, d]) => ({
+      id, url: d.url, size: d.size || 0, type: 'Текстуры',
+      key: texKey(d.url), alreadyWav: false
+    }))
+  ];
+  return list.filter(it => it.id !== LOAD_MUSIC_ID);
+}
+
+// ★ ПРЕДЗАГРУЗКА МУЗЫКИ ЗАГРУЗКИ — тоже кэш навсегда ★
 const LOAD_MUSIC_ID = 'menu_loading';
 const LOAD_MUSIC_PATH = './Звуки/Меню/Загрузка.opus';
 let loadMusicDecoded = false;
 
-(async () => {
+const loadMusicPromise = (async () => {
   try {
     const eng = window.SoundsEngine;
-    if (!eng) return;
+    if (!eng) { loadMusicDecoded = true; return; }
     await eng.init();
-    if (eng.decodedCache.has(LOAD_MUSIC_ID)) {
-      const rec = eng.decodedCache.get(LOAD_MUSIC_ID);
-      eng.loadedBuffers[LOAD_MUSIC_ID] = rec.audioBuffer || rec;
+    await initDB().catch(() => {});
+    const key = decKey(LOAD_MUSIC_ID);
+
+    // 1) уже есть готовый WAV? → мгновенно, без сети
+    const cached = await getAsset(key);
+    if (cached && await wavIntact(cached)) {
+      await bufferFromWav(cached, LOAD_MUSIC_ID);
       loadMusicDecoded = true;
-      L('load-music-cached', 'Загрузка.opus уже в WAV-кэше', ['decodedCache.has(id)']);
+      L('load-music-cache', 'Загрузка: WAV из кэша навсегда (0 скачиваний)', ['getAsset(dec:menu_loading)', 'wavIntact']);
       return;
     }
-    L('load-music-decode-start', 'фоновое декодирование Загрузка.opus → WAV (eco)', ['fetch + scheduleDecode']);
-    const response = await fetch(LOAD_MUSIC_PATH);
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    const blob = await response.blob();
-    await scheduleDecode(blob, LOAD_MUSIC_ID, 'music', LOAD_MUSIC_PATH);
+    if (cached) await deleteAsset(key);
+
+    // 2) нет → скачать → декодировать → сохранить WAV → стереть opus
+    L('load-music-decode-start', 'Загрузка.opus: скачивание + декод в WAV', ['fetch → decodeToWav → putAsset']);
+    const res = await fetch(LOAD_MUSIC_PATH);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const src = await res.blob();
+    const wav = await decodeToWav(src, LOAD_MUSIC_ID, false);
+    if (wav && await wavIntact(wav)) {
+      await putAsset(key, wav);
+      await deleteAsset(LOAD_MUSIC_PATH);
+      L('load-music-cached-forever', 'Загрузка → dec:menu_loading (' + (wav.size/1024).toFixed(0) + ' КБ), opus удалён',
+        ['putAsset(dec:menu_loading, wav)', 'deleteAsset(LOAD_MUSIC_PATH)']);
+    }
     loadMusicDecoded = true;
-    L('load-music-decode-ok', 'Загрузка.opus декодирована и готова', ['scheduleDecode(blob, id)']);
   } catch (e) {
     loadMusicDecoded = true;
-    L('load-music-decode-fail', 'фоновое декодирование не удалось (не критично)', ['scheduleDecode'], e, 'warn');
+    L('load-music-fail', 'музыка загрузки не подготовлена (не критично)', ['loadMusicPromise'], e, 'warn');
   }
 })();
 
-// ==================== IOS FIX: VIBRATION & ORIENTATION ====================
-function triggerVibration(pattern = [50]) {
-  if (navigator.vibrate) {
-    navigator.vibrate(pattern);
-  } else if (window.AudioContext || window.webkitAudioContext) {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain); gain.connect(ctx.destination);
-      osc.frequency.value = 100; gain.gain.value = 0.1;
-      osc.start(); osc.stop(ctx.currentTime + 0.05);
-      setTimeout(() => ctx.close(), 100);
-    } catch (e) {}
-  }
-}
+// ★ ПРЕДПРОВЕРКА: что готово навсегда, чего не хватает ★
+const precheckPromise = (async () => {
+  try {
+    await initDB();
+    const queue = await buildQueue();
+    const keys = new Set(await allKeys());
+    const cached = [], missing = [];
+    for (const it of queue) (keys.has(it.key) ? cached : missing).push(it);
 
+    // чистим мусор: старые прямые url-ключи звуков
+    let purged = 0;
+    const soundUrls = new Set(queue.filter(i => i.type === 'Звуки').map(i => i.url));
+    for (const k of keys) {
+      if (typeof k === 'string' && soundUrls.has(k)) { await deleteAsset(k); purged++; }
+    }
+
+    L('precheck', 'кэш: всего ' + queue.length + ', готово ' + cached.length + ', нет ' + missing.length + (purged ? ', удалено старых ключей ' + purged : ''),
+      ['await initDB()', 'await buildQueue()', 'keys.has(dec:id / tex:url)']);
+    return { queue, cached, missing };
+  } catch (e) {
+    L('precheck', 'кэш недоступен', ['await initDB()', 'buildQueue()'], e, 'error');
+    try { const q = await buildQueue(); return { queue: q, cached: [], missing: q }; }
+    catch (e2) { return { queue: [], cached: [], missing: [], fatal: e2 }; }
+  }
+})();
+
+// ==================== IOS FIX ====================
+function triggerVibration(pattern = [50]) {
+  if (navigator.vibrate) { navigator.vibrate(pattern); return; }
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.frequency.value = 100; gain.gain.value = 0.1;
+    osc.start(); osc.stop(ctx.currentTime + 0.05);
+    setTimeout(() => ctx.close(), 100);
+  } catch (e) {}
+}
 function forceLandscape() {
   if (screen.orientation && screen.orientation.lock) {
     screen.orientation.lock('landscape').catch(e => L('orient-lock', 'lock failed', [], e, 'warn'));
@@ -523,7 +645,6 @@ function forceLandscape() {
     setTimeout(() => v.remove(), 2000);
   }
 }
-
 function enterImmersive() {
   try { if (window.SoundsEngine && window.SoundsEngine.unlock) window.SoundsEngine.unlock(); } catch (e) {}
   try { if (window.SoundsEngine) window.SoundsEngine.init(); } catch (e) {}
@@ -534,14 +655,12 @@ function enterImmersive() {
     const req = el.requestFullscreen || el.webkitRequestFullscreen;
     if (req && !document.fullscreenElement) req.call(el, { navigationUI: 'hide' }).catch(() => {});
   } catch (e) {}
-  L('enter-immersive', 'fullscreen + landscape + unlock()', ['requestFullscreen()', 'orientation.lock(landscape)', 'SoundsEngine.unlock()']);
+  L('enter-immersive', 'fullscreen + landscape + unlock()', ['requestFullscreen()', 'orientation.lock(landscape)']);
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ ★
-// Путь 28.0 (×2 от 14.0) | Кубы 0.0312 (+30%) | Рамки 0.0234 (+30%)
-// 13 кубов / 8 рамок (+25% генерации)
-// Исчезновение ТОЛЬКО при размере < 1 пикселя (никакого fade на дальнем крае)
+// ★ 3D ТУННЕЛЬ ★ путь 28.0 | кубы 0.0312 | рамки 0.0234 | 13 кубов / 8 рамок
+// Исчезновение только при размере < 1 пикселя.
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -661,21 +780,16 @@ void main(){
   col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
   col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
 
-  // ==================== 13 КУБОВ (+25%) ====================
-  // Путь 28.0 | размер 0.0312 (+30%) | гаснут только при <1px (z_eye≈15)
+  // 13 КУБОВ (+25%), путь 28.0, размер 0.0312 (+30%)
   for(int i=0;i<13;i++){
     float fi=float(i);
     float sd=fi*7.13+1.7;
-
     float sp = (0.1875 + h11(sd)*0.125) * u_speed;
-
     float z = fract(t * sp + h11(sd+3.1)) * 28.0 - 27.9;
     float z_eye = z + 28.0;
     if (z_eye < 0.1) continue;
 
     float size = 0.0312 * (1.0 / z_eye);
-
-    // ★ единственная причина исчезновения — субпиксельный размер ★
     float px_size = size * u_res.y;
     if (px_size < 1.0) continue;
 
@@ -704,13 +818,12 @@ void main(){
     else             cc=vec3(0.30,0.70,0.86);
 
     float fade = smoothstep(0.1, 0.2, z_eye);
-
     vec3 cube = drawCube3D(uv, cp, size, rot, cc, fade);
     float lum = max(max(cube.r, cube.g), cube.b);
     col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
   }
 
-  // ★ 8 БЕЛЫХ 2D-РАМОК (+25%), размер 0.0234 (+30%)
+  // 8 БЕЛЫХ 2D-РАМОК (+25%), размер 0.0234 (+30%)
   for(int j=0;j<8;j++){
     float fj=float(j);
     float sd=fj*13.77+4.2;
@@ -785,7 +898,7 @@ function createTunnel(canvasId) {
   window.addEventListener('resize', onWinResize);
   window.addEventListener('orientationchange', onWinResize);
 
-  const obj = {
+  return {
     running: false, raf: null, t0: performance.now(),
     errTarget: 0, errCurrent: 0, errStart: 0, errFrom: 0,
     speedCurrent: 1.0, speedTarget: 1.0, speedStart: 0, speedFrom: 1.0,
@@ -805,13 +918,13 @@ function createTunnel(canvasId) {
     setError(on) {
       this.errFrom = this.errCurrent; this.errTarget = on ? 1 : 0; this.errStart = performance.now();
       this.speedFrom = this.speedCurrent; this.speedTarget = on ? 0.6 : 1.0; this.speedStart = performance.now();
-      L('tunnel-error', 'покраснение → ' + this.errTarget + ', speed → ' + this.speedTarget, ['errTarget', 'speedTarget']);
+      L('tunnel-error', 'покраснение → ' + this.errTarget, ['errTarget', 'speedTarget']);
     },
     boost() { this.speedFrom = this.speedCurrent; this.speedTarget = 1.5; this.speedStart = performance.now(); },
     recover() {
       this.errFrom = this.errCurrent; this.errTarget = 0; this.errStart = performance.now();
       this.speedFrom = this.speedCurrent; this.speedTarget = 1.5; this.speedStart = performance.now();
-      L('tunnel-recover', 'восстановление: ошибка → 0, speed → 1.5', ['errTarget = 0']);
+      L('tunnel-recover', 'восстановление: ошибка → 0', ['errTarget = 0']);
     },
     frame(now) {
       if (!this.running) return;
@@ -849,7 +962,6 @@ function createTunnel(canvasId) {
       L('tunnel-stop', 'туннель остановлен', ['cancelAnimationFrame(raf)']);
     }
   };
-  return obj;
 }
 
 // ==================== МУЗЫКА ЗАГРУЗКИ ====================
@@ -879,14 +991,10 @@ async function startLoadMusic() {
     L('load-music-unmute', 'шина music поднята до 0.8', ['eng.setMasterVolume(music, 0.8)']);
   }
   loadMusicStopped = false;
-  if (!loadMusicDecoded) {
-    while (!loadMusicDecoded && !LOAD_FAILED) { await new Promise(r => setTimeout(r, 100)); }
-    if (LOAD_FAILED) return;
-  }
-  if (!eng.loadedBuffers[LOAD_MUSIC_ID]) {
-    try { await eng.loadSound(LOAD_MUSIC_ID, LOAD_MUSIC_PATH, { kind: 'music' }); }
-    catch (e) { L('load-music-fail', 'музыка не загружена', ['eng.loadSound(...)'], e, 'warn'); return; }
-  }
+
+  await loadMusicPromise;
+  if (LOAD_FAILED) return;
+
   const buf = eng.loadedBuffers[LOAD_MUSIC_ID];
   if (!buf) return;
   const dur = buf.duration, loopFrom = Math.max(0, dur - 8.0), XF = 1.0, VOL = 0.7;
@@ -940,51 +1048,6 @@ function stopLoadMusic(fadeMs = 1000) {
   L('load-music-stop', 'музыка затихает ' + fadeMs + 'мс', ['fadeSrcGain(src,0,1s)', 'eng.stop(src)']);
 }
 
-// ==================== IndexedDB ====================
-const DB_NAME = 'woland_db';
-let STORE_NAME = 'assets', db = null;
-
-function initDB() {
-  return new Promise((resolve, reject) => {
-    let rq; try { rq = indexedDB.open(DB_NAME); } catch (e) { reject(e); return; }
-    rq.onupgradeneeded = e => { const d = e.target.result; if (!d.objectStoreNames.contains(STORE_NAME)) d.createObjectStore(STORE_NAME); };
-    rq.onsuccess = () => { db = rq.result; const n = [...db.objectStoreNames]; if (n.length) STORE_NAME = n.includes('assets') ? 'assets' : n[0]; db.onversionchange = () => { try { db.close(); } catch (e) {} db = null; }; resolve(); };
-    rq.onerror = () => reject(rq.error || new Error('IDB open'));
-    rq.onblocked = () => reject(new Error('IDB blocked'));
-  });
-}
-function getAsset(key) { return new Promise(res => { if (!db) return res(null); try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (e) { res(null); } }); }
-function putAsset(key, blob) { return new Promise((res, rej) => { if (!db) return rej(new Error('no db')); try { const tx = db.transaction(STORE_NAME, 'readwrite'); tx.objectStore(STORE_NAME).put(blob, key); tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error || new Error('IDB write')); tx.onabort = () => rej(tx.error || new Error('IDB abort')); } catch (e) { rej(e); } }); }
-function deleteAsset(key) { return new Promise(res => { if (!db) return res(false); try { const tx = db.transaction(STORE_NAME, 'readwrite'); tx.objectStore(STORE_NAME).delete(key); tx.oncomplete = () => res(true); tx.onerror = () => res(false); } catch (e) { res(false); } }); }
-function allKeys() { return new Promise(res => { if (!db) return res([]); try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); } catch (e) { res([]); } }); }
-
-async function buildQueue() {
-  const resp = await fetch('./load.json?t=' + Date.now(), { cache: 'no-store' });
-  if (!resp.ok) throw new Error('HTTP ' + resp.status);
-  const m = await resp.json();
-  const list = [
-    ...Object.entries(m.sounds || {}).map(([id, d]) => ({ id, url: d.url, size: d.size || 0, type: 'Звуки', kind: d.music ? 'music' : 'effects' })),
-    ...Object.entries(m.textures || {}).map(([id, d]) => ({ id, url: d.url, size: d.size || 0, type: 'Текстуры' }))
-  ];
-  return list.filter(it => it.id !== LOAD_MUSIC_ID);
-}
-
-const precheckPromise = (async () => {
-  try {
-    await initDB();
-    const queue = await buildQueue();
-    const keys = new Set(await allKeys());
-    const cached = [], missing = [];
-    for (const it of queue) (keys.has(it.url) ? cached : missing).push(it);
-    L('precheck', 'кэш: всего ' + queue.length + ', есть ' + cached.length + ', нет ' + missing.length, ['await initDB()', 'await buildQueue()', 'keys.has(item.url)']);
-    return { queue, cached, missing };
-  } catch (e) {
-    L('precheck', 'кэш недоступен', ['await initDB()', 'buildQueue()'], e, 'error');
-    try { const q = await buildQueue(); return { queue: q, cached: [], missing: q }; }
-    catch (e2) { return { queue: [], cached: [], missing: [], fatal: e2 }; }
-  }
-})();
-
 // ==================== ОШИБКИ ====================
 const ERR_RU = {
   offline: 'Разорвано соединение', net: 'Разорвано соединение',
@@ -1021,8 +1084,7 @@ function showLoadError(kind, detailUrl) {
   const text = ERR_RU[kind] || ERR_RU.unknown;
   if (currentAbort) { try { currentAbort.abort(); } catch (e) {} currentAbort = null; }
   if (LOAD_RECONNECT_TIMER) { clearInterval(LOAD_RECONNECT_TIMER); LOAD_RECONNECT_TIMER = null; }
-  stopLoadMusic(800);
-  etaStop();
+  stopLoadMusic(800); etaStop();
   const ls = $('loading-screen'); if (ls) ls.classList.add('err');
   if (tunnel) tunnel.setError(true);
   const l3 = $('load-line3'); if (l3) l3.textContent = text;
@@ -1083,18 +1145,11 @@ window.addEventListener('online', () => {
 });
 
 // ============================================================================
-// ★ ETA С 5-СЕКУНДНЫМ АНАЛИЗОМ СМЕНЫ СКОРОСТИ ★
-// • окно скорости 3 сек + EMA (мгновенные байты не влияют)
-// • базовая скорость = «нормальный режим» трафика
-// • если скорость отклонилась >35% → запоминаем МОМЕНТ начала изменения
-// • ждём РОВНО 5 СЕК наблюдения (накопление статистики) → только потом сдвигаем прогноз
-// • всё остальное время — честный монотонный отсчёт −1 сек/сек
-// • кламп: прогноз не может висеть выше реального остатка (фикс зависания)
-// • обновление текста ровно раз в секунду
+// ★ ETA: 5-сек анализ смены скорости ★
 // ============================================================================
-const ETA_SHIFT_DELAY = 5.0;   // сек анализа перед сдвигом прогноза
-const ETA_DEV_TRIGGER = 0.35;  // 35% отклонения = «скорость изменилась»
-const ETA_WINDOW = 3.0;        // окно измерения скорости, сек
+const ETA_SHIFT_DELAY = 5.0;
+const ETA_DEV_TRIGGER = 0.35;
+const ETA_WINDOW = 3.0;
 
 const ETAWin = {
   samples: [], speed: null, base: null,
@@ -1138,42 +1193,32 @@ function etaTick() {
   }
   if (!ETAWin.speed || ETAWin.speed < 1000) {
     if (ETAWin.lastShown !== 'Осталось: расчёт...') { el.textContent = 'Осталось: расчёт...'; ETAWin.lastShown = 'Осталось: расчёт...'; }
-    ETAWin.lastTick = t;
-    return;
+    ETAWin.lastTick = t; return;
   }
 
   const target = remainingBytes / ETAWin.speed;
-
   if (ETAWin.disp === null) {
-    ETAWin.disp = target;
-    ETAWin.base = ETAWin.speed;
-    ETAWin.lastTick = t;
+    ETAWin.disp = target; ETAWin.base = ETAWin.speed; ETAWin.lastTick = t;
   } else {
     const dt = ETAWin.lastTick !== null ? (t - ETAWin.lastTick) : 1;
     ETAWin.lastTick = t;
-    ETAWin.disp = Math.max(0, ETAWin.disp - dt);   // ★ честный −1 сек/сек ★
-
+    ETAWin.disp = Math.max(0, ETAWin.disp - dt);
     const dev = Math.abs(ETAWin.speed - ETAWin.base) / Math.max(ETAWin.base, 1);
     if (dev > ETA_DEV_TRIGGER) {
-      // ★ скорость изменилась — фиксируем момент и АНАЛИЗИРУЕМ 5 СЕК ★
       if (ETAWin.shiftStart === null) {
         ETAWin.shiftStart = t;
-        L('eta-shift-detect', 'смена скорости обнаружена, анализ ' + ETA_SHIFT_DELAY + 'с', ['dev=' + dev.toFixed(2)], null, 'debug');
+        L('eta-shift-detect', 'смена скорости, анализ ' + ETA_SHIFT_DELAY + 'с', ['dev=' + dev.toFixed(2)], null, 'debug');
       } else if (t - ETAWin.shiftStart >= ETA_SHIFT_DELAY) {
-        ETAWin.disp = ETAWin.disp * 0.3 + target * 0.7;   // сдвиг прогноза
-        ETAWin.base = ETAWin.speed;
-        ETAWin.shiftStart = null;
-        L('eta-shift-apply', 'прогноз скорректирован после 5с анализа → ' + fmtETA(ETAWin.disp), ['disp = disp*0.3 + target*0.7']);
+        ETAWin.disp = ETAWin.disp * 0.3 + target * 0.7;
+        ETAWin.base = ETAWin.speed; ETAWin.shiftStart = null;
+        L('eta-shift-apply', 'прогноз скорректирован → ' + fmtETA(ETAWin.disp), ['disp*0.3 + target*0.7']);
       }
     } else {
       ETAWin.shiftStart = null;
-      ETAWin.base = ETAWin.base * 0.9 + ETAWin.speed * 0.1;  // база медленно дрейфует
+      ETAWin.base = ETAWin.base * 0.9 + ETAWin.speed * 0.1;
     }
-
-    // ★ кламп: не даём прогнозу зависать выше реального остатка ★
     ETAWin.disp = Math.min(ETAWin.disp, Math.max(target * 1.6, ETAWin.disp * 0.98));
   }
-
   const txt = 'Осталось: ~' + fmtETA(ETAWin.disp);
   if (txt !== ETAWin.lastShown) { el.textContent = txt; ETAWin.lastShown = txt; }
 }
@@ -1186,7 +1231,7 @@ function etaStart(totalBytes, alreadyLoaded) {
   if (el) { el.classList.add('on'); el.textContent = 'Осталось: расчёт...'; }
   if (ETAWin.timer) clearInterval(ETAWin.timer);
   ETAWin.timer = setInterval(etaTick, 1000);
-  L('eta-start', 'таймер запущен (анализ смены скорости ' + ETA_SHIFT_DELAY + 'с), всего ' + (totalBytes / 1048576).toFixed(1) + ' МБ', ['setInterval(etaTick, 1000)']);
+  L('eta-start', 'таймер запущен, всего ' + (totalBytes / 1048576).toFixed(1) + ' МБ', ['setInterval(etaTick, 1000)']);
 }
 
 function etaStop() {
@@ -1195,9 +1240,7 @@ function etaStop() {
   const el = $('load-eta'); if (el) { el.classList.remove('on'); el.textContent = ''; }
 }
 
-// ============================================================================
-// ★ UI-ПЛАНИРОВЩИК: DOM пишется максимум 1 раз за кадр ★
-// ============================================================================
+// ==================== UI-ПЛАНИРОВЩИК (1 запись за кадр) ====================
 const UIPending = { line1: null, line2: null, line4: null, raf: null };
 function uiFlush() {
   UIPending.raf = null;
@@ -1214,37 +1257,47 @@ function uiSet(key, val) {
   if (UIPending.raf === null) UIPending.raf = requestAnimationFrame(uiFlush);
 }
 
-// ==================== ЗАГРУЗКА (ECO + ПРОПУСК WAV) ====================
+// ============================================================================
+// ★ ЗАГРУЗКА: 4 ФАЗЫ ★
+// 1 ПРОВЕРКА (что есть + целостность) → 2 СКАЧАТЬ/ДЕКОД/СОХРАНИТЬ WAV/СТЕРЕТЬ OPUS
+// → 3 ПОВТОРНАЯ ПРОВЕРКА → 4 ПЕРЕХОД
+// ============================================================================
 const MAX_RETRY = 3;
 const MAX_FAILED = 10;
 
 async function applyCached(items) {
   window.GameAssets = window.GameAssets || {};
-  let decodeFailed = 0;
-  const totalNeedDecode = items.filter(it => it.type === 'Звуки' && !isWavUrl(it.url)).length;
-  let decodedCount = 0;
+  let broken = 0, okSound = 0;
+  const needFix = [];
 
   for (const it of items) {
-    if (LOAD_FAILED) return;
-    const blob = await getAsset(it.url);
-    if (!blob) continue;
+    if (LOAD_FAILED) return needFix;
+    const blob = await getAsset(it.key);
+    if (!blob) { needFix.push(it); continue; }
+
     if (it.type === 'Текстуры') {
+      if (blob.size < 16) { broken++; await deleteAsset(it.key); needFix.push(it); continue; }
       window.GameAssets[it.id] = URL.createObjectURL(blob);
-    } else if (window.SoundsEngine) {
-      try {
-        await scheduleDecode(blob, it.id, it.kind, it.url);
-        if (!isWavUrl(it.url)) {
-          decodedCount++;
-          if (totalNeedDecode > 0) uiSet('line4', 'Декодировано аудио: ' + decodedCount + '/' + totalNeedDecode);
-        }
-      } catch (e) {
-        decodeFailed++;
-        L('asset-decode-fail', it.url + ' — decode fail (' + decodeFailed + ')', ['scheduleDecode'], e, 'warn');
-      }
+      continue;
+    }
+
+    if (!(await wavIntact(blob))) {
+      broken++; await deleteAsset(it.key); needFix.push(it);
+      L('cache-broken', it.id + ' — WAV повреждён, будет перезаписан', ['wavIntact(blob)'], null, 'warn');
+      continue;
+    }
+    try {
+      await bufferFromWav(blob, it.id);
+      okSound++;
+      await yieldToRender(6);
+    } catch (e) {
+      broken++; await deleteAsset(it.key); needFix.push(it);
+      L('cache-read-fail', it.id + ' — не читается, будет перезаписан', ['bufferFromWav'], e, 'warn');
     }
   }
-  if (decodeFailed > 0) L('apply-cached-partial', 'декодировано с ошибками: ' + decodeFailed, ['applyCached(pre.cached)'], null, 'warn');
-  uiSet('line4', '');
+  L('phase1-done', 'из кэша: звуков ' + okSound + ', битых ' + broken + ', докачать ' + needFix.length,
+    ['applyCached(pre.cached)', 'wavIntact(blob)']);
+  return needFix;
 }
 
 async function fetchWithRetry(url, loadedBytes, totalBytes) {
@@ -1296,12 +1349,27 @@ async function fetchWithRetry(url, loadedBytes, totalBytes) {
   throw lastErr || new Error('unknown');
 }
 
+async function verifyAll(queue) {
+  let ok = 0, bad = 0;
+  for (const it of queue) {
+    if (LOAD_FAILED) return { ok, bad };
+    const blob = await getAsset(it.key);
+    if (!blob) { bad++; continue; }
+    if (it.type === 'Текстуры') { if (blob.size >= 16) ok++; else bad++; continue; }
+    if (await wavIntact(blob)) ok++; else { bad++; await deleteAsset(it.key); }
+  }
+  L('phase3-verify', 'итоговая проверка: целых ' + ok + ', проблем ' + bad + ' из ' + queue.length,
+    ['verifyAll(pre.queue)', 'wavIntact(blob)']);
+  return { ok, bad };
+}
+
 async function loadAssets(pre) {
   window.GameAssets = window.GameAssets || {};
   if (pre.fatal) { showLoadError(classifyError(pre.fatal)); return; }
 
+  // ---------- ФАЗА 1 ----------
   uiSet('line1', 'Проверка...');
-  await applyCached(pre.cached);
+  const needFix = await applyCached(pre.cached);
   if (LOAD_FAILED) return;
 
   const totalBytes = pre.queue.reduce((s, i) => s + (i.size || 0), 0);
@@ -1309,87 +1377,105 @@ async function loadAssets(pre) {
   const mb = () => uiSet('line2', (loadedBytes / 1048576).toFixed(1) + ' / ' + (totalBytes / 1048576).toFixed(1) + ' МБ');
   mb();
 
-  if (!pre.missing.length) {
-    uiSet('line1', 'Все файлы в кэше');
-    L('load-assets', 'всё в кэше', ['applyCached(pre.cached)', 'pre.missing.length === 0']);
+  const todo = [...pre.missing, ...needFix];
+
+  if (!todo.length) {
+    uiSet('line1', 'Проверка целостности...');
+    await verifyAll(pre.queue);
+    if (LOAD_FAILED) return;
+    uiSet('line1', 'Всё готово (без скачивания)');
+    uiSet('line4', ''); etaStop();
+    L('load-assets', 'всё в кэше навсегда — 0 скачиваний, 0 декодирований', ['applyCached', 'verifyAll']);
     return;
   }
 
+  // ---------- ФАЗА 2 ----------
   etaStart(totalBytes, loadedBytes);
   uiSet('line1', 'Скачивание...');
   const totalCount = pre.queue.length;
-  let doneCount = pre.cached.length;
+  let doneCount = totalCount - todo.length;
   let failedCount = 0;
 
-  const totalNeedDecode = pre.queue.filter(it => it.type === 'Звуки' && !isWavUrl(it.url)).length;
+  const totalNeedDecode = todo.filter(it => it.type === 'Звуки' && !it.alreadyWav).length;
   let decodedAudioCount = 0;
 
-  for (let i = 0; i < pre.missing.length; i++) {
+  for (let i = 0; i < todo.length; i++) {
     if (LOAD_FAILED) return;
     while (LOAD_PAUSED && !LOAD_FAILED) { await new Promise(r => setTimeout(r, 300)); }
     if (LOAD_FAILED) return;
 
-    const it = pre.missing[i];
-    const existing = await getAsset(it.url);
-    if (existing) {
-      if (it.type === 'Текстуры') window.GameAssets[it.id] = URL.createObjectURL(existing);
-      else if (window.SoundsEngine) {
-        try {
-          await scheduleDecode(existing, it.id, it.kind, it.url);
-          if (!isWavUrl(it.url)) {
-            decodedAudioCount++;
-            uiSet('line4', 'Декодировано аудио: ' + decodedAudioCount + '/' + totalNeedDecode);
-          }
-        } catch (e) { L('asset-decode-fail', it.url + ' — decode fail', ['scheduleDecode'], e, 'warn'); }
-      }
-      loadedBytes += (it.size || existing.size || 0); doneCount++;
-      uiSet('line1', 'Загрузка: ' + it.type + ' [' + doneCount + '/' + totalCount + ']');
-      etaFeed(loadedBytes); mb(); continue;
-    }
-
+    const it = todo[i];
     uiSet('line1', 'Загрузка: ' + it.type + ' [' + (doneCount + 1) + '/' + totalCount + ']');
 
-    let blob = null;
-    try { blob = await fetchWithRetry(it.url, loadedBytes, totalBytes); }
+    let src = null;
+    try { src = await fetchWithRetry(it.url, loadedBytes, totalBytes); }
     catch (e) {
       failedCount++;
-      await deleteAsset(it.url);
       const kind = classifyError(e);
       L('asset-skip', it.url + ' — ' + kind + ', пропущен (' + failedCount + '/' + MAX_FAILED + ')', ['fetchWithRetry'], e, 'warn');
       if (kind === 'missing') continue;
       if (failedCount >= MAX_FAILED) { showLoadError(kind, it.url); return; }
       continue;
     }
-    if (!blob) { failedCount++; continue; }
+    if (!src) { failedCount++; continue; }
 
-    try { await putAsset(it.url, blob); }
-    catch (e) { failedCount++; await deleteAsset(it.url); continue; }
+    loadedBytes += (it.size || src.size); doneCount++; mb(); etaFeed(loadedBytes);
 
-    loadedBytes += (it.size || blob.size); doneCount++; mb(); etaFeed(loadedBytes);
-
+    // ТЕКСТУРЫ
     if (it.type === 'Текстуры') {
-      window.GameAssets[it.id] = URL.createObjectURL(blob);
-    } else if (window.SoundsEngine) {
-      try {
-        await scheduleDecode(blob, it.id, it.kind, it.url);
-        if (!isWavUrl(it.url)) {
-          decodedAudioCount++;
-          uiSet('line4', 'Декодировано аудио: ' + decodedAudioCount + '/' + totalNeedDecode);
-        }
-      } catch (e) {
-        failedCount++; await deleteAsset(it.url);
-        L('asset-decode-fail', it.url + ' — decode fail', ['scheduleDecode'], e, 'warn');
-        continue;
-      }
+      try { await putAsset(it.key, src); }
+      catch (e) { failedCount++; await deleteAsset(it.key); continue; }
+      window.GameAssets[it.id] = URL.createObjectURL(src);
+      L('asset-ok', it.id + ' (текстура, ' + (src.size / 1024).toFixed(0) + ' КБ)', ['putAsset(tex:url, blob)'], null, 'debug');
+      continue;
     }
-    L('asset-ok', it.id + ' (' + (blob.size / 1024).toFixed(0) + ' КБ)', ['fetchWithRetry(url)', 'scheduleDecode(blob, id)'], null, 'debug');
+
+    // ЗВУК: получить готовый WAV
+    let wavBlob = null;
+    try {
+      wavBlob = await decodeToWav(src, it.id, it.alreadyWav);
+      if (!it.alreadyWav) {
+        decodedAudioCount++;
+        uiSet('line4', 'Декодировано аудио: ' + decodedAudioCount + '/' + totalNeedDecode);
+      }
+    } catch (e) {
+      failedCount++;
+      L('asset-decode-fail', it.url + ' — decode fail', ['decodeToWav'], e, 'warn');
+      continue;
+    }
+
+    if (!wavBlob || !(await wavIntact(wavBlob))) {
+      failedCount++;
+      L('wav-invalid', it.id + ' — WAV не собран корректно', ['wavIntact(wavBlob)'], null, 'warn');
+      continue;
+    }
+
+    // ★ СОХРАНИТЬ WAV НАВСЕГДА ★
+    try { await putAsset(it.key, wavBlob); }
+    catch (e) { failedCount++; await deleteAsset(it.key); continue; }
+
+    // ★ СТЕРЕТЬ исходный opus/mp3-ключ ★
+    if (it.url !== it.key) await deleteAsset(it.url);
+
+    L('asset-cached-forever', it.id + ' → ' + it.key + ' (' + (wavBlob.size / 1024).toFixed(0) + ' КБ WAV, исходник удалён)',
+      ['putAsset(dec:id, wavBlob)', 'deleteAsset(it.url)'], null, 'debug');
+
+    await yieldToRender();
   }
 
-  if (!LOAD_FAILED) {
-    uiSet('line1', 'Готово!');
-    mb(); uiSet('line4', ''); etaStop();
-    L('load-assets-done', 'загружено ' + (loadedBytes / 1048576).toFixed(1) + ' МБ' + (failedCount ? ', пропущено ' + failedCount : ''), ['for (item of pre.missing)', 'mb()']);
-  }
+  if (LOAD_FAILED) return;
+
+  // ---------- ФАЗА 3 ----------
+  uiSet('line1', 'Проверка целостности...');
+  uiSet('line4', '');
+  const v = await verifyAll(pre.queue);
+  if (LOAD_FAILED) return;
+
+  // ---------- ФАЗА 4 ----------
+  uiSet('line1', 'Готово!');
+  mb(); etaStop();
+  L('load-assets-done', 'загружено ' + (loadedBytes / 1048576).toFixed(1) + ' МБ, целых ' + v.ok + '/' + pre.queue.length +
+    (failedCount ? ', пропущено ' + failedCount : ''), ['phase2', 'verifyAll(pre.queue)']);
 }
 
 // ==================== ПИКСЕЛЬНЫЙ ПЕРЕХОД ====================
@@ -1419,7 +1505,7 @@ function pixelTransition() {
   });
 }
 
-// ==================== ИСКАЖЕНИЕ ДИСКЛЕЙМЕРА (CSS) ====================
+// ==================== ИСКАЖЕНИЕ ДИСКЛЕЙМЕРА ====================
 function startDisclaimerDistortion() {
   const el = $('disclaimer-screen'); if (!el) return;
   el.classList.add('glitch-on');
@@ -1474,6 +1560,7 @@ async function recAction(act) {
 }
 document.querySelectorAll('.rec-btn').forEach(b => { if (b.dataset.rec) b.addEventListener('click', () => recAction(b.dataset.rec)); });
 
+// ★ Recovery под новые ключи dec:/tex: ★
 async function renderMediaList() {
   const host = $('media-list');
   host.innerHTML = '<div class="media-summary">Чтение load.json и кэша...</div>';
@@ -1481,65 +1568,66 @@ async function renderMediaList() {
     const queue = await buildQueue();
     const keys = new Set(await allKeys());
     const folders = {};
-    let opusCount = 0, opusHas = 0, wavCount = 0, wavHas = 0, otherCount = 0, otherHas = 0;
-    let needDecode = 0, doneDecode = 0;
-    const eng = window.SoundsEngine;
+    let sndReady = 0, sndTotal = 0, texReady = 0, texTotal = 0;
+    let wavSrc = 0, needDec = 0, decDone = 0, bytesCached = 0;
+
+    // музыка загрузки тоже в списке
+    const lmKey = decKey(LOAD_MUSIC_ID);
+    const lmHas = keys.has(lmKey);
 
     for (const it of queue) {
       const parts = it.url.replace(/^\.\//, '').split('/');
       const folder = parts.length > 2 ? parts.slice(0, -1).join('/') : 'корень';
       const name = parts[parts.length - 1];
-      const has = keys.has(it.url);
+      const has = keys.has(it.key);
       const ext = name.split('.').pop().toLowerCase();
-      const decoded = !!(eng && eng.decodedCache && eng.decodedCache.has(it.id));
-      const ready = !!(eng && eng.loadedBuffers && eng.loadedBuffers[it.id]);
+      let cachedSize = 0;
+      if (has) { const b = await getAsset(it.key); cachedSize = b ? b.size : 0; bytesCached += cachedSize; }
 
-      if (ext === 'opus') { opusCount++; if (has) opusHas++; }
-      else if (ext === 'wav') { wavCount++; if (has) wavHas++; }
-      else { otherCount++; if (has) otherHas++; }
+      if (it.type === 'Звуки') {
+        sndTotal++; if (has) sndReady++;
+        if (it.alreadyWav) wavSrc++; else { needDec++; if (has) decDone++; }
+      } else { texTotal++; if (has) texReady++; }
 
-      if (it.type === 'Звуки' && ext !== 'wav') { needDecode++; if (decoded) doneDecode++; }
-
-      (folders[folder] = folders[folder] || []).push({ name, size: it.size, has, id: it.id, ext, decoded, ready, type: it.type });
+      (folders[folder] = folders[folder] || []).push({
+        name, size: it.size, cachedSize, has, id: it.id, ext, type: it.type,
+        alreadyWav: it.alreadyWav, key: it.key
+      });
     }
 
     let html = '<div class="media-summary">'
-      + 'Всего: ' + queue.length + ' файлов<br>'
-      + '<b style="color:#ff9a9a">📦 OPUS:</b> ' + opusHas + '/' + opusCount + ' скачано<br>'
-      + '<b style="color:#88ccff">🔊 WAV (уже готовы):</b> ' + wavHas + '/' + wavCount + ' скачано<br>'
-      + '<b style="color:#ffcc88">🎵 Прочие (MP3):</b> ' + otherHas + '/' + otherCount + ' скачано<br>'
-      + '<b style="color:#5ad06a">✓ Декодировано в WAV:</b> ' + doneDecode + '/' + needDecode + ' (только OPUS/MP3)'
+      + '<b style="color:#88ccff">🔊 Звук (WAV в кэше навсегда):</b> ' + sndReady + '/' + sndTotal + '<br>'
+      + '<b style="color:#ffcc88">🖼 Текстуры:</b> ' + texReady + '/' + texTotal + '<br>'
+      + '<span style="color:#888">Из них исходники уже WAV: ' + wavSrc + ' · требовали декода: ' + needDec + ' (готово ' + decDone + ')</span><br>'
+      + '<span style="color:#888">Музыка загрузки: ' + (lmHas ? '✓ в кэше' : '✕ нет') + ' · занято кэшем: ' + (bytesCached / 1048576).toFixed(1) + ' МБ</span>'
       + '</div>';
 
     for (const f of Object.keys(folders).sort()) {
       html += '<div class="media-folder"><div class="media-folder-name">📁 ' + f + ' (' + folders[f].length + ')</div>';
       folders[f].sort((a, b) => a.name.localeCompare(b.name));
       for (const m of folders[f]) {
-        const kb = m.size / 1024;
+        const shown = m.has && m.cachedSize ? m.cachedSize : m.size;
+        const kb = shown / 1024;
         const sz = kb >= 1024 ? (kb / 1024).toFixed(2) + ' МБ' : kb.toFixed(0) + ' КБ';
-        let badge = '';
-        if (m.ext === 'opus') badge = '<span style="color:#ff9a9a;font-size:9px;">[OPUS]</span> ';
-        else if (m.ext === 'wav') badge = '<span style="color:#88ccff;font-size:9px;">[WAV]</span> ';
-        else if (m.ext === 'mp3') badge = '<span style="color:#ffcc88;font-size:9px;">[MP3]</span> ';
-
-        let dec = '';
+        let badge, state;
         if (m.type === 'Звуки') {
-          if (m.ext === 'wav') {
-            dec = m.ready ? ' <span style="color:#5ad06a;font-size:9px;">✓ готов</span>' : ' <span style="color:#777;font-size:9px;">без перекодирования</span>';
-          } else {
-            dec = m.decoded ? ' <span style="color:#88ccff;font-size:9px;">→WAV✓</span>' : ' <span style="color:#777;font-size:9px;">→WAV…</span>';
-          }
+          badge = '<span style="color:#88ccff;font-size:9px;">[WAV]</span> ';
+          state = m.has
+            ? (m.alreadyWav ? '<span style="color:#5ad06a;font-size:9px;">✓ исходный WAV</span>' : '<span style="color:#5ad06a;font-size:9px;">✓ декодирован навсегда</span>')
+            : '<span style="color:#777;font-size:9px;">будет ' + (m.alreadyWav ? 'скачан' : 'декодирован') + '</span>';
+        } else {
+          badge = '<span style="color:#ffcc88;font-size:9px;">[IMG]</span> ';
+          state = m.has ? '<span style="color:#5ad06a;font-size:9px;">✓ в кэше</span>' : '<span style="color:#777;font-size:9px;">нет</span>';
         }
-
         html += '<div class="media-row ' + (m.has ? 'ok' : 'no') + '">'
-          + '<span class="media-name" title="' + m.id + '">' + badge + m.name + dec + '</span>'
+          + '<span class="media-name" title="' + m.key + '">' + badge + m.name + ' ' + state + '</span>'
           + '<span class="media-size">' + sz + '</span>'
           + '<span class="media-state">' + (m.has ? '✓ есть' : '✕ нет') + '</span></div>';
       }
       html += '</div>';
     }
     host.innerHTML = html;
-    L('rec-media-list', 'список медиа: ' + queue.length + ' файлов, декодировано ' + doneDecode + '/' + needDecode, ['buildQueue()', 'allKeys()']);
+    L('rec-media-list', 'медиа: звук ' + sndReady + '/' + sndTotal + ', текстуры ' + texReady + '/' + texTotal, ['buildQueue()', 'allKeys()']);
   } catch (e) {
     host.innerHTML = '<div class="media-summary" style="color:#ff6b6b">Не удалось прочитать список: ' + (e.message || e) + '</div>';
     L('rec-media-list', 'ошибка чтения списка', ['buildQueue()'], e, 'error');

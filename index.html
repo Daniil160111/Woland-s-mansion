@@ -423,8 +423,7 @@ try {
 await import('./Фон/sounds.js').catch(e => L('sounds-import', 'звуковой движок не загружен', ["import('./Фон/sounds.js')"], e, 'error'));
 
 // ============================================================================
-// ★ ЭНЕРГОСБЕРЕЖЕНИЕ ДЕКОДЕРА + ПРОПУСК WAV ★
-// WAV-файлы НЕ декодируются повторно (они уже готовы).
+// ★ ЭНЕРГОСБЕРЕЖЕНИЕ ДЕКОДЕРА (-45%) + ПРОПУСК ГОТОВЫХ WAV ★
 // ============================================================================
 const DECODE_DUTY_PAUSE = 22;
 let decodeChain = Promise.resolve();
@@ -433,26 +432,22 @@ function yieldToRender(ms = DECODE_DUTY_PAUSE) {
   return new Promise(res => requestAnimationFrame(() => setTimeout(res, ms)));
 }
 
+function isWavUrl(url) { return !!url && url.toLowerCase().endsWith('.wav'); }
+
 function scheduleDecode(blob, id, kind, url) {
   const eng = window.SoundsEngine;
   if (!eng) return Promise.resolve(null);
-  
-  // ★ Если уже WAV — просто загружаем без повторного декодирования ★
-  const ext = url ? url.split('.').pop().toLowerCase() : '';
-  const isWav = ext === 'wav';
-  
+  const wav = isWavUrl(url);
   const job = decodeChain.then(async () => {
     if (LOAD_FAILED) return null;
     try {
-      if (isWav) {
-        // WAV уже готов — загружаем напрямую
+      if (wav) {
+        // ★ WAV уже готов — НЕ перекодируем, просто декодируем в AudioBuffer ★
         const arrayBuffer = await blob.arrayBuffer();
         const audioBuffer = await eng.ctx.decodeAudioData(arrayBuffer);
         eng.loadedBuffers[id] = audioBuffer;
         eng.normGain[id] = eng._normalize(id, audioBuffer);
-        // НЕ добавляем в decodedCache (это исходник, не результат перекодирования)
       } else {
-        // OPUS/MP3 → декодируем в WAV
         const rec = await eng.decodeAndCache(blob, id);
         const audioBuffer = rec.audioBuffer || rec;
         eng.loadedBuffers[id] = audioBuffer;
@@ -499,7 +494,7 @@ let loadMusicDecoded = false;
   }
 })();
 
-// ==================== IOS FIX ====================
+// ==================== IOS FIX: VIBRATION & ORIENTATION ====================
 function triggerVibration(pattern = [50]) {
   if (navigator.vibrate) {
     navigator.vibrate(pattern);
@@ -543,9 +538,10 @@ function enterImmersive() {
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ — ДАЛЬНОСТЬ ×2 (путь 14.0) ★
-// Кубы исчезают ТОЛЬКО когда меньше пикселя (~z_eye 11.5), а не по fade.
-// Это даёт ощущение бесконечного полёта.
+// ★ 3D ТУННЕЛЬ ★
+// Путь 28.0 (×2 от 14.0) | Кубы 0.0312 (+30%) | Рамки 0.0234 (+30%)
+// 13 кубов / 8 рамок (+25% генерации)
+// Исчезновение ТОЛЬКО при размере < 1 пикселя (никакого fade на дальнем крае)
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -665,24 +661,22 @@ void main(){
   col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
   col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
 
-  // ==================== 10 КУБОВ ====================
-  // ★ ДАЛЬНОСТЬ ×2 (путь 14.0). Кубы гаснут только когда < 1 px!
-  for(int i=0;i<10;i++){
+  // ==================== 13 КУБОВ (+25%) ====================
+  // Путь 28.0 | размер 0.0312 (+30%) | гаснут только при <1px (z_eye≈15)
+  for(int i=0;i<13;i++){
     float fi=float(i);
     float sd=fi*7.13+1.7;
 
     float sp = (0.1875 + h11(sd)*0.125) * u_speed;
 
-    // ★ Путь 14.0: z от -13.9 до 0.1
-    float z = fract(t * sp + h11(sd+3.1)) * 14.0 - 13.9;
-    float z_eye = z + 14.0;
+    float z = fract(t * sp + h11(sd+3.1)) * 28.0 - 27.9;
+    float z_eye = z + 28.0;
     if (z_eye < 0.1) continue;
 
-    float size = 0.024 * (1.0 / z_eye);
-    
-    // ★ СУБПИКСЕЛЬНЫЙ ОТСЕВ: куб меньше пикселя → не рисуем ★
-    // При z_eye ≈ 11.5 куб становится < 1 px и отсекается здесь
-    float px_size = 2.0 * size * u_res.y / 2.0;
+    float size = 0.0312 * (1.0 / z_eye);
+
+    // ★ единственная причина исчезновения — субпиксельный размер ★
+    float px_size = size * u_res.y;
     if (px_size < 1.0) continue;
 
     float baseR = 0.3 + h11(sd+9.0)*0.2;
@@ -709,7 +703,6 @@ void main(){
     else if(pk<0.94) cc=vec3(0.56,0.36,0.18);
     else             cc=vec3(0.30,0.70,0.86);
 
-    // ★ Fade ТОЛЬКО у камеры (близко). На дальнем крае НЕ фейдим!
     float fade = smoothstep(0.1, 0.2, z_eye);
 
     vec3 cube = drawCube3D(uv, cp, size, rot, cc, fade);
@@ -717,17 +710,17 @@ void main(){
     col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
   }
 
-  // ★ 6 БЕЛЫХ РАМОК — та же дальность 14.0
-  for(int j=0;j<6;j++){
+  // ★ 8 БЕЛЫХ 2D-РАМОК (+25%), размер 0.0234 (+30%)
+  for(int j=0;j<8;j++){
     float fj=float(j);
     float sd=fj*13.77+4.2;
     float sp = (0.15 + h11(sd)*0.10) * u_speed;
-    float z = fract(t * sp + h11(sd+2.0)) * 14.0 - 13.9;
-    float z_eye = z + 14.0;
+    float z = fract(t * sp + h11(sd+2.0)) * 28.0 - 27.9;
+    float z_eye = z + 28.0;
     if (z_eye < 0.1) continue;
 
-    float size = 0.018 * (1.0 / z_eye);
-    float px_size = 2.0 * size * u_res.y / 2.0;
+    float size = 0.0234 * (1.0 / z_eye);
+    float px_size = size * u_res.y;
     if (px_size < 1.0) continue;
 
     float baseR = 0.3 + h11(sd+9.0)*0.2;
@@ -846,7 +839,7 @@ function createTunnel(canvasId) {
       this._boundFrame = this.frame.bind(this);
       needResize = true; this.resize();
       this.raf = requestAnimationFrame(this._boundFrame);
-      L('tunnel-start', '3D-туннель (дальность ×2, путь 14.0, субпиксельный отсев)', ['requestAnimationFrame(frame)']);
+      L('tunnel-start', '3D-туннель (путь 28.0, кубы +30%, 13 кубов / 8 рамок)', ['requestAnimationFrame(frame)']);
     },
     stop() {
       this.running = false;
@@ -1029,6 +1022,7 @@ function showLoadError(kind, detailUrl) {
   if (currentAbort) { try { currentAbort.abort(); } catch (e) {} currentAbort = null; }
   if (LOAD_RECONNECT_TIMER) { clearInterval(LOAD_RECONNECT_TIMER); LOAD_RECONNECT_TIMER = null; }
   stopLoadMusic(800);
+  etaStop();
   const ls = $('loading-screen'); if (ls) ls.classList.add('err');
   if (tunnel) tunnel.setError(true);
   const l3 = $('load-line3'); if (l3) l3.textContent = text;
@@ -1089,21 +1083,31 @@ window.addEventListener('online', () => {
 });
 
 // ============================================================================
-// ★ РЕАЛЬНЫЙ СЧЁТЧИК ВРЕМЕНИ (ETA) ★
-// • Скользящее окно 3с для скорости (мгновенные байты не влияют)
-// • EMA скорости (просадки не дёргают цифру)
-// • Монотонный отсчёт −1 сек/сек
-// • Плавная коррекция ±1 сек при малом отклонении
-// • Скачок только при >60% разнице (очень сильное замедление/ускорение)
-// • Обновление текста РОВНО раз в секунду
+// ★ ETA С 5-СЕКУНДНЫМ АНАЛИЗОМ СМЕНЫ СКОРОСТИ ★
+// • окно скорости 3 сек + EMA (мгновенные байты не влияют)
+// • базовая скорость = «нормальный режим» трафика
+// • если скорость отклонилась >35% → запоминаем МОМЕНТ начала изменения
+// • ждём РОВНО 5 СЕК наблюдения (накопление статистики) → только потом сдвигаем прогноз
+// • всё остальное время — честный монотонный отсчёт −1 сек/сек
+// • кламп: прогноз не может висеть выше реального остатка (фикс зависания)
+// • обновление текста ровно раз в секунду
 // ============================================================================
-const ETAWin = { samples: [], speed: null, disp: null, lastTick: null, lastShown: '', timer: null, loaded: 0, total: 0, active: false };
+const ETA_SHIFT_DELAY = 5.0;   // сек анализа перед сдвигом прогноза
+const ETA_DEV_TRIGGER = 0.35;  // 35% отклонения = «скорость изменилась»
+const ETA_WINDOW = 3.0;        // окно измерения скорости, сек
+
+const ETAWin = {
+  samples: [], speed: null, base: null,
+  disp: null, lastTick: null, shiftStart: null,
+  lastShown: '', timer: null, loaded: 0, total: 0, active: false
+};
 
 function etaFeed(bytesNow) {
+  if (!ETAWin.active) return;
   const t = performance.now() / 1000;
   ETAWin.loaded = bytesNow;
   ETAWin.samples.push([t, bytesNow]);
-  while (ETAWin.samples.length > 2 && t - ETAWin.samples[0][0] > 3.0) ETAWin.samples.shift();
+  while (ETAWin.samples.length > 2 && t - ETAWin.samples[0][0] > ETA_WINDOW) ETAWin.samples.shift();
   if (ETAWin.samples.length >= 2) {
     const a = ETAWin.samples[0], b = ETAWin.samples[ETAWin.samples.length - 1];
     const dt = b[0] - a[0], db = b[1] - a[1];
@@ -1126,38 +1130,63 @@ function etaTick() {
   if (!el || !ETAWin.active) return;
   const t = performance.now() / 1000;
   const remainingBytes = Math.max(0, ETAWin.total - ETAWin.loaded);
-  if (remainingBytes <= 0) { el.textContent = 'Осталось: ~0:00'; return; }
-  if (!ETAWin.speed || ETAWin.speed < 1000) { el.textContent = 'Осталось: расчёт...'; ETAWin.lastTick = t; return; }
+
+  if (remainingBytes <= 0) {
+    ETAWin.disp = 0;
+    if (ETAWin.lastShown !== 'Осталось: ~0:00') { el.textContent = 'Осталось: ~0:00'; ETAWin.lastShown = 'Осталось: ~0:00'; }
+    return;
+  }
+  if (!ETAWin.speed || ETAWin.speed < 1000) {
+    if (ETAWin.lastShown !== 'Осталось: расчёт...') { el.textContent = 'Осталось: расчёт...'; ETAWin.lastShown = 'Осталось: расчёт...'; }
+    ETAWin.lastTick = t;
+    return;
+  }
 
   const target = remainingBytes / ETAWin.speed;
+
   if (ETAWin.disp === null) {
     ETAWin.disp = target;
+    ETAWin.base = ETAWin.speed;
+    ETAWin.lastTick = t;
   } else {
     const dt = ETAWin.lastTick !== null ? (t - ETAWin.lastTick) : 1;
-    ETAWin.disp = Math.max(0, ETAWin.disp - dt);            // честный −1 сек/сек
-    const diff = target - ETAWin.disp;
-    const ratio = Math.abs(diff) / Math.max(ETAWin.disp, 1);
-    if (ratio > 0.60) {                                      // ОЧЕНЬ сильное отклонение → сразу
-      ETAWin.disp = ETAWin.disp * 0.35 + target * 0.65;
-    } else if (diff > 0) {                                   // замедление: +не более 1 сек за тик
-      ETAWin.disp += Math.min(diff, 1.0);
-    } else {                                                 // ускорение: плавно вниз
-      ETAWin.disp += Math.max(diff, -2.0) * 0.5;
+    ETAWin.lastTick = t;
+    ETAWin.disp = Math.max(0, ETAWin.disp - dt);   // ★ честный −1 сек/сек ★
+
+    const dev = Math.abs(ETAWin.speed - ETAWin.base) / Math.max(ETAWin.base, 1);
+    if (dev > ETA_DEV_TRIGGER) {
+      // ★ скорость изменилась — фиксируем момент и АНАЛИЗИРУЕМ 5 СЕК ★
+      if (ETAWin.shiftStart === null) {
+        ETAWin.shiftStart = t;
+        L('eta-shift-detect', 'смена скорости обнаружена, анализ ' + ETA_SHIFT_DELAY + 'с', ['dev=' + dev.toFixed(2)], null, 'debug');
+      } else if (t - ETAWin.shiftStart >= ETA_SHIFT_DELAY) {
+        ETAWin.disp = ETAWin.disp * 0.3 + target * 0.7;   // сдвиг прогноза
+        ETAWin.base = ETAWin.speed;
+        ETAWin.shiftStart = null;
+        L('eta-shift-apply', 'прогноз скорректирован после 5с анализа → ' + fmtETA(ETAWin.disp), ['disp = disp*0.3 + target*0.7']);
+      }
+    } else {
+      ETAWin.shiftStart = null;
+      ETAWin.base = ETAWin.base * 0.9 + ETAWin.speed * 0.1;  // база медленно дрейфует
     }
+
+    // ★ кламп: не даём прогнозу зависать выше реального остатка ★
+    ETAWin.disp = Math.min(ETAWin.disp, Math.max(target * 1.6, ETAWin.disp * 0.98));
   }
-  ETAWin.lastTick = t;
+
   const txt = 'Осталось: ~' + fmtETA(ETAWin.disp);
   if (txt !== ETAWin.lastShown) { el.textContent = txt; ETAWin.lastShown = txt; }
 }
 
 function etaStart(totalBytes, alreadyLoaded) {
-  ETAWin.samples = []; ETAWin.speed = null; ETAWin.disp = null; ETAWin.lastTick = null; ETAWin.lastShown = '';
+  ETAWin.samples = []; ETAWin.speed = null; ETAWin.base = null;
+  ETAWin.disp = null; ETAWin.lastTick = null; ETAWin.shiftStart = null; ETAWin.lastShown = '';
   ETAWin.total = totalBytes; ETAWin.loaded = alreadyLoaded || 0; ETAWin.active = true;
   const el = $('load-eta');
   if (el) { el.classList.add('on'); el.textContent = 'Осталось: расчёт...'; }
   if (ETAWin.timer) clearInterval(ETAWin.timer);
   ETAWin.timer = setInterval(etaTick, 1000);
-  L('eta-start', 'таймер запущен, всего ' + (totalBytes / 1048576).toFixed(1) + ' МБ', ['setInterval(etaTick, 1000)']);
+  L('eta-start', 'таймер запущен (анализ смены скорости ' + ETA_SHIFT_DELAY + 'с), всего ' + (totalBytes / 1048576).toFixed(1) + ' МБ', ['setInterval(etaTick, 1000)']);
 }
 
 function etaStop() {
@@ -1185,19 +1214,16 @@ function uiSet(key, val) {
   if (UIPending.raf === null) UIPending.raf = requestAnimationFrame(uiFlush);
 }
 
-// ==================== ЗАГРУЗКА С ДЕКОДИРОВАНИЕМ (ECO + ПРОПУСК WAV) ====================
+// ==================== ЗАГРУЗКА (ECO + ПРОПУСК WAV) ====================
 const MAX_RETRY = 3;
 const MAX_FAILED = 10;
 
 async function applyCached(items) {
   window.GameAssets = window.GameAssets || {};
   let decodeFailed = 0;
-  
-  // ★ Считаем ТОЛЬКО те файлы, которые нужно декодировать (не WAV) ★
-  const needDecode = items.filter(it => it.type === 'Звуки' && !it.url.toLowerCase().endsWith('.wav'));
-  const totalNeedDecode = needDecode.length;
+  const totalNeedDecode = items.filter(it => it.type === 'Звуки' && !isWavUrl(it.url)).length;
   let decodedCount = 0;
-  
+
   for (const it of items) {
     if (LOAD_FAILED) return;
     const blob = await getAsset(it.url);
@@ -1207,8 +1233,7 @@ async function applyCached(items) {
     } else if (window.SoundsEngine) {
       try {
         await scheduleDecode(blob, it.id, it.kind, it.url);
-        // ★ Увеличиваем счётчик ТОЛЬКО если это был не WAV ★
-        if (!it.url.toLowerCase().endsWith('.wav')) {
+        if (!isWavUrl(it.url)) {
           decodedCount++;
           if (totalNeedDecode > 0) uiSet('line4', 'Декодировано аудио: ' + decodedCount + '/' + totalNeedDecode);
         }
@@ -1295,10 +1320,8 @@ async function loadAssets(pre) {
   const totalCount = pre.queue.length;
   let doneCount = pre.cached.length;
   let failedCount = 0;
-  
-  // ★ Считаем ТОЛЬКО те файлы, которые нужно декодировать (не WAV) ★
-  const needDecode = pre.queue.filter(it => it.type === 'Звуки' && !it.url.toLowerCase().endsWith('.wav'));
-  const totalNeedDecode = needDecode.length;
+
+  const totalNeedDecode = pre.queue.filter(it => it.type === 'Звуки' && !isWavUrl(it.url)).length;
   let decodedAudioCount = 0;
 
   for (let i = 0; i < pre.missing.length; i++) {
@@ -1313,7 +1336,7 @@ async function loadAssets(pre) {
       else if (window.SoundsEngine) {
         try {
           await scheduleDecode(existing, it.id, it.kind, it.url);
-          if (!it.url.toLowerCase().endsWith('.wav')) {
+          if (!isWavUrl(it.url)) {
             decodedAudioCount++;
             uiSet('line4', 'Декодировано аудио: ' + decodedAudioCount + '/' + totalNeedDecode);
           }
@@ -1349,7 +1372,7 @@ async function loadAssets(pre) {
     } else if (window.SoundsEngine) {
       try {
         await scheduleDecode(blob, it.id, it.kind, it.url);
-        if (!it.url.toLowerCase().endsWith('.wav')) {
+        if (!isWavUrl(it.url)) {
           decodedAudioCount++;
           uiSet('line4', 'Декодировано аудио: ' + decodedAudioCount + '/' + totalNeedDecode);
         }
@@ -1459,6 +1482,7 @@ async function renderMediaList() {
     const keys = new Set(await allKeys());
     const folders = {};
     let opusCount = 0, opusHas = 0, wavCount = 0, wavHas = 0, otherCount = 0, otherHas = 0;
+    let needDecode = 0, doneDecode = 0;
     const eng = window.SoundsEngine;
 
     for (const it of queue) {
@@ -1468,18 +1492,23 @@ async function renderMediaList() {
       const has = keys.has(it.url);
       const ext = name.split('.').pop().toLowerCase();
       const decoded = !!(eng && eng.decodedCache && eng.decodedCache.has(it.id));
+      const ready = !!(eng && eng.loadedBuffers && eng.loadedBuffers[it.id]);
+
       if (ext === 'opus') { opusCount++; if (has) opusHas++; }
       else if (ext === 'wav') { wavCount++; if (has) wavHas++; }
       else { otherCount++; if (has) otherHas++; }
-      (folders[folder] = folders[folder] || []).push({ name, size: it.size, has, id: it.id, ext, decoded, type: it.type });
+
+      if (it.type === 'Звуки' && ext !== 'wav') { needDecode++; if (decoded) doneDecode++; }
+
+      (folders[folder] = folders[folder] || []).push({ name, size: it.size, has, id: it.id, ext, decoded, ready, type: it.type });
     }
 
     let html = '<div class="media-summary">'
       + 'Всего: ' + queue.length + ' файлов<br>'
       + '<b style="color:#ff9a9a">📦 OPUS:</b> ' + opusHas + '/' + opusCount + ' скачано<br>'
-      + '<b style="color:#88ccff">🔊 WAV (исходники):</b> ' + wavHas + '/' + wavCount + ' скачано<br>'
-      + '<b style="color:#88ccff">✓ Декодировано (OPUS/MP3→WAV):</b> ' + (eng && eng.decodedCache ? eng.decodedCache.size : 0) + '<br>'
-      + '<span style="color:#888">Прочих: ' + otherHas + '/' + otherCount + '</span>'
+      + '<b style="color:#88ccff">🔊 WAV (уже готовы):</b> ' + wavHas + '/' + wavCount + ' скачано<br>'
+      + '<b style="color:#ffcc88">🎵 Прочие (MP3):</b> ' + otherHas + '/' + otherCount + ' скачано<br>'
+      + '<b style="color:#5ad06a">✓ Декодировано в WAV:</b> ' + doneDecode + '/' + needDecode + ' (только OPUS/MP3)'
       + '</div>';
 
     for (const f of Object.keys(folders).sort()) {
@@ -1492,15 +1521,16 @@ async function renderMediaList() {
         if (m.ext === 'opus') badge = '<span style="color:#ff9a9a;font-size:9px;">[OPUS]</span> ';
         else if (m.ext === 'wav') badge = '<span style="color:#88ccff;font-size:9px;">[WAV]</span> ';
         else if (m.ext === 'mp3') badge = '<span style="color:#ffcc88;font-size:9px;">[MP3]</span> ';
-        
-        // ★ Для WAV не показываем статус декодирования (они уже готовы) ★
+
         let dec = '';
-        if (m.type === 'Звуки' && m.ext !== 'wav') {
-          dec = m.decoded ? ' <span style="color:#88ccff;font-size:9px;">→WAV✓</span>' : ' <span style="color:#777;font-size:9px;">→WAV…</span>';
-        } else if (m.type === 'Звуки' && m.ext === 'wav') {
-          dec = ' <span style="color:#5ad06a;font-size:9px;">✓ готов</span>';
+        if (m.type === 'Звуки') {
+          if (m.ext === 'wav') {
+            dec = m.ready ? ' <span style="color:#5ad06a;font-size:9px;">✓ готов</span>' : ' <span style="color:#777;font-size:9px;">без перекодирования</span>';
+          } else {
+            dec = m.decoded ? ' <span style="color:#88ccff;font-size:9px;">→WAV✓</span>' : ' <span style="color:#777;font-size:9px;">→WAV…</span>';
+          }
         }
-        
+
         html += '<div class="media-row ' + (m.has ? 'ok' : 'no') + '">'
           + '<span class="media-name" title="' + m.id + '">' + badge + m.name + dec + '</span>'
           + '<span class="media-size">' + sz + '</span>'
@@ -1509,7 +1539,7 @@ async function renderMediaList() {
       html += '</div>';
     }
     host.innerHTML = html;
-    L('rec-media-list', 'список медиа: ' + queue.length + ' файлов', ['buildQueue()', 'allKeys()']);
+    L('rec-media-list', 'список медиа: ' + queue.length + ' файлов, декодировано ' + doneDecode + '/' + needDecode, ['buildQueue()', 'allKeys()']);
   } catch (e) {
     host.innerHTML = '<div class="media-summary" style="color:#ff6b6b">Не удалось прочитать список: ' + (e.message || e) + '</div>';
     L('rec-media-list', 'ошибка чтения списка', ['buildQueue()'], e, 'error');

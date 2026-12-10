@@ -4,8 +4,8 @@ import { Settings } from '../Фон/settings-manager.js';
 const MUSIC_ID   = 'menu_settings_theme';
 const MUSIC_PATH = './Звуки/Меню/Настройки.opus';
 const DEMO_ID    = 'audio_demo';
-const DEMO_PATH  = './Звуки/Эффекты/Звук.wav';
-const BASE       = 0.8;          // ★ база шин; трек всегда volume=1.0 ★
+const DEMO_PATH  = './Звуки/Эффекты/Выбор.wav';   // ★ был несуществующий Звук.wav ★
+const BASE       = 0.8;
 
 const TABS = [
   { id: 'audio',      label: 'Звук' },
@@ -19,7 +19,7 @@ const SPRING_RELEASE = { k: 300, c: 24 };
 const SPRING_DRAG    = { k: 900, c: 50 };
 const BRAKE_MS = 80, BRAKE_DAMP = 55;
 const STRETCH_DIV = 2200, STRETCH_MAX = 0.42;
-const LINE_PAD = 26;             // ★ шире отступ — подписи влезают ★
+const LINE_PAD = 26;
 const LINE_THUMB_TOP = 36;
 const WALL_Y = 8;
 const WALL_DEAD = 50;
@@ -28,11 +28,58 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('settings', a, m, c, e); } catch (x) {} };
 
-// аналитическая пружина через WDisplay (одинаково на 60/120 Гц), фолбэк — Эйлер
+// ============================================================================
+// ★ СОБСТВЕННЫЙ КАДРОВЫЙ ЦИКЛ ★
+// display.js удалён из проекта — больше НЕ зависим от WDisplay.subscribe.
+// Если WDisplay есть — используем его, иначе свой rAF (60/120 Гц автоматически).
+// ============================================================================
+const Ticker = {
+  _subs: new Map(), _raf: null, _last: 0,
+  add(id, fn) { this._subs.set(id, fn); this._start(); },
+  del(id) { this._subs.delete(id); if (!this._subs.size) this._stop(); },
+  _start() {
+    if (this._raf !== null) return;
+    this._last = performance.now();
+    const loop = (now) => {
+      this._raf = requestAnimationFrame(loop);
+      let dt = (now - this._last) / 1000;
+      this._last = now;
+      if (dt > 0.05) dt = 0.05;          // защита после сворачивания вкладки
+      if (dt <= 0) return;
+      this._subs.forEach(fn => { try { fn(dt); } catch (e) {} });
+    };
+    this._raf = requestAnimationFrame(loop);
+  },
+  _stop() { if (this._raf !== null) { cancelAnimationFrame(this._raf); this._raf = null; } }
+};
+
+// аналитическая пружина: WDisplay.spring если есть, иначе Эйлер
 function springStep(x, v, target, k, c, dt) {
-  if (window.WDisplay && WDisplay.spring) return WDisplay.spring(x, v, target, k, c, dt);
+  if (window.WDisplay && typeof WDisplay.spring === 'function') {
+    try { return WDisplay.spring(x, v, target, k, c, dt); } catch (e) {}
+  }
   const a = k * (target - x) - c * v;
   return [x + v * dt, v + a * dt];
+}
+
+// безопасные опции дисплея (фолбэк если display.js отсутствует)
+function hzOptionsSafe() {
+  if (window.WDisplay && typeof WDisplay.hzOptions === 'function') {
+    try { const r = WDisplay.hzOptions(); if (Array.isArray(r) && r.length) return r; } catch (e) {}
+  }
+  return [60];
+}
+function heightOptionsSafe() {
+  if (window.WDisplay && typeof WDisplay.heightOptions === 'function') {
+    try { const r = WDisplay.heightOptions(); if (Array.isArray(r) && r.length) return r; } catch (e) {}
+  }
+  return [360, 480, 720, 1080, 1440, 2160];
+}
+function flickerMaxSafe() {
+  if (window.WDisplay && typeof WDisplay.flickerMax === 'function') {
+    try { return WDisplay.flickerMax(); } catch (e) {}
+  }
+  return 2;
 }
 
 const TIPS = {
@@ -65,7 +112,7 @@ export const SettingsMenu = {
   _busTimers: { music: null, effects: null },
   _visHandler: null, _ro: null, _reducedMotion: false, _tip: null,
   _tipHandler: null, _tipHost: null, _dialogOpen: false, _pendingDemo: null,
-  _snapshot: null, _canVib: false,
+  _snapshot: null, _canVib: false, _leaving: false,
   _liq: new Map(),
   _ph: { x:0, y:0, v:0, vy:0, target:0, yT:0, dragging:false, pop:0, press:0, pressS:0, hold:0,
          pressX:0, brakeUntil:0, rawOver:0, wallY:0, hitX:0,
@@ -102,7 +149,7 @@ export const SettingsMenu = {
   _playFree(name) {
     const eng = window.SoundsEngine;
     if (!eng) return;
-    eng.play(name, { type: 'effects', dolby: false, volume: 1.0 });
+    try { eng.play(name, { type: 'effects', dolby: false, volume: 1.0 }); } catch (e) {}
   },
 
   // ==================== ГРЯЗНО/ЧИСТО ====================
@@ -126,6 +173,7 @@ export const SettingsMenu = {
     if (window.SoundsEngine) window.SoundsEngine.init();
 
     this._active = true;
+    this._leaving = false;
     this._uiLockUntil = 0;
     this._dialogOpen = false;
     this._musicRetry = false;
@@ -145,8 +193,8 @@ export const SettingsMenu = {
     this._bindTooltips(container);
     this._glassOn(container.querySelector('.settings-layout'));
 
-    // единый кадровый цикл вместо двух rAF
-    if (window.WDisplay) WDisplay.subscribe('settings-tick', (dt) => this._tick(dt));
+    // ★ СВОЙ тик — работает всегда, даже без display.js ★
+    Ticker.add('settings-tick', (dt) => this._tick(dt));
 
     const layout = container.querySelector('.settings-layout');
     if (!this._reducedMotion && layout && layout.animate) {
@@ -157,37 +205,45 @@ export const SettingsMenu = {
     this._visHandler = () => {
       const eng = window.SoundsEngine;
       if (!this._active || !eng || !eng.ctx) return;
-      if (document.hidden) { eng.ctx.suspend(); this._glassOff(); }
-      else { eng.ctx.resume(); this._tryMusicRetry(); this._glassOn(document.querySelector('.settings-layout')); }
+      if (document.hidden) { try { eng.ctx.suspend(); } catch (e) {} this._glassOff(); }
+      else { try { eng.ctx.resume(); } catch (e) {} this._tryMusicRetry(); this._glassOn(document.querySelector('.settings-layout')); }
     };
     document.addEventListener('visibilitychange', this._visHandler);
 
-    L('open', 'настройки открыты', ['SettingsMenu.start()', 'Settings.init()', '_renderShell(container)']);
+    L('open', 'настройки открыты (свой кадровый цикл)', ['SettingsMenu.start()', 'Ticker.add(settings-tick)']);
   },
 
+  // ★ МОМЕНТАЛЬНЫЙ выход: анимация стартует СРАЗУ, звук/музыка идут параллельно ★
   async leave() {
+    if (this._leaving) return;
+    this._leaving = true;
     this._active = false;
     this._musicToken++;
     this._stopDemo();
     this._glassOff();
-    if (window.WDisplay) WDisplay.unsubscribe('settings-tick');
+    Ticker.del('settings-tick');
+
     const wasClean = this._snapEq();
     if (!wasClean && this._snapshot) {
       Settings.current = JSON.parse(JSON.stringify(this._snapshot));
       Settings.apply();
     }
+
+    // музыка гаснет В ФОНЕ, не блокируем переход
+    this._stopMusic(180);
+
     const layout = document.querySelector('.settings-layout');
-    const anim = (layout && layout.animate && !this._reducedMotion)
-      ? layout.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {})
-      : Promise.resolve();
-    await Promise.all([anim, this._stopMusic(280)]);
+    if (layout && layout.animate && !this._reducedMotion) {
+      layout.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-out', fill: 'forwards' });
+    }
+    await new Promise(r => setTimeout(r, this._reducedMotion ? 0 : 110));
     this._cleanup();
-    L('close', 'настройки закрыты (откат=' + (!wasClean) + ')', ['SettingsMenu.leave()', '_stopMusic(280)']);
+    L('close', 'настройки закрыты мгновенно (откат=' + (!wasClean) + ')', ['SettingsMenu.leave()', '_stopMusic(180) фон']);
   },
 
   _cleanup() {
     this._glassOff();
-    if (window.WDisplay) WDisplay.unsubscribe('settings-tick');
+    Ticker.del('settings-tick');
     this._unbindTooltips();
     if (this._ro) { this._ro.disconnect(); this._ro = null; }
     if (this._visHandler) { document.removeEventListener('visibilitychange', this._visHandler); this._visHandler = null; }
@@ -195,9 +251,9 @@ export const SettingsMenu = {
     this._musicSource = null;
   },
 
-  // ==================== GPU-СТЕКЛО (вместо SVG-линзы) ====================
+  // ==================== GPU-СТЕКЛО (опционально) ====================
   _glassOn(layout) {
-    if (!window.WShaders || !window.WDisplay || !layout) return;
+    if (!window.WShaders || !layout) return;      // ★ больше не требуем WDisplay ★
     let cv = layout.querySelector('.settings-glass-canvas');
     if (!cv) {
       cv = document.createElement('canvas');
@@ -205,12 +261,12 @@ export const SettingsMenu = {
       cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:0;opacity:.3;pointer-events:none;';
       layout.insertBefore(cv, layout.children[1] || null);
     }
-    WDisplay.subscribe('settings-glass', () => {
-      WShaders.apply(cv, 'glass', { time: performance.now() / 1000, renderHeight: Settings.current.renderHeight });
+    Ticker.add('settings-glass', () => {
+      try { WShaders.apply(cv, 'glass', { time: performance.now() / 1000, renderHeight: Settings.current.renderHeight }); } catch (e) {}
     });
-    L('shader-glass', 'GPU-стекло включено', ['WDisplay.subscribe(settings-glass)', "WShaders.apply(cv,'glass')"]);
+    L('shader-glass', 'GPU-стекло включено', ['Ticker.add(settings-glass)', "WShaders.apply(cv,'glass')"]);
   },
-  _glassOff() { if (window.WDisplay) WDisplay.unsubscribe('settings-glass'); },
+  _glassOff() { Ticker.del('settings-glass'); },
 
   // ==================== МУЗЫКА / ДЕМО ====================
   _ensureMusicBuffer(eng) {
@@ -223,6 +279,8 @@ export const SettingsMenu = {
         if (!eng.loadedBuffers[MUSIC_ID]) {
           eng.loadedBuffers[MUSIC_ID] = buf;
           eng.normGain[MUSIC_ID] = 1;
+          // ★ normMeta может отсутствовать в sounds.js — создаём безопасно ★
+          if (!eng.normMeta) eng.normMeta = {};
           eng.normMeta[MUSIC_ID] = { normalized: false, reason: 'music-bus' };
         }
       } catch (e) { L('music-fetch', 'музыка не загружена', ['fetch(MUSIC_PATH)'], e, 'warn'); }
@@ -244,7 +302,6 @@ export const SettingsMenu = {
       eng.setDolbyIntensity(100);
       this._musicStartedAt = eng.ctx.currentTime;
       eng.setMasterVolume('music', 0);
-      // ★ трек volume = 1.0 — множитель ползунка ТОЛЬКО в шине ★
       this._musicSource = eng.play(MUSIC_ID, { type: 'music', loop: true, volume: 1.0, dolby: Settings.current.audioMode === 'dolby' });
       this._fadeBus('music', this._musicBusTarget(), 700);
       L('music-start', 'музыка настроек запущена, bus=' + this._musicBusTarget().toFixed(3), ['_startMusic()', 'eng.play(MUSIC_ID,{volume:1.0})']);
@@ -301,25 +358,24 @@ export const SettingsMenu = {
     L('demo-play', 'демо режима: ' + mode, ['_playDemoForMode(mode)', 'eng.play(DEMO_ID, opts)']);
   },
 
-  // ==================== ЗАМОК ====================
+  // ==================== ЗАМОК (короткий, только против даблкликов) ====================
   isLocked() { return performance.now() < this._uiLockUntil; },
+
+  // ★ НЕ блокирует UI надолго: лок максимум 120 мс, звук играет параллельно ★
   playUI(name) {
     const now = performance.now();
     if (now < this._uiLockUntil) return Promise.resolve(false);
     const eng = window.SoundsEngine;
     let sec = eng?.loadedBuffers?.[name]?.duration ?? UI_FALLBACK[name] ?? 0.30;
     if (name === 'reset') sec = Math.min(sec, 0.5);
-    const ms = Math.ceil(sec * 1000) + 40;
-    this._uiLockUntil = now + ms;
-    const layout = document.querySelector('.settings-layout');
-    layout?.classList.add('sound-locked');
-    setTimeout(() => { if (!this.isLocked()) document.querySelector('.settings-layout')?.classList.remove('sound-locked'); }, ms);
-    if (eng) eng.play(name, { type: 'effects', dolby: false, volume: 1.0, cutTo: name === 'reset' ? 0.5 : 0 });
+    const lockMs = Math.min(120, Math.ceil(sec * 1000) + 20);
+    this._uiLockUntil = now + lockMs;
+    if (eng) { try { eng.play(name, { type: 'effects', dolby: false, volume: 1.0, cutTo: name === 'reset' ? 0.5 : 0 }); } catch (e) {} }
     L('ui-sound', name, ['playUI(name)', 'eng.play(name,{volume:1.0})']);
-    return new Promise(res => setTimeout(() => res(true), ms));
+    return Promise.resolve(true);      // ★ резолв СРАЗУ, без ожидания звука ★
   },
 
-  // ==================== ГРОМКОСТЬ (dB-кривая из settings-manager) ====================
+  // ==================== ГРОМКОСТЬ ====================
   _volLin(pct) {
     if (Settings.volumeToLinear) return Settings.volumeToLinear(pct);
     const p = clamp(pct ?? 100, 0, 150);
@@ -345,22 +401,25 @@ export const SettingsMenu = {
       if (k >= 1) clearInterval(this._busTimers[bus]);
     }, 16);
   },
-  async _stopMusic(fadeMs = 280) {
+  // ★ гасит музыку в фоне, НЕ await-ится при выходе ★
+  _stopMusic(fadeMs = 180) {
     const eng = window.SoundsEngine;
     this._musicToken++;
     const src = this._musicSource; this._musicSource = null;
-    if (!eng || !src) return;
+    if (!eng || !src) return Promise.resolve();
     this._fadeBus('music', 0, fadeMs);
-    await new Promise(r => setTimeout(r, fadeMs + 30));
-    eng.stop(src);
-    eng.setMasterVolume('music', this._musicBusTarget());
+    return new Promise(r => setTimeout(() => {
+      try { eng.stop(src); } catch (e) {}
+      try { eng.setMasterVolume('music', this._musicBusTarget()); } catch (e) {}
+      r();
+    }, fadeMs + 20));
   },
   _restartMusicWithMode() {
     const eng = window.SoundsEngine;
     if (!eng || !this._musicSource) return;
     const buf = eng.loadedBuffers[MUSIC_ID];
     const offset = buf ? (eng.ctx.currentTime - this._musicStartedAt) % buf.duration : 0;
-    eng.stop(this._musicSource);
+    try { eng.stop(this._musicSource); } catch (e) {}
     this._musicStartedAt = eng.ctx.currentTime - offset;
     eng.setDolbyIntensity(100);
     this._musicSource = eng.play(MUSIC_ID, { type: 'music', loop: true, volume: 1.0, offset, dolby: Settings.current.audioMode === 'dolby' });
@@ -409,7 +468,7 @@ export const SettingsMenu = {
       else if (e.type === 'click') {
         if (icon) {
           e.preventDefault(); e.stopPropagation();
-          if (!this.isLocked()) this.playUI('btn_click');
+          this.playUI('btn_click');
           if (this._tip?.classList.contains('show')) this._hideTip(); else this._showTip(icon);
         } else if (this._tip && !this._tip.contains(e.target)) this._hideTip();
       }
@@ -485,8 +544,9 @@ export const SettingsMenu = {
       track.appendChild(pg);
     });
 
+    // ★ ВЫХОД: анимация сразу, звук параллельно, меню грузим заранее ★
     container.querySelector('#btn-settings-back').onclick = async () => {
-      if (this.isLocked() || this._dialogOpen) return;
+      if (this._dialogOpen || this._leaving) return;
       this._syncDirty();
       if (this.hasUnsavedChanges) {
         const r = await this.confirmDialog({
@@ -499,14 +559,20 @@ export const SettingsMenu = {
           ]
         });
         if (r === 'stay') return;
-        if (r === 'save') await this.saveSettings();
+        if (r === 'save') { Settings.save(); this._snapshot = JSON.parse(JSON.stringify(Settings.current)); this._syncDirty(); }
       }
-      if (!(await this.playUI('btn_back'))) return;
-      await this.leave();
-      try { const mod = await import('./menu.js'); if (mod?.Menu) mod.Menu.start('menu'); }
-      catch (e) { L('back', 'menu.js не загружен', ["import('./menu.js')"], e, 'error'); if (window.WError) WError.blockLoad('menu.js', e); }
-      L('back', 'выход из настроек', ["$('#btn-settings-back').onclick", 'this.leave()']);
+      this.playUI('btn_back');                       // звук — БЕЗ ожидания
+      const menuPromise = import('./menu.js').catch(e => {
+        L('back', 'menu.js не загружен', ["import('./menu.js')"], e, 'error');
+        if (window.WError) WError.blockLoad('menu.js', e);
+        return null;
+      });
+      await this.leave();                            // 110 мс анимации
+      const mod = await menuPromise;
+      if (mod?.Menu) mod.Menu.start('menu');
+      L('back', 'выход из настроек (мгновенно)', ['playUI(btn_back) без await', 'leave()', 'Menu.start(menu)']);
     };
+
     container.querySelector('#btn-settings-save').onclick = () => this.saveSettings();
 
     const bar = container.querySelector('#cat-bar');
@@ -623,7 +689,7 @@ export const SettingsMenu = {
     if (lab && lab.textContent !== String(v)) lab.textContent = v;
   },
 
-  // ==================== ФИЗИКА ШАЙБ: 360° + стены ====================
+  // ==================== ФИЗИКА ШАЙБ ====================
   _bindLine(page, id, key, opts = {}) {
     const line = page.querySelector('#set-' + id);
     if (!line) return;
@@ -730,7 +796,6 @@ export const SettingsMenu = {
     stops.forEach((btn, i) => {
       btn.onclick = (e) => {
         e.stopPropagation();
-        if (this.isLocked() && st.key !== 'audioMode') return;
         st.touched = true;
         if (Math.abs(st.v) > 40) st.brakeUntil = performance.now() + BRAKE_MS;
         st.target = st.pos[i];
@@ -810,9 +875,9 @@ export const SettingsMenu = {
     if (!this._active) return;
     const now = performance.now();
 
-    // шайбы
     this._liq.forEach(st => {
       if (!st.el.isConnected) return;
+      if (!st.measured) st.measure();
       const braking = !st.dragging && now < st.brakeUntil;
       const s = st.dragging ? SPRING_DRAG : SPRING_RELEASE;
       const k = braking ? 60 : s.k, c = braking ? BRAKE_DAMP : s.c;
@@ -830,7 +895,6 @@ export const SettingsMenu = {
       this._renderLiq(st);
     });
 
-    // капля категорий
     const ph = this._ph;
     if (ph.centers.length) {
       const braking = !ph.dragging && now < ph.brakeUntil;
@@ -914,10 +978,9 @@ export const SettingsMenu = {
   },
 
   _pageGraphics(page) {
-    const D = window.WDisplay;
-    const hzOpts = (D ? D.hzOptions() : [60]).map(h => [String(h), h + ' Гц']);
-    const hOpts  = (D ? D.heightOptions() : [720]).map(h => [String(h), h >= 2160 ? (h === 2160 ? '4K' : h + 'p') : h + 'p']);
-    const fm = D ? D.flickerMax() : 2;
+    const hzOpts = hzOptionsSafe().map(h => [String(h), h + ' Гц']);
+    const hOpts  = heightOptionsSafe().map(h => [String(h), h >= 2160 ? (h === 2160 ? '4K' : h + 'p') : h + 'p']);
+    const fm = flickerMaxSafe();
     const flOpts = []; for (let i = 0; i <= fm; i++) flOpts.push([String(i), i === 0 ? 'Выкл' : String(i)]);
 
     const defs = [
@@ -938,7 +1001,10 @@ export const SettingsMenu = {
       this._bindLine(page, d.id, d.id, {
         onRelease: (v) => {
           Settings.set(d.id, numeric ? Number(v) : v);
-          if (numeric && window.WDisplay) { WDisplay.setTargets(Settings.current); this._applyRenderTargets(); }
+          if (numeric && window.WDisplay && WDisplay.setTargets) {
+            try { WDisplay.setTargets(Settings.current); } catch (e) {}
+            this._applyRenderTargets();
+          }
         }
       });
     });
@@ -947,9 +1013,9 @@ export const SettingsMenu = {
   },
 
   _applyRenderTargets() {
-    if (!window.WDisplay) return;
+    if (!window.WDisplay || !WDisplay.applyRender) return;
     document.querySelectorAll('.settings-glass-canvas').forEach(cv => {
-      WDisplay.applyRender(cv, { renderHeight: Settings.current.renderHeight });
+      try { WDisplay.applyRender(cv, { renderHeight: Settings.current.renderHeight }); } catch (e) {}
     });
     L('render-applied', 'renderHeight=' + Settings.current.renderHeight, ['WDisplay.applyRender(cv,{renderHeight})']);
   },
@@ -958,10 +1024,10 @@ export const SettingsMenu = {
     const btn = page.querySelector('#btn-recommended');
     if (!btn) return;
     btn.onclick = async () => {
-      if (this.isLocked() || this._dialogOpen) return;
+      if (this._dialogOpen) return;
       const ok = await this.confirmDialog({ title, text, okText: 'Сбросить', cancelText: 'Отмена' });
       if (!ok) return;
-      if (!(await this.playUI('reset'))) return;
+      this.playUI('reset');
       Settings.resetCategory(category);
       if (category === 'audio') { this.applyEngineVolumes(150); this._restartMusicWithMode(); }
       TABS.forEach((t, i) => this._rebuildPage(i));
@@ -989,32 +1055,32 @@ export const SettingsMenu = {
     `;
 
     page.querySelector('#btn-reset-settings').onclick = async () => {
-      if (this.isLocked() || this._dialogOpen) return;
+      if (this._dialogOpen) return;
       const ok = await this.confirmDialog({
         title: 'Сброс всех настроек', text: 'Вернуть ВСЕ настройки к заводским? Игра перезапустится.',
         okText: 'Сбросить всё', cancelText: 'Отмена', danger: true
       });
       if (!ok) return;
-      await this.playUI('reset');
+      this.playUI('reset');
       Settings.reset();
       this._snapshot = JSON.parse(JSON.stringify(Settings.current));
       this._syncDirty();
       L('reset-all', 'сброс → перезагрузка', ['Settings.reset()', 'location.reload()']);
-      setTimeout(() => location.reload(), 500);
+      setTimeout(() => location.reload(), 350);
     };
 
     page.querySelector('#btn-clear-cache').onclick = async () => {
-      if (this.isLocked() || this._dialogOpen) return;
+      if (this._dialogOpen) return;
       const ok = await this.confirmDialog({
         title: 'Очистка кэша', text: 'Очистить кэш медиа и кода? Игра перезапустится.',
         okText: 'Очистить', cancelText: 'Отмена', danger: true
       });
       if (!ok) return;
-      await this.playUI('reset');
-      await this._stopMusic(200);
+      this.playUI('reset');
+      this._stopMusic(150);
       this._cleanup();
-      const reload = () => { localStorage.removeItem('woland_version'); location.reload(); };
-      setTimeout(reload, 1500);
+      const reload = () => { try { localStorage.removeItem('woland_version'); } catch (e) {} location.reload(); };
+      setTimeout(reload, 1200);
       try {
         if (window.caches) { const keys = await caches.keys(); await Promise.all(keys.map(k => caches.delete(k))); }
         const reg = await navigator.serviceWorker?.getRegistration();
@@ -1026,33 +1092,35 @@ export const SettingsMenu = {
     };
 
     page.querySelector('#btn-clear-shaders').onclick = async () => {
-      if (this.isLocked() || this._dialogOpen) return;
+      if (this._dialogOpen) return;
       const ok = await this.confirmDialog({
         title: 'Очистить шейдеры', text: 'Удалить кэш GPU-шейдеров? Они пересоберутся автоматически.',
         okText: 'Очистить', cancelText: 'Отмена'
       });
       if (!ok) return;
-      if (!(await this.playUI('reset'))) return;
-      if (window.WShaders) {
-        const before = await WShaders.stats();
-        await WShaders.clearCache();
+      this.playUI('reset');
+      if (window.WShaders && WShaders.clearCache) {
+        let before = { cached: 0 };
+        try { if (WShaders.stats) before = await WShaders.stats(); } catch (e) {}
+        try { await WShaders.clearCache(); } catch (e) {}
         this._glassOff();
         this._glassOn(document.querySelector('.settings-layout'));
-        L('clear-shaders', 'кэш шейдеров очищен (было ' + before.cached + ')', ['WShaders.clearCache()', '_glassOn()']);
+        L('clear-shaders', 'кэш шейдеров очищен (было ' + (before.cached ?? '?') + ')', ['WShaders.clearCache()', '_glassOn()']);
       } else {
+        await this.confirmDialog({ title: 'Шейдеры', text: 'Модуль шейдеров не установлен — очищать нечего.', okText: 'OK' });
         L('clear-shaders', 'WShaders недоступен', ['if (window.WShaders)'], null, 'warn');
       }
     };
 
     page.querySelector('#btn-save-logs').onclick = async () => {
-      if (this.isLocked() || this._dialogOpen) return;
-      if (!(await this.playUI('btn_click'))) return;
+      if (this._dialogOpen) return;
+      this.playUI('btn_click');
       L('save-logs-open', 'окно сохранения логов', ["$('#btn-save-logs').onclick", '_openLogsDialog()']);
       await this._openLogsDialog();
     };
   },
 
-  // ==================== ДИАЛОГ СОХРАНЕНИЯ ЛОГОВ ====================
+  // ==================== ДИАЛОГ ЛОГОВ (async API) ====================
   async _openLogsDialog() {
     if (!window.WLogs) { await this.confirmDialog({ title: 'Логи', text: 'Блок логов не загружен.', okText: 'OK' }); return; }
     const today = new Date().toISOString().slice(0, 10);
@@ -1076,7 +1144,7 @@ export const SettingsMenu = {
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#ccc;margin-bottom:8px;">
             <input type="checkbox" id="lg-err"> Только ошибки
           </label>
-          <div style="font-size:11px;color:#888;">Записей: <span id="lg-n">${WLogs.count()}</span></div>
+          <div style="font-size:11px;color:#888;">Записей: <span id="lg-n">…</span></div>
         </div>
         <div class="wm-dialog-buttons col">
           <button type="button" class="g-btn primary wm-b" id="lg-dl">Скачать wm.logs.txt</button>
@@ -1099,26 +1167,36 @@ export const SettingsMenu = {
       if (overlay.querySelector('#lg-err').checked) o.errorsOnly = true;
       return o;
     };
-    const upd = () => { overlay.querySelector('#lg-n').textContent = WLogs.query(opts()).length; };
+    // ★ queryAsync — вся история из IndexedDB, а не только память ★
+    const upd = async () => {
+      try {
+        const rows = await WLogs.queryAsync(opts());
+        const el = overlay.querySelector('#lg-n');
+        if (el) el.textContent = rows.length;
+      } catch (e) {}
+    };
     ['#lg-from', '#lg-to', '#lg-all', '#lg-err'].forEach(s => overlay.querySelector(s).addEventListener('change', upd));
+    upd();
 
-    const close = async (sound) => {
-      if (sound) await this.playUI(sound);
+    const close = (sound) => {
+      if (sound) this.playUI(sound);
       overlay.classList.remove('show');
-      setTimeout(() => overlay.remove(), 150);
+      setTimeout(() => overlay.remove(), 130);
     };
     overlay.querySelector('#lg-dl').onclick = async () => {
       const o = opts();
       const name = o.errorsOnly ? 'wm.errors.txt' : 'wm.logs.txt';
-      const ok = WLogs.saveAs(o, name);
-      L('save-logs-download', name + ': ' + ok + ' (' + WLogs.query(o).length + ' записей)', ['WLogs.saveAs(opts, name)']);
-      await close('transition');
+      this.playUI('transition');
+      const ok = await WLogs.saveAsAsync(o, name);
+      L('save-logs-download', name + ': ' + ok, ['WLogs.saveAsAsync(opts, name)']);
+      close(null);
     };
     overlay.querySelector('#lg-json').onclick = async () => {
       const o = opts();
       const name = o.errorsOnly ? 'wm.errors.json' : 'wm.logs.json';
-      if (WLogs.saveJSON) { WLogs.saveJSON(o, name); L('save-logs-json', name, ['WLogs.saveJSON(opts, name)']); }
-      await close('transition');
+      this.playUI('transition');
+      if (WLogs.saveJSONAsync) { await WLogs.saveJSONAsync(o, name); L('save-logs-json', name, ['WLogs.saveJSONAsync(opts, name)']); }
+      close(null);
     };
     overlay.querySelector('#lg-no').onclick = () => close('btn_back');
     overlay.onclick = (e) => { if (e.target === overlay) close('btn_back'); };
@@ -1127,7 +1205,7 @@ export const SettingsMenu = {
   // ==================== СОХРАНЕНИЕ / МОДАЛКА ====================
   markChanged() { this._syncDirty(); },
   async saveSettings() {
-    if (!(await this.playUI('transition'))) return;
+    this.playUI('transition');
     Settings.save();
     this._snapshot = JSON.parse(JSON.stringify(Settings.current));
     this._syncDirty();
@@ -1135,6 +1213,7 @@ export const SettingsMenu = {
     L('save', 'настройки сохранены', ['saveSettings()', 'Settings.save()']);
   },
 
+  // ★ Модалка закрывается МГНОВЕННО: анимация сразу, звук параллельно ★
   confirmDialog({ title = 'Подтверждение', text = '', okText = 'Да', cancelText = 'Нет', danger = false, buttons = null } = {}) {
     if (this._dialogOpen) return Promise.resolve(false);
     this._dialogOpen = true;
@@ -1159,16 +1238,14 @@ export const SettingsMenu = {
       host.appendChild(overlay);
       requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add('show')));
       let closing = false;
-      const done = (v) => { this._dialogOpen = false; resolve(v); };
-      const close = async (result, sound) => {
+      const close = (result, sound) => {
         if (closing) return;
         closing = true;
         document.removeEventListener('keydown', onKey);
-        const waitMs = this._uiLockUntil - performance.now();
-        if (waitMs > 0) await new Promise(r => setTimeout(r, waitMs));
-        await this.playUI(sound);
-        overlay.classList.remove('show');
-        setTimeout(() => { overlay.remove(); done(result); }, 120);
+        if (sound) this.playUI(sound);          // звук — БЕЗ await
+        overlay.classList.remove('show');       // ★ анимация стартует сразу ★
+        this._dialogOpen = false;
+        setTimeout(() => { overlay.remove(); resolve(result); }, 130);
       };
       const onKey = (e) => {
         if (!overlay.isConnected) { document.removeEventListener('keydown', onKey); return; }
@@ -1337,7 +1414,6 @@ export const SettingsMenu = {
     @keyframes fog2 { 0%{opacity:.85;transform:translate3d(0,0,0) scale(1)} 100%{opacity:.6;transform:translate3d(-7%,5%,0) scale(1.08)} }
     @keyframes fog3 { 0%{opacity:.65;transform:translate3d(0,0,0) scale(1)} 100%{opacity:.95;transform:translate3d(4%,-5%,0) scale(1.15)} }
     @keyframes fog4 { 0%{opacity:.5;transform:translate3d(0,0,0) scale(1)} 100%{opacity:.85;transform:translate3d(-5%,6%,0) scale(1.1)} }
-    /* звёздочек нет: шумовой слой удалён */
     .settings-layout > *:not(.wm-fog):not(.wm-overlay):not(.settings-glass-canvas) { position: relative; z-index: 1; }
 
     .glass, .g-btn, .cat-bar, .pill, .liq-thumb, .wm-dialog, .liq-track {
@@ -1446,7 +1522,6 @@ export const SettingsMenu = {
       color: rgba(255,255,255,.5); padding: 5px; transition: color .12s ease, transform .1s ease; }
     .liq-stop:active { transform: translate(-50%,-50%) scale(.9); }
     .liq-stop.on { color: #fff; }
-    /* ★ подписи ПОЛНОСТЬЮ видимы: перенос, подложка, без обрезки ★ */
     .liq-label { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%);
       font-size: 9.5px; font-weight: 600; text-align: center; line-height: 1.15;
       white-space: normal; width: max-content; max-width: 92px;
@@ -1489,16 +1564,16 @@ export const SettingsMenu = {
       background: radial-gradient(circle, rgba(255,255,255,.5), transparent 65%);
       opacity: var(--pressop,0); transition: opacity .1s ease; }
 
-    .settings-layout.sound-locked button:not(.cat-btn):not(.liq-stop), .settings-layout.sound-locked select { pointer-events: none; }
-    .settings-layout.sound-locked { cursor: progress; }
+    /* ★ лок больше НЕ блокирует кнопки надолго (макс 120мс) ★ */
+    .settings-layout.sound-locked { cursor: default; }
 
     .wm-overlay { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
       background: rgba(0,0,0,0); -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0);
-      transition: background .14s ease, backdrop-filter .14s ease; }
+      transition: background .12s ease, backdrop-filter .12s ease; }
     .wm-overlay.show { background: rgba(5,2,10,.6); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
     .wm-dialog { width: min(92%, 380px); padding: 18px; border-radius: 24px; background: rgba(26,18,34,.88);
-      transform: translateY(12px) scale(.95); opacity: 0;
-      transition: transform .14s cubic-bezier(.32,.72,0,1), opacity .12s ease; }
+      transform: translateY(10px) scale(.96); opacity: 0;
+      transition: transform .12s cubic-bezier(.32,.72,0,1), opacity .1s ease; }
     .wm-overlay.show .wm-dialog { transform: none; opacity: 1; }
     .wm-dialog-title { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
     .wm-dialog-text { font-size: 14px; color: #cfcfd6; line-height: 1.45; margin-bottom: 14px; }

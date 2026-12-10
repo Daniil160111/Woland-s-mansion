@@ -4,7 +4,7 @@ import { Settings } from '../Фон/settings-manager.js';
 const MUSIC_ID   = 'menu_settings_theme';
 const MUSIC_PATH = './Звуки/Меню/Настройки.opus';
 const DEMO_ID    = 'audio_demo';
-const DEMO_PATH  = './Звуки/Эффекты/Выбор.wav';   // ★ был несуществующий Звук.wav ★
+const DEMO_PATH  = './Звуки/Эффекты/Выбор.wav';
 const BASE       = 0.8;
 
 const TABS = [
@@ -15,10 +15,26 @@ const TABS = [
 ];
 
 const UI_FALLBACK = { btn_click: 0.30, btn_select: 0.30, btn_back: 0.35, transition: 0.50, reset: 0.50 };
-const SPRING_RELEASE = { k: 300, c: 24 };
-const SPRING_DRAG    = { k: 900, c: 50 };
-const BRAKE_MS = 80, BRAKE_DAMP = 55;
-const STRETCH_DIV = 2200, STRETCH_MAX = 0.42;
+
+// ============================================================================
+// ★ ЖИДКОЕ СТЕКЛО / ВОДА — НЕ ЖЕЛЕ ★
+// ζ = 1.00 (release) / 1.05 (drag) → апериодическое течение, НОЛЬ колебаний.
+// Деформация — от давления и стены, скорость даёт лишь еле заметный след.
+// ============================================================================
+const SPRING_RELEASE = { k: 170, c: 26.1 };   // ζ = 1.001
+const SPRING_DRAG    = { k: 620, c: 52.3 };   // ζ = 1.050
+const BRAKE_MS = 90, BRAKE_DAMP = 70;
+
+const STRETCH_DIV = 9000, STRETCH_MAX = 0.09;
+const SKEW_MAX = 2.2;
+const VEL_SMOOTH = 14;
+const DEAD_PX = 0.35;
+
+// «энергия» меню: очень слабое дыхание + монотонное запаздывание страниц
+const BREATH_AMP = 0.6;        // px
+const BREATH_HZ  = 0.25;
+const PAGE_LAG_TAU = 0.09;     // с — страница догоняет каплю без отскока
+
 const LINE_PAD = 26;
 const LINE_THUMB_TOP = 36;
 const WALL_Y = 8;
@@ -29,9 +45,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('settings', a, m, c, e); } catch (x) {} };
 
 // ============================================================================
-// ★ СОБСТВЕННЫЙ КАДРОВЫЙ ЦИКЛ ★
-// display.js удалён из проекта — больше НЕ зависим от WDisplay.subscribe.
-// Если WDisplay есть — используем его, иначе свой rAF (60/120 Гц автоматически).
+// ★ КАДРОВЫЙ ЦИКЛ (свой — display.js в проекте отсутствует) ★
 // ============================================================================
 const Ticker = {
   _subs: new Map(), _raf: null, _last: 0,
@@ -44,7 +58,7 @@ const Ticker = {
       this._raf = requestAnimationFrame(loop);
       let dt = (now - this._last) / 1000;
       this._last = now;
-      if (dt > 0.05) dt = 0.05;          // защита после сворачивания вкладки
+      if (dt > 0.05) dt = 0.05;
       if (dt <= 0) return;
       this._subs.forEach(fn => { try { fn(dt); } catch (e) {} });
     };
@@ -53,16 +67,42 @@ const Ticker = {
   _stop() { if (this._raf !== null) { cancelAnimationFrame(this._raf); this._raf = null; } }
 };
 
-// аналитическая пружина: WDisplay.spring если есть, иначе Эйлер
+// ============================================================================
+// ★ АНАЛИТИЧЕСКАЯ КРИТИЧЕСКИ ДЕМПФИРОВАННАЯ ПРУЖИНА ★
+// ζ=1: x(t) = target + (A + B·t)·e^(−ω·t) — точное решение, без overshoot.
+// Одинаково на 60 и 120 Гц. ζ>1 — устойчивый semi-implicit с подшагами.
+// ============================================================================
 function springStep(x, v, target, k, c, dt) {
-  if (window.WDisplay && typeof WDisplay.spring === 'function') {
-    try { return WDisplay.spring(x, v, target, k, c, dt); } catch (e) {}
+  const w = Math.sqrt(k);
+  const zeta = c / (2 * w);
+  if (Math.abs(zeta - 1) < 0.02) {
+    const A = x - target, B = v + w * A;
+    const e = Math.exp(-w * dt);
+    const nx = target + (A + B * dt) * e;
+    const nv = (B - w * (A + B * dt)) * e;
+    if (Math.abs(nx - target) < DEAD_PX && Math.abs(nv) < 2.0) return [target, 0];
+    return [nx, nv];
   }
-  const a = k * (target - x) - c * v;
-  return [x + v * dt, v + a * dt];
+  const steps = Math.max(1, Math.ceil(dt / 0.004));
+  const h = dt / steps;
+  let px = x, pv = v;
+  for (let i = 0; i < steps; i++) {
+    const a = k * (target - px) - c * pv;
+    pv += a * h; px += pv * h;
+  }
+  if (Math.abs(px - target) < DEAD_PX && Math.abs(pv) < 2.0) return [target, 0];
+  return [px, pv];
 }
 
-// безопасные опции дисплея (фолбэк если display.js отсутствует)
+function smoothVel(st, dt) {
+  const a = Math.min(1, dt * VEL_SMOOTH);
+  st.vSmooth = (st.vSmooth || 0) + ((st.v || 0) - (st.vSmooth || 0)) * a;
+  return st.vSmooth;
+}
+function lagStep(cur, target, dt, tau) {
+  return cur + (target - cur) * (1 - Math.exp(-dt / tau));
+}
+
 function hzOptionsSafe() {
   if (window.WDisplay && typeof WDisplay.hzOptions === 'function') {
     try { const r = WDisplay.hzOptions(); if (Array.isArray(r) && r.length) return r; } catch (e) {}
@@ -113,11 +153,13 @@ export const SettingsMenu = {
   _visHandler: null, _ro: null, _reducedMotion: false, _tip: null,
   _tipHandler: null, _tipHost: null, _dialogOpen: false, _pendingDemo: null,
   _snapshot: null, _canVib: false, _leaving: false,
+  _pageX: 0, _pageShown: -1, _viewW: 0, _breathT: 0,
   _liq: new Map(),
   _ph: { x:0, y:0, v:0, vy:0, target:0, yT:0, dragging:false, pop:0, press:0, pressS:0, hold:0,
-         pressX:0, brakeUntil:0, rawOver:0, wallY:0, hitX:0,
+         pressX:0, brakeUntil:0, rawOver:0, wallY:0, hitX:0, vSmooth:0, _dt:0.016,
          vibAcc:0, lastVib:0, touchF:0,
-         lastIdx:0, centers:[], segW:0, pad:5, downX:0, downY:0, downT:0, moved:false, downIdx:0 },
+         lastIdx:0, centers:[], segW:0, pad:5, downX:0, downY:0, downT:0, moved:false, downIdx:0,
+         _lastCss:'' },
 
   // ==================== ВИБРАЦИЯ ====================
   _buzz(ms, el) {
@@ -128,14 +170,14 @@ export const SettingsMenu = {
     }
   },
   _vibMove(st, dt, el) {
-    const speed = Math.abs(st.v) + Math.abs(st.vy || 0);
-    if (el) el.classList.toggle('mov', !this._canVib && (st.dragging || speed > 60));
+    const speed = Math.abs(st.vSmooth || 0);
+    if (el) el.classList.toggle('mov', !this._canVib && (st.dragging || speed > 90));
     if (!this._canVib) return;
-    if (!st.downT && speed < 60) return;
+    if (!st.downT && speed < 90) return;
     st.vibAcc = (st.vibAcc || 0) + speed * dt;
     const now = performance.now();
-    if (st.vibAcc > 16 && now - (st.lastVib || 0) > 45) {
-      try { navigator.vibrate(Math.round(clamp(4 + (st.pressS ?? 0.5) * 6 + speed / 500, 4, 16))); } catch (e) {}
+    if (st.vibAcc > 20 && now - (st.lastVib || 0) > 50) {
+      try { navigator.vibrate(Math.round(clamp(4 + (st.pressS ?? 0.5) * 6 + speed / 700, 4, 14))); } catch (e) {}
       st.lastVib = now; st.vibAcc = 0;
     }
   },
@@ -179,6 +221,7 @@ export const SettingsMenu = {
     this._musicRetry = false;
     this._canVib = typeof navigator !== 'undefined' && !!navigator.vibrate;
     this._liq.clear();
+    this._pageX = 0; this._pageShown = -1; this._breathT = 0;
     this._snapshot = JSON.parse(JSON.stringify(Settings.current));
     this.hasUnsavedChanges = false;
     this._reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -193,13 +236,12 @@ export const SettingsMenu = {
     this._bindTooltips(container);
     this._glassOn(container.querySelector('.settings-layout'));
 
-    // ★ СВОЙ тик — работает всегда, даже без display.js ★
     Ticker.add('settings-tick', (dt) => this._tick(dt));
 
     const layout = container.querySelector('.settings-layout');
     if (!this._reducedMotion && layout && layout.animate) {
-      layout.animate([{ opacity: 0, transform: 'scale(.985)' }, { opacity: 1, transform: 'none' }],
-        { duration: 160, easing: 'cubic-bezier(.32,.72,0,1)' });
+      layout.animate([{ opacity: 0, transform: 'scale(.99)' }, { opacity: 1, transform: 'none' }],
+        { duration: 260, easing: 'cubic-bezier(.32,.72,0,1)' });
     }
 
     this._visHandler = () => {
@@ -210,10 +252,10 @@ export const SettingsMenu = {
     };
     document.addEventListener('visibilitychange', this._visHandler);
 
-    L('open', 'настройки открыты (свой кадровый цикл)', ['SettingsMenu.start()', 'Ticker.add(settings-tick)']);
+    L('open', 'настройки открыты (вода/жидкое стекло, оптимизированный тик)', ['SettingsMenu.start()', 'Ticker.add(settings-tick)']);
   },
 
-  // ★ МОМЕНТАЛЬНЫЙ выход: анимация стартует СРАЗУ, звук/музыка идут параллельно ★
+  // ★ ВЫХОД: звук сразу + плавное затемнение 1.5 с ★
   async leave() {
     if (this._leaving) return;
     this._leaving = true;
@@ -229,16 +271,30 @@ export const SettingsMenu = {
       Settings.apply();
     }
 
-    // музыка гаснет В ФОНЕ, не блокируем переход
-    this._stopMusic(180);
+    const FADE = this._reducedMotion ? 200 : 1500;
+    this._stopMusic(FADE);
 
     const layout = document.querySelector('.settings-layout');
-    if (layout && layout.animate && !this._reducedMotion) {
-      layout.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-out', fill: 'forwards' });
+    let veil = document.getElementById('settings-exit-veil');
+    if (!veil) {
+      veil = document.createElement('div');
+      veil.id = 'settings-exit-veil';
+      veil.style.cssText = 'position:absolute;inset:0;z-index:90;background:#050407;opacity:0;pointer-events:none;transition:opacity ' + FADE + 'ms cubic-bezier(.4,0,.2,1);';
+      (layout || document.body).appendChild(veil);
     }
-    await new Promise(r => setTimeout(r, this._reducedMotion ? 0 : 110));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    veil.style.opacity = '1';
+
+    if (layout && layout.animate && !this._reducedMotion) {
+      layout.animate(
+        [{ filter: 'brightness(1)', transform: 'scale(1)' },
+         { filter: 'brightness(.55)', transform: 'scale(1.012)' }],
+        { duration: FADE, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }
+      );
+    }
+    await new Promise(r => setTimeout(r, FADE));
     this._cleanup();
-    L('close', 'настройки закрыты мгновенно (откат=' + (!wasClean) + ')', ['SettingsMenu.leave()', '_stopMusic(180) фон']);
+    L('close', 'выход: затемнение ' + FADE + 'мс (откат=' + (!wasClean) + ')', ['leave()', 'veil.opacity=1']);
   },
 
   _cleanup() {
@@ -253,7 +309,7 @@ export const SettingsMenu = {
 
   // ==================== GPU-СТЕКЛО (опционально) ====================
   _glassOn(layout) {
-    if (!window.WShaders || !layout) return;      // ★ больше не требуем WDisplay ★
+    if (!window.WShaders || !layout) return;
     let cv = layout.querySelector('.settings-glass-canvas');
     if (!cv) {
       cv = document.createElement('canvas');
@@ -264,7 +320,7 @@ export const SettingsMenu = {
     Ticker.add('settings-glass', () => {
       try { WShaders.apply(cv, 'glass', { time: performance.now() / 1000, renderHeight: Settings.current.renderHeight }); } catch (e) {}
     });
-    L('shader-glass', 'GPU-стекло включено', ['Ticker.add(settings-glass)', "WShaders.apply(cv,'glass')"]);
+    L('shader-glass', 'GPU-стекло включено', ['Ticker.add(settings-glass)']);
   },
   _glassOff() { Ticker.del('settings-glass'); },
 
@@ -279,7 +335,6 @@ export const SettingsMenu = {
         if (!eng.loadedBuffers[MUSIC_ID]) {
           eng.loadedBuffers[MUSIC_ID] = buf;
           eng.normGain[MUSIC_ID] = 1;
-          // ★ normMeta может отсутствовать в sounds.js — создаём безопасно ★
           if (!eng.normMeta) eng.normMeta = {};
           eng.normMeta[MUSIC_ID] = { normalized: false, reason: 'music-bus' };
         }
@@ -304,7 +359,7 @@ export const SettingsMenu = {
       eng.setMasterVolume('music', 0);
       this._musicSource = eng.play(MUSIC_ID, { type: 'music', loop: true, volume: 1.0, dolby: Settings.current.audioMode === 'dolby' });
       this._fadeBus('music', this._musicBusTarget(), 700);
-      L('music-start', 'музыка настроек запущена, bus=' + this._musicBusTarget().toFixed(3), ['_startMusic()', 'eng.play(MUSIC_ID,{volume:1.0})']);
+      L('music-start', 'музыка настроек запущена', ['_startMusic()']);
     } catch (e) { L('music-start', 'ошибка запуска музыки', ['eng.play(MUSIC_ID)'], e, 'error'); }
   },
   _tryMusicRetry() {
@@ -339,10 +394,8 @@ export const SettingsMenu = {
     if (!eng.loadedBuffers[DEMO_ID]) {
       this._pendingDemo = mode;
       this._loadDemoBuffer().then(ok => {
-        const m = this._pendingDemo;
-        this._pendingDemo = null;
-        if (ok && m) this._playDemoForMode(m);
-        else if (!ok) this._playFree('btn_select');
+        const m = this._pendingDemo; this._pendingDemo = null;
+        if (ok && m) this._playDemoForMode(m); else if (!ok) this._playFree('btn_select');
       });
       return;
     }
@@ -355,24 +408,21 @@ export const SettingsMenu = {
       this._demoSource = src;
       src.addEventListener('ended', () => { if (this._demoSource === src) this._demoSource = null; });
     }
-    L('demo-play', 'демо режима: ' + mode, ['_playDemoForMode(mode)', 'eng.play(DEMO_ID, opts)']);
+    L('demo-play', 'демо режима: ' + mode, ['_playDemoForMode(mode)']);
   },
 
-  // ==================== ЗАМОК (короткий, только против даблкликов) ====================
+  // ==================== ЗАМОК ====================
   isLocked() { return performance.now() < this._uiLockUntil; },
-
-  // ★ НЕ блокирует UI надолго: лок максимум 120 мс, звук играет параллельно ★
   playUI(name) {
     const now = performance.now();
     if (now < this._uiLockUntil) return Promise.resolve(false);
     const eng = window.SoundsEngine;
     let sec = eng?.loadedBuffers?.[name]?.duration ?? UI_FALLBACK[name] ?? 0.30;
     if (name === 'reset') sec = Math.min(sec, 0.5);
-    const lockMs = Math.min(120, Math.ceil(sec * 1000) + 20);
-    this._uiLockUntil = now + lockMs;
+    this._uiLockUntil = now + Math.min(120, Math.ceil(sec * 1000) + 20);
     if (eng) { try { eng.play(name, { type: 'effects', dolby: false, volume: 1.0, cutTo: name === 'reset' ? 0.5 : 0 }); } catch (e) {} }
-    L('ui-sound', name, ['playUI(name)', 'eng.play(name,{volume:1.0})']);
-    return Promise.resolve(true);      // ★ резолв СРАЗУ, без ожидания звука ★
+    L('ui-sound', name, ['playUI(name)']);
+    return Promise.resolve(true);
   },
 
   // ==================== ГРОМКОСТЬ ====================
@@ -401,7 +451,6 @@ export const SettingsMenu = {
       if (k >= 1) clearInterval(this._busTimers[bus]);
     }, 16);
   },
-  // ★ гасит музыку в фоне, НЕ await-ится при выходе ★
   _stopMusic(fadeMs = 180) {
     const eng = window.SoundsEngine;
     this._musicToken++;
@@ -423,10 +472,10 @@ export const SettingsMenu = {
     this._musicStartedAt = eng.ctx.currentTime - offset;
     eng.setDolbyIntensity(100);
     this._musicSource = eng.play(MUSIC_ID, { type: 'music', loop: true, volume: 1.0, offset, dolby: Settings.current.audioMode === 'dolby' });
-    L('music-restart', 'перезапуск с offset=' + offset.toFixed(2), ['_restartMusicWithMode()', 'eng.play(...,{offset})']);
+    L('music-restart', 'перезапуск с offset=' + offset.toFixed(2), ['_restartMusicWithMode()']);
   },
 
-  // ==================== ВОЛНА: ТОЛЬКО КНОПКИ ====================
+  // ==================== ВОЛНА НА КНОПКАХ ====================
   _bindWobble(host) {
     host.addEventListener('pointerdown', (e) => {
       this._tryMusicRetry();
@@ -437,7 +486,7 @@ export const SettingsMenu = {
       const py = ((e.clientY - r.top) / r.height) * 100;
       const press = e.pointerType === 'mouse' ? 0.5 : clamp(e.pressure || 0.5, 0, 1);
       el.style.transformOrigin = `${px}% ${py}%`;
-      el.style.setProperty('--wamp', (0.4 + press * 1.2).toFixed(2));
+      el.style.setProperty('--wamp', (0.35 + press * 0.8).toFixed(2));
       el.classList.remove('wob'); void el.offsetWidth; el.classList.add('wob');
       this._buzz(6, el);
     }, true);
@@ -516,7 +565,9 @@ export const SettingsMenu = {
           <button id="btn-settings-save" class="g-btn primary save-btn ${this.hasUnsavedChanges ? 'show' : ''}">Сохранить</button>
         </div>
 
-        <div class="settings-pages" id="settings-pages"></div>
+        <div class="settings-pages" id="settings-pages">
+          <div class="pages-track" id="pages-track"></div>
+        </div>
 
         <div class="cat-bar-wrap">
           <div class="cat-bar" id="cat-bar" role="tablist" aria-label="Категории настроек">
@@ -534,9 +585,7 @@ export const SettingsMenu = {
       </div>
     `;
 
-    const pages = container.querySelector('#settings-pages');
-    pages.innerHTML = '<div class="pages-track" id="pages-track"></div>';
-    const track = pages.firstElementChild;
+    const track = container.querySelector('#pages-track');
     TABS.forEach((t, i) => {
       const pg = document.createElement('div');
       pg.className = 'settings-page'; pg.dataset.idx = i;
@@ -544,10 +593,11 @@ export const SettingsMenu = {
       track.appendChild(pg);
     });
 
-    // ★ ВЫХОД: анимация сразу, звук параллельно, меню грузим заранее ★
     container.querySelector('#btn-settings-back').onclick = async () => {
       if (this._dialogOpen || this._leaving) return;
       this._syncDirty();
+      this.playUI('btn_back');
+
       if (this.hasUnsavedChanges) {
         const r = await this.confirmDialog({
           title: 'Несохранённые изменения',
@@ -559,18 +609,33 @@ export const SettingsMenu = {
           ]
         });
         if (r === 'stay') return;
-        if (r === 'save') { Settings.save(); this._snapshot = JSON.parse(JSON.stringify(Settings.current)); this._syncDirty(); }
+        if (r === 'save') {
+          Settings.save();
+          this._snapshot = JSON.parse(JSON.stringify(Settings.current));
+          this._syncDirty();
+        }
+        this.playUI('btn_back');
       }
-      this.playUI('btn_back');                       // звук — БЕЗ ожидания
+
       const menuPromise = import('./menu.js').catch(e => {
         L('back', 'menu.js не загружен', ["import('./menu.js')"], e, 'error');
         if (window.WError) WError.blockLoad('menu.js', e);
         return null;
       });
-      await this.leave();                            // 110 мс анимации
+
+      await this.leave();
       const mod = await menuPromise;
-      if (mod?.Menu) mod.Menu.start('menu');
-      L('back', 'выход из настроек (мгновенно)', ['playUI(btn_back) без await', 'leave()', 'Menu.start(menu)']);
+      if (mod?.Menu) await mod.Menu.start('menu');
+
+      const gc = document.getElementById('game-container');
+      if (gc && !this._reducedMotion) {
+        gc.style.transition = 'none'; gc.style.opacity = '0';
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        gc.style.transition = 'opacity .6s cubic-bezier(.4,0,.2,1)';
+        gc.style.opacity = '1';
+        setTimeout(() => { gc.style.transition = ''; gc.style.opacity = ''; }, 700);
+      }
+      L('back', 'выход: затемнение 1.5с → меню проявилось', ['leave()', 'Menu.start(menu)']);
     };
 
     container.querySelector('#btn-settings-save').onclick = () => this.saveSettings();
@@ -622,7 +687,7 @@ export const SettingsMenu = {
       this.currentTab = cat; this.activeCategory = cat;
       this._updateTabsAria();
       this._buzz(10);
-      L('tab-switch', 'вкладка: ' + cat, ['_commit(idx)', '_updateTabsAria()']);
+      L('tab-switch', 'вкладка: ' + cat, ['_commit(idx)']);
     }
   },
   _updateTabsAria() {
@@ -641,6 +706,7 @@ export const SettingsMenu = {
     pg.innerHTML = '';
     this._fillPage(pg, TABS[idx].id);
     this._pruneLiq();
+    this._measureView();
   },
 
   // ==================== КОНТЕНТ ====================
@@ -659,7 +725,7 @@ export const SettingsMenu = {
         <div class="liq-line" id="set-${esc(id)}" data-key="${esc(id)}" data-cont="1" data-min="${min}" data-max="${max}" data-val="${esc(val)}" tabindex="0">
           <span class="liq-track"></span>
           <span class="liq-fill"></span>
-          <span class="liq-thumb"><span class="liq-shine"></span><span class="liq-vspill"></span></span>
+          <span class="liq-thumb"><span class="liq-shine"></span><span class="liq-vspill"></span><span class="liq-ripple"></span></span>
         </div>
       </div>`;
   },
@@ -673,7 +739,7 @@ export const SettingsMenu = {
         <div class="liq-line wide-labels" id="set-${esc(id)}" data-key="${esc(id)}" data-idx="${idx}" tabindex="0">
           <span class="liq-track"></span>
           <span class="liq-fill"></span>
-          <span class="liq-thumb"><span class="liq-shine"></span><span class="liq-vspill"></span></span>
+          <span class="liq-thumb"><span class="liq-shine"></span><span class="liq-vspill"></span><span class="liq-ripple"></span></span>
           ${options.map(([v, t], i) => `
             <button type="button" class="liq-stop ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${esc(v)}"
               style="--t:${n > 1 ? i / (n - 1) : 0.5}" role="radio" aria-checked="${i === idx}">
@@ -698,17 +764,20 @@ export const SettingsMenu = {
     const cont = line.dataset.cont === '1';
     const st = {
       el: line, n, cont, key,
+      thumb: line.querySelector('.liq-thumb'),
+      fill: line.querySelector('.liq-fill'),
       cMin: cont ? parseFloat(line.dataset.min) : 0,
       cMax: cont ? parseFloat(line.dataset.max) : 150,
       idx: parseInt(line.dataset.idx, 10) || 0,
-      x: 0, v: 0, target: 0, y: 0, vy: 0, yT: 0,
+      x: 0, v: 0, target: 0, y: 0, vy: 0, yT: 0, vSmooth: 0, _dt: 0.016,
       dragging: false, grab: false, brakeUntil: 0,
       press: 0, pressS: 0, hold: 0, pressX: 0,
       downT: 0, downX: 0, downY: 0, moved: false, pop: 0, lastStop: -1,
       rawOver: 0, wallY: 0, hitX: 0,
       vibAcc: 0, lastVib: 0, touchF: 0, touched: false,
       startVal: null, changed: false, lastV: null,
-      min: 0, max: 0, pos: [], width: 0, measured: false,
+      min: 0, max: 0, pos: [], width: 0, measured: false, visible: true,
+      _css: '', _fillW: -1,
       onLive: opts.onLive, onRelease: opts.onRelease
     };
     this._liq.set(line, st);
@@ -741,8 +810,11 @@ export const SettingsMenu = {
       st.downT = performance.now(); st.downX = x; st.downY = y; st.moved = false; st.changed = false;
       st.press = this._pressFrom(e, st); st.pressX = x;
       st.startVal = cont ? st.lastV : st.idx;
-      st.grab = Math.abs(x - st.x) < 30 && Math.abs(y - LINE_THUMB_TOP) < 30;
+      st.grab = Math.abs(x - st.x) < 32 && Math.abs(y - LINE_THUMB_TOP) < 32;
       if (Math.abs(st.v) > 40) st.brakeUntil = performance.now() + BRAKE_MS;
+      // ★ рябь от точки нажатия — как капля по воде ★
+      st.thumb?.style.setProperty('--rx', clamp(x - st.x + 14, 0, 28) + 'px');
+      st.thumb?.classList.remove('rip'); void st.thumb?.offsetWidth; st.thumb?.classList.add('rip');
       if (!st.grab) {
         if (cont) { st.target = clamp(x, st.min, st.max); this._syncLabel(st, st.valueAt(st.target)); }
         else {
@@ -758,19 +830,19 @@ export const SettingsMenu = {
       const r = line.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
       st.press = this._pressFrom(e, st); st.pressX = x;
-      if (!st.moved && (Math.abs(x - st.downX) > 6 || Math.abs(y - st.downY) > 6)) st.moved = true;
+      if (!st.moved && (Math.abs(x - st.downX) > 5 || Math.abs(y - st.downY) > 5)) st.moved = true;
       if (!st.moved || !st.grab) return;
       st.dragging = true; st.brakeUntil = 0;
       st.target = clamp(x, st.min, st.max);
       st.rawOver = Math.max(0, x - st.max, st.min - x);
       const dy = y - st.downY;
-      st.yT = clamp(dy * 0.12, -WALL_Y, WALL_Y);
+      st.yT = clamp(dy * 0.10, -WALL_Y, WALL_Y);
       st.wallY = Math.max(0, Math.abs(dy) - WALL_DEAD);
       if (cont) this._syncLabel(st, st.valueAt(st.target));
       else {
         const i = clamp(Math.round((st.target - st.min) / ((st.max - st.min) / (n - 1 || 1))), 0, n - 1);
         if (st.lastStop === -1) st.lastStop = i;
-        if (i !== st.lastStop) { st.lastStop = i; st.pop = 1; }
+        if (i !== st.lastStop) { st.lastStop = i; st.pop = 0.6; }
       }
     });
 
@@ -799,6 +871,7 @@ export const SettingsMenu = {
         st.touched = true;
         if (Math.abs(st.v) > 40) st.brakeUntil = performance.now() + BRAKE_MS;
         st.target = st.pos[i];
+        st.thumb?.classList.remove('rip'); void st.thumb?.offsetWidth; st.thumb?.classList.add('rip');
         this._liqCommit(st, i);
         this._liqRelease(st);
       };
@@ -824,7 +897,7 @@ export const SettingsMenu = {
       if (handled) e.preventDefault();
     });
 
-    this._renderLiq(st);
+    this._renderLiq(st, true);
   },
 
   _liqCommit(st, i) {
@@ -838,20 +911,19 @@ export const SettingsMenu = {
   },
 
   _liqRelease(st) {
-    const thumb = st.el.querySelector('.liq-thumb');
     if (st.key === 'audioMode') {
       const el = st.el.querySelectorAll('.liq-stop')[st.idx];
       const val = el ? el.dataset.val : null;
       if (!val) return;
       this._playDemoForMode(val);
-      this._buzz(this._canVib ? [10, 30, 14] : 10, thumb);
+      this._buzz(this._canVib ? [10, 30, 14] : 10, st.thumb);
       if (st.changed && Settings.current[st.key] !== val) {
         Settings.set(st.key, val);
         this._syncDirty();
         if (st.onRelease) st.onRelease(val);
       }
       st.changed = false;
-      L('audio-mode', 'режим: ' + val, ['_liqRelease(st)', '_playDemoForMode(val)']);
+      L('audio-mode', 'режим: ' + val, ['_liqRelease(st)']);
       return;
     }
     if (!st.changed) return;
@@ -865,19 +937,34 @@ export const SettingsMenu = {
       }
     } else this._syncDirty();
     this._playFree('btn_select');
-    this._buzz(this._canVib ? [8, 24, 10] : 8, thumb);
-    L('value-change', st.key + ' = ' + st.lastV, ['_liqRelease(st)', 'Settings.set(key,val)']);
+    this._buzz(this._canVib ? [8, 24, 10] : 8, st.thumb);
+    L('value-change', st.key + ' = ' + st.lastV, ['_liqRelease(st)']);
     st.changed = false;
   },
 
-  // ==================== ЕДИНЫЙ КАДРОВЫЙ ТИК ====================
+  // ==================== ЕДИНЫЙ ТИК (оптимизирован) ====================
+  _measureView() {
+    const pages = document.getElementById('settings-pages');
+    if (pages) this._viewW = pages.clientWidth || innerWidth;
+  },
+
   _tick(dt) {
     if (!this._active) return;
     const now = performance.now();
+    this._breathT += dt;
 
+    // ★ считаем физику ТОЛЬКО видимой страницы (остальные спят) ★
+    const activeIdx = TABS.findIndex(t => t.id === this.currentTab);
     this._liq.forEach(st => {
       if (!st.el.isConnected) return;
+      const pg = st.el.closest('.settings-page');
+      const pi = pg ? parseInt(pg.dataset.idx, 10) : -1;
+      const near = Math.abs(pi - activeIdx) <= 0;
+      st.visible = near;
+      if (!near) return;                       // ← экономия ~8× DOM-записей
       if (!st.measured) st.measure();
+      st._dt = dt;
+
       const braking = !st.dragging && now < st.brakeUntil;
       const s = st.dragging ? SPRING_DRAG : SPRING_RELEASE;
       const k = braking ? 60 : s.k, c = braking ? BRAKE_DAMP : s.c;
@@ -886,17 +973,19 @@ export const SettingsMenu = {
       const [ny, nvy] = springStep(st.y, st.vy, st.yT || 0, s.k, s.c, dt);
       st.x = nx; st.v = nv; st.y = ny; st.vy = nvy;
       const atWallX = (st.x <= st.min + 0.5 && st.v < 0) || (st.x >= st.max - 0.5 && st.v > 0);
-      st.hitX = Math.max(st.hitX * Math.exp(-6 * dt), atWallX ? Math.abs(st.v) / 900 : 0);
+      st.hitX = Math.max(st.hitX * Math.exp(-8 * dt), atWallX ? Math.abs(st.v) / 1400 : 0);
       st.x = clamp(st.x, st.min, st.max);
-      st.pop *= Math.exp(-7 * dt);
-      st.pressS += (st.press - (st.pressS || 0)) * Math.min(1, dt * 12);
-      st.hold += ((st.downT ? 1 : 0) - (st.hold || 0)) * Math.min(1, dt * 10);
-      this._vibMove(st, dt, st.el.querySelector('.liq-thumb'));
+      st.pop *= Math.exp(-14 * dt);
+      st.pressS += (st.press - (st.pressS || 0)) * Math.min(1, dt * 10);
+      st.hold += ((st.downT ? 1 : 0) - (st.hold || 0)) * Math.min(1, dt * 9);
+      this._vibMove(st, dt, st.thumb);
       this._renderLiq(st);
     });
 
+    // капля категорий
     const ph = this._ph;
     if (ph.centers.length) {
+      ph._dt = dt;
       const braking = !ph.dragging && now < ph.brakeUntil;
       const s = ph.dragging ? SPRING_DRAG : SPRING_RELEASE;
       const k = braking ? 60 : s.k, c = braking ? BRAKE_DAMP : s.c;
@@ -906,36 +995,47 @@ export const SettingsMenu = {
       ph.x = nx; ph.v = nv; ph.y = ny; ph.vy = nvy;
       const c0 = ph.centers[0], cN = ph.centers[TABS.length - 1];
       const atWallX = (ph.x <= c0 + 0.5 && ph.v < 0) || (ph.x >= cN - 0.5 && ph.v > 0);
-      ph.hitX = Math.max((ph.hitX || 0) * Math.exp(-6 * dt), atWallX ? Math.abs(ph.v) / 900 : 0);
-      ph.pop *= Math.exp(-7 * dt);
-      ph.pressS += (ph.press - (ph.pressS || 0)) * Math.min(1, dt * 12);
-      ph.hold += ((ph.downT ? 1 : 0) - (ph.hold || 0)) * Math.min(1, dt * 10);
+      ph.hitX = Math.max((ph.hitX || 0) * Math.exp(-8 * dt), atWallX ? Math.abs(ph.v) / 1400 : 0);
+      ph.pop *= Math.exp(-14 * dt);
+      ph.pressS += (ph.press - (ph.pressS || 0)) * Math.min(1, dt * 10);
+      ph.hold += ((ph.downT ? 1 : 0) - (ph.hold || 0)) * Math.min(1, dt * 9);
       this._vibMove(ph, dt, document.getElementById('cat-pill'));
       this._renderPill();
     }
   },
 
-  _renderLiq(st) {
-    const thumb = st.el.querySelector('.liq-thumb');
-    const fill = st.el.querySelector('.liq-fill');
+  // ★ РЕНДЕР ШАЙБЫ: пишем только изменившееся ★
+  _renderLiq(st, force) {
+    const thumb = st.thumb, fill = st.fill;
     if (!thumb) return;
-    const sqX = Math.min((st.rawOver || 0) / 55 + (st.hitX || 0), 0.45);
-    const sqY = Math.min((st.wallY || 0) / 90 + Math.abs(st.y || 0) / WALL_Y * 0.12, 0.4);
-    const s = this._reducedMotion ? 0 : Math.min(Math.abs(st.v) / STRETCH_DIV, STRETCH_MAX);
-    const bulge = (st.hold || 0) * (0.10 + (st.pressS || 0) * 0.22);
-    const sx = 1 + s + bulge + sqY * 0.6 - sqX * 0.45 - st.pop * 0.05;
-    const sy = 1 - s * 0.5 + bulge * 0.8 + sqX * 0.6 - sqY * 0.45 + st.pop * 0.14;
-    const skew = this._reducedMotion ? 0 : clamp(-st.v / 160, -9, 9);
-    thumb.style.left = st.x + 'px';
-    thumb.style.top  = (LINE_THUMB_TOP + (st.y || 0)) + 'px';
-    thumb.style.transform = `translate(-50%,-50%) skewX(${skew}deg) scale(${sx},${sy})`;
-    thumb.style.setProperty('--pressx', (st.pressX - st.x + 14) + 'px');
-    thumb.style.setProperty('--pressop', ((st.downT ? 1 : 0) * (st.pressS || 0)).toFixed(2));
-    thumb.style.setProperty('--spill', sqX.toFixed(2));
-    thumb.style.setProperty('--spilldir', (st.rawOver && st.x >= st.max - 0.5) ? 1 : (st.rawOver ? -1 : (st.hitX ? (st.v > 0 ? 1 : -1) : 0)));
-    thumb.style.setProperty('--spilly', sqY.toFixed(2));
-    thumb.style.setProperty('--spilldiry', (st.y || 0) < 0 ? -1 : 1);
-    if (fill) fill.style.width = Math.max(0, st.x - st.min) + 'px';
+    const vs = smoothVel(st, st._dt || 0.016);
+    const sqX = Math.min((st.rawOver || 0) / 90 + (st.hitX || 0) * 0.5, 0.22);
+    const sqY = Math.min((st.wallY || 0) / 140 + Math.abs(st.y || 0) / WALL_Y * 0.06, 0.20);
+    const s = this._reducedMotion ? 0 : Math.min(Math.abs(vs) / STRETCH_DIV, STRETCH_MAX);
+    const bulge = (st.hold || 0) * (0.06 + (st.pressS || 0) * 0.14);
+    const sx = 1 + s + bulge + sqY * 0.35 - sqX * 0.28;
+    const sy = 1 - s * 0.35 + bulge * 0.7 + sqX * 0.35 - sqY * 0.28;
+    const skew = this._reducedMotion ? 0 : clamp(-vs / 900, -SKEW_MAX, SKEW_MAX);
+
+    const css = `translate(-50%,-50%) translate(${st.x.toFixed(2)}px,${(LINE_THUMB_TOP + (st.y || 0)).toFixed(2)}px) skewX(${skew.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
+    if (force || css !== st._css) { thumb.style.transform = css; st._css = css; }
+
+    const po = ((st.downT ? 1 : 0) * (st.pressS || 0));
+    if (force || Math.abs((st._po ?? -1) - po) > 0.01) {
+      thumb.style.setProperty('--pressop', po.toFixed(2));
+      thumb.style.setProperty('--pressx', (st.pressX - st.x + 14).toFixed(1) + 'px');
+      st._po = po;
+    }
+    if (force || Math.abs((st._sq ?? -1) - sqX) > 0.008 || Math.abs((st._sqy ?? -1) - sqY) > 0.008) {
+      thumb.style.setProperty('--spill', sqX.toFixed(3));
+      thumb.style.setProperty('--spilly', sqY.toFixed(3));
+      thumb.style.setProperty('--spilldir', (st.rawOver && st.x >= st.max - 0.5) ? 1 : (st.rawOver ? -1 : (st.hitX ? (st.v > 0 ? 1 : -1) : 0)));
+      thumb.style.setProperty('--spilldiry', (st.y || 0) < 0 ? -1 : 1);
+      st._sq = sqX; st._sqy = sqY;
+    }
+    const fw = Math.max(0, st.x - st.min);
+    if (fill && (force || Math.abs(fw - st._fillW) > 0.4)) { fill.style.width = fw.toFixed(1) + 'px'; st._fillW = fw; }
+
     if (st.cont) {
       const v = st.valueAt(st.x);
       if (v !== st.lastV) {
@@ -1017,7 +1117,7 @@ export const SettingsMenu = {
     document.querySelectorAll('.settings-glass-canvas').forEach(cv => {
       try { WDisplay.applyRender(cv, { renderHeight: Settings.current.renderHeight }); } catch (e) {}
     });
-    L('render-applied', 'renderHeight=' + Settings.current.renderHeight, ['WDisplay.applyRender(cv,{renderHeight})']);
+    L('render-applied', 'renderHeight=' + Settings.current.renderHeight, ['WDisplay.applyRender']);
   },
 
   _bindRecommended(page, category, title, text) {
@@ -1032,7 +1132,7 @@ export const SettingsMenu = {
       if (category === 'audio') { this.applyEngineVolumes(150); this._restartMusicWithMode(); }
       TABS.forEach((t, i) => this._rebuildPage(i));
       this._syncDirty();
-      L('reset-category', 'категория: ' + category, ['Settings.resetCategory(cat)', '_rebuildPage(i)']);
+      L('reset-category', 'категория: ' + category, ['Settings.resetCategory(cat)']);
     };
   },
 
@@ -1065,7 +1165,7 @@ export const SettingsMenu = {
       Settings.reset();
       this._snapshot = JSON.parse(JSON.stringify(Settings.current));
       this._syncDirty();
-      L('reset-all', 'сброс → перезагрузка', ['Settings.reset()', 'location.reload()']);
+      L('reset-all', 'сброс → перезагрузка', ['Settings.reset()']);
       setTimeout(() => location.reload(), 350);
     };
 
@@ -1088,7 +1188,7 @@ export const SettingsMenu = {
       } catch (e) { L('clear-cache', 'caches/SW purge', ['caches.delete(k)'], e, 'warn'); }
       try { const req = indexedDB.deleteDatabase('woland_db'); req.onsuccess = req.onerror = req.onblocked = reload; }
       catch (e) { reload(); }
-      L('clear-cache', 'кэш очищен → перезагрузка', ['caches.delete(k)', "indexedDB.deleteDatabase('woland_db')"]);
+      L('clear-cache', 'кэш очищен → перезагрузка', ['caches.delete(k)']);
     };
 
     page.querySelector('#btn-clear-shaders').onclick = async () => {
@@ -1105,22 +1205,21 @@ export const SettingsMenu = {
         try { await WShaders.clearCache(); } catch (e) {}
         this._glassOff();
         this._glassOn(document.querySelector('.settings-layout'));
-        L('clear-shaders', 'кэш шейдеров очищен (было ' + (before.cached ?? '?') + ')', ['WShaders.clearCache()', '_glassOn()']);
+        L('clear-shaders', 'кэш шейдеров очищен', ['WShaders.clearCache()']);
       } else {
         await this.confirmDialog({ title: 'Шейдеры', text: 'Модуль шейдеров не установлен — очищать нечего.', okText: 'OK' });
-        L('clear-shaders', 'WShaders недоступен', ['if (window.WShaders)'], null, 'warn');
+        L('clear-shaders', 'WShaders недоступен', [], null, 'warn');
       }
     };
 
     page.querySelector('#btn-save-logs').onclick = async () => {
       if (this._dialogOpen) return;
       this.playUI('btn_click');
-      L('save-logs-open', 'окно сохранения логов', ["$('#btn-save-logs').onclick", '_openLogsDialog()']);
       await this._openLogsDialog();
     };
   },
 
-  // ==================== ДИАЛОГ ЛОГОВ (async API) ====================
+  // ==================== ДИАЛОГ ЛОГОВ ====================
   async _openLogsDialog() {
     if (!window.WLogs) { await this.confirmDialog({ title: 'Логи', text: 'Блок логов не загружен.', okText: 'OK' }); return; }
     const today = new Date().toISOString().slice(0, 10);
@@ -1167,13 +1266,8 @@ export const SettingsMenu = {
       if (overlay.querySelector('#lg-err').checked) o.errorsOnly = true;
       return o;
     };
-    // ★ queryAsync — вся история из IndexedDB, а не только память ★
     const upd = async () => {
-      try {
-        const rows = await WLogs.queryAsync(opts());
-        const el = overlay.querySelector('#lg-n');
-        if (el) el.textContent = rows.length;
-      } catch (e) {}
+      try { const rows = await WLogs.queryAsync(opts()); const el = overlay.querySelector('#lg-n'); if (el) el.textContent = rows.length; } catch (e) {}
     };
     ['#lg-from', '#lg-to', '#lg-all', '#lg-err'].forEach(s => overlay.querySelector(s).addEventListener('change', upd));
     upd();
@@ -1184,18 +1278,16 @@ export const SettingsMenu = {
       setTimeout(() => overlay.remove(), 130);
     };
     overlay.querySelector('#lg-dl').onclick = async () => {
-      const o = opts();
-      const name = o.errorsOnly ? 'wm.errors.txt' : 'wm.logs.txt';
+      const o = opts(); const name = o.errorsOnly ? 'wm.errors.txt' : 'wm.logs.txt';
       this.playUI('transition');
       const ok = await WLogs.saveAsAsync(o, name);
-      L('save-logs-download', name + ': ' + ok, ['WLogs.saveAsAsync(opts, name)']);
+      L('save-logs-download', name + ': ' + ok, ['WLogs.saveAsAsync']);
       close(null);
     };
     overlay.querySelector('#lg-json').onclick = async () => {
-      const o = opts();
-      const name = o.errorsOnly ? 'wm.errors.json' : 'wm.logs.json';
+      const o = opts(); const name = o.errorsOnly ? 'wm.errors.json' : 'wm.logs.json';
       this.playUI('transition');
-      if (WLogs.saveJSONAsync) { await WLogs.saveJSONAsync(o, name); L('save-logs-json', name, ['WLogs.saveJSONAsync(opts, name)']); }
+      if (WLogs.saveJSONAsync) { await WLogs.saveJSONAsync(o, name); L('save-logs-json', name, ['WLogs.saveJSONAsync']); }
       close(null);
     };
     overlay.querySelector('#lg-no').onclick = () => close('btn_back');
@@ -1210,10 +1302,9 @@ export const SettingsMenu = {
     this._snapshot = JSON.parse(JSON.stringify(Settings.current));
     this._syncDirty();
     this._buzz(this._canVib ? [12, 30, 18] : 14);
-    L('save', 'настройки сохранены', ['saveSettings()', 'Settings.save()']);
+    L('save', 'настройки сохранены', ['Settings.save()']);
   },
 
-  // ★ Модалка закрывается МГНОВЕННО: анимация сразу, звук параллельно ★
   confirmDialog({ title = 'Подтверждение', text = '', okText = 'Да', cancelText = 'Нет', danger = false, buttons = null } = {}) {
     if (this._dialogOpen) return Promise.resolve(false);
     this._dialogOpen = true;
@@ -1242,8 +1333,8 @@ export const SettingsMenu = {
         if (closing) return;
         closing = true;
         document.removeEventListener('keydown', onKey);
-        if (sound) this.playUI(sound);          // звук — БЕЗ await
-        overlay.classList.remove('show');       // ★ анимация стартует сразу ★
+        if (sound) this.playUI(sound);
+        overlay.classList.remove('show');
         this._dialogOpen = false;
         setTimeout(() => { overlay.remove(); resolve(result); }, 130);
       };
@@ -1275,23 +1366,27 @@ export const SettingsMenu = {
   _initPill() {
     const bar = document.getElementById('cat-bar');
     if (!bar) return;
+    this._measureView();
     this._measurePill();
     const idx = TABS.findIndex(t => t.id === this.currentTab);
     this._ph.x = this._ph.target = this._ph.centers[idx];
     this._ph.lastIdx = idx;
+    this._pageX = idx; this._pageShown = idx;
     this._renderPill();
     const onResize = () => {
+      this._measureView();
       this._measurePill();
       const i = TABS.findIndex(t => t.id === this.currentTab);
       this._ph.x = this._ph.target = this._ph.centers[i];
-      this._ph.v = 0;
+      this._ph.v = 0; this._ph._lastCss = '';
       this._renderPill();
       this._liq.forEach(st => {
         if (!st.el.isConnected) return;
         st.measured = false; st.measure();
         if (!st.cont) st.x = st.target = st.pos[st.idx];
         else { st.x = st.target = st.min + (st.max - st.min) * (((st.lastV ?? st.cMin) - st.cMin) / ((st.cMax - st.cMin) || 1)); this._syncLabel(st, st.lastV ?? st.cMin); }
-        this._renderLiq(st);
+        st._css = ''; st._fillW = -1;
+        this._renderLiq(st, true);
       });
       this._applyRenderTargets();
     };
@@ -1332,13 +1427,13 @@ export const SettingsMenu = {
     const rect = bar.getBoundingClientRect();
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
     ph.press = this._pressFrom(e, ph); ph.pressX = x;
-    if (!ph.moved && (Math.abs(x - ph.downX) > 8 || Math.abs(y - ph.downY) > 8)) ph.moved = true;
+    if (!ph.moved && (Math.abs(x - ph.downX) > 7 || Math.abs(y - ph.downY) > 7)) ph.moved = true;
     if (!ph.moved) return;
     ph.dragging = true; ph.brakeUntil = 0;
     ph.target = clamp(x, ph.centers[0], ph.centers[TABS.length - 1]);
     ph.rawOver = Math.max(0, x - ph.centers[TABS.length - 1], ph.centers[0] - x);
     const dy = y - ph.downY;
-    ph.yT = clamp(dy * 0.12, -WALL_Y, WALL_Y);
+    ph.yT = clamp(dy * 0.10, -WALL_Y, WALL_Y);
     ph.wallY = Math.max(0, Math.abs(dy) - WALL_DEAD);
   },
   _pillUp(e) {
@@ -1360,32 +1455,62 @@ export const SettingsMenu = {
     const i = TABS.findIndex(t => t.id === this.currentTab);
     ph.target = ph.centers[i];
   },
+
   _renderPill() {
     const pill = document.getElementById('cat-pill');
     const track = document.getElementById('pages-track');
     if (!pill) return;
     const ph = this._ph;
     const c0 = ph.centers[0], cN = ph.centers[TABS.length - 1];
-    const sqX = Math.min((ph.rawOver || 0) / 60 + (ph.hitX || 0), 0.45);
-    const sqY = Math.min((ph.wallY || 0) / 90 + Math.abs(ph.y || 0) / WALL_Y * 0.12, 0.4);
+    const vs = smoothVel(ph, ph._dt || 0.016);
+    const sqX = Math.min((ph.rawOver || 0) / 95 + (ph.hitX || 0) * 0.5, 0.22);
+    const sqY = Math.min((ph.wallY || 0) / 140 + Math.abs(ph.y || 0) / WALL_Y * 0.06, 0.20);
     let sx = 1, sy = 1, skew = 0;
     if (!this._reducedMotion) {
-      const s = Math.min(Math.abs(ph.v) / STRETCH_DIV, STRETCH_MAX);
-      const bulge = (ph.hold || 0) * (0.10 + (ph.pressS || 0) * 0.22);
-      sx = 1 + s - ph.pop * 0.05 + bulge + sqY * 0.6 - sqX * 0.45;
-      sy = 1 - s * 0.55 + ph.pop * 0.14 + bulge * 0.8 + sqX * 0.6 - sqY * 0.45;
-      skew = clamp(-ph.v / 160, -9, 9);
+      const s = Math.min(Math.abs(vs) / STRETCH_DIV, STRETCH_MAX);
+      const bulge = (ph.hold || 0) * (0.06 + (ph.pressS || 0) * 0.14);
+      sx = 1 + s + bulge + sqY * 0.35 - sqX * 0.28;
+      sy = 1 - s * 0.35 + bulge * 0.7 + sqX * 0.35 - sqY * 0.28;
+      skew = clamp(-vs / 900, -SKEW_MAX, SKEW_MAX);
     } else { ph.x = ph.target; ph.v = 0; ph.y = 0; }
-    pill.style.transform = `translate3d(${ph.x}px, ${ph.y || 0}px, 0) translate(-50%,-50%) skewX(${skew}deg) scale(${sx},${sy})`;
-    pill.style.setProperty('--pressx', (ph.pressX - ph.x + pill.offsetWidth * sx / 2) + 'px');
-    pill.style.setProperty('--pressop', ((ph.downT ? 1 : 0) * (ph.pressS || 0)).toFixed(2));
-    pill.style.setProperty('--spill', sqX.toFixed(2));
-    pill.style.setProperty('--spilldir', (ph.rawOver && ph.x >= cN - 0.5) ? 1 : (ph.rawOver ? -1 : (ph.hitX ? (ph.v > 0 ? 1 : -1) : 0)));
-    pill.style.setProperty('--spilly', sqY.toFixed(2));
-    pill.style.setProperty('--spilldiry', (ph.y || 0) < 0 ? -1 : 1);
+
+    const css = `translate3d(${ph.x.toFixed(2)}px, ${(ph.y || 0).toFixed(2)}px, 0) translate(-50%,-50%) skewX(${skew.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
+    if (css !== ph._lastCss) { pill.style.transform = css; ph._lastCss = css; }
+
+    const po = ((ph.downT ? 1 : 0) * (ph.pressS || 0));
+    if (Math.abs((ph._po ?? -1) - po) > 0.01) {
+      pill.style.setProperty('--pressop', po.toFixed(2));
+      pill.style.setProperty('--pressx', (ph.pressX - ph.x + pill.offsetWidth * sx / 2).toFixed(1) + 'px');
+      ph._po = po;
+    }
+    if (Math.abs((ph._sq ?? -1) - sqX) > 0.008 || Math.abs((ph._sqy ?? -1) - sqY) > 0.008) {
+      pill.style.setProperty('--spill', sqX.toFixed(3));
+      pill.style.setProperty('--spilly', sqY.toFixed(3));
+      pill.style.setProperty('--spilldir', (ph.rawOver && ph.x >= cN - 0.5) ? 1 : (ph.rawOver ? -1 : (ph.hitX ? (ph.v > 0 ? 1 : -1) : 0)));
+      pill.style.setProperty('--spilldiry', (ph.y || 0) < 0 ? -1 : 1);
+      ph._sq = sqX; ph._sqy = sqY;
+    }
+
+    // ★ СТРАНИЦЫ: жёсткий клип, одна страница за раз, слабая «энергия» ★
     if (track) {
-      const f = clamp((ph.x - c0) / ph.segW, -0.22, TABS.length - 1 + 0.22);
-      track.style.transform = `translate3d(${-f * 25}%,0,0)`;
+      const raw = clamp((ph.x - c0) / ph.segW, 0, TABS.length - 1);
+      this._pageX = lagStep(this._pageX, raw, ph._dt || 0.016, PAGE_LAG_TAU);
+      const breath = this._reducedMotion ? 0 : Math.sin(this._breathT * 2 * Math.PI * BREATH_HZ) * BREATH_AMP;
+      const w = this._viewW || track.parentElement.clientWidth || innerWidth;
+      const px = -(this._pageX * w) + breath;
+      const tcss = `translate3d(${px.toFixed(2)}px,0,0)`;
+      if (tcss !== this._trackCss) { track.style.transform = tcss; this._trackCss = tcss; }
+
+      // показываем только текущую и соседнюю при переходе — остальные скрыты
+      const shown = Math.round(this._pageX);
+      if (shown !== this._pageShown) {
+        this._pageShown = shown;
+        const kids = track.children;
+        for (let i = 0; i < kids.length; i++) {
+          const vis = Math.abs(i - this._pageX) < 1.05;
+          kids[i].style.visibility = vis ? 'visible' : 'hidden';
+        }
+      }
     }
   },
 
@@ -1395,6 +1520,7 @@ export const SettingsMenu = {
       --gx: 50%; --gy: 40%;
       position: absolute; inset: 0; display: flex; flex-direction: column;
       background: #050308; color: #fff; overflow: hidden;
+      font-family: 'WolandFont', 'Courier New', monospace;
     }
     .wm-fog { position: absolute; inset: -20%; pointer-events: none; opacity: .85; z-index: 0; }
     .wm-fog i { position: absolute; display: block; border-radius: 50%; will-change: transform, opacity; }
@@ -1414,7 +1540,7 @@ export const SettingsMenu = {
     @keyframes fog2 { 0%{opacity:.85;transform:translate3d(0,0,0) scale(1)} 100%{opacity:.6;transform:translate3d(-7%,5%,0) scale(1.08)} }
     @keyframes fog3 { 0%{opacity:.65;transform:translate3d(0,0,0) scale(1)} 100%{opacity:.95;transform:translate3d(4%,-5%,0) scale(1.15)} }
     @keyframes fog4 { 0%{opacity:.5;transform:translate3d(0,0,0) scale(1)} 100%{opacity:.85;transform:translate3d(-5%,6%,0) scale(1.1)} }
-    .settings-layout > *:not(.wm-fog):not(.wm-overlay):not(.settings-glass-canvas) { position: relative; z-index: 1; }
+    .settings-layout > *:not(.wm-fog):not(.wm-overlay):not(.settings-glass-canvas):not(#settings-exit-veil) { position: relative; z-index: 1; }
 
     .glass, .g-btn, .cat-bar, .pill, .liq-thumb, .wm-dialog, .liq-track {
       background: rgba(255,255,255,.07);
@@ -1432,32 +1558,32 @@ export const SettingsMenu = {
     }
     .setting-group > *, .cat-bar > * { position: relative; z-index: 1; }
 
-    .wob { animation: wm-wob .4s cubic-bezier(.36,.07,.19,.97); }
+    /* ★ волна кнопки — мягкая, как по воде, без резины ★ */
+    .wob { animation: wm-wob .5s cubic-bezier(.22,.61,.36,1); }
     @keyframes wm-wob {
       0%   { transform: scale(1,1); }
-      18%  { transform: scale(calc(1 + .05*var(--wamp,1)), calc(1 - .045*var(--wamp,1))) rotate(calc(.5deg*var(--wamp,1))); }
-      42%  { transform: scale(calc(1 - .03*var(--wamp,1)), calc(1 + .028*var(--wamp,1))); }
-      68%  { transform: scale(calc(1 + .015*var(--wamp,1)), calc(1 - .013*var(--wamp,1))); }
+      22%  { transform: scale(calc(1 + .028*var(--wamp,1)), calc(1 - .022*var(--wamp,1))); }
+      55%  { transform: scale(calc(1 - .012*var(--wamp,1)), calc(1 + .010*var(--wamp,1))); }
       100% { transform: none; }
     }
-    .hapt { animation: wm-hapt .1s ease; }
-    @keyframes wm-hapt { 30%{transform:scale(1.07)} 60%{transform:scale(.97)} 100%{transform:scale(1)} }
-    .liq-thumb.mov, .pill.mov { filter: brightness(1.12); }
+    .hapt { animation: wm-hapt .12s ease; }
+    @keyframes wm-hapt { 35%{transform:scale(1.04)} 70%{transform:scale(.99)} 100%{transform:scale(1)} }
+    .liq-thumb.mov, .pill.mov { filter: brightness(1.08); }
 
     .settings-header { display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 10px 14px; padding-top: calc(10px + env(safe-area-inset-top)); }
+      padding: 10px 14px; padding-top: calc(10px + env(safe-area-inset-top)); flex-shrink: 0; }
     .settings-title { font-size: 16px; font-weight: 700; letter-spacing: .3px; opacity: .92; }
 
     .g-btn { position: relative; padding: 9px 18px; font-size: 15px; color: #fff; cursor: pointer;
-      border-radius: 999px; overflow: hidden;
-      transition: transform .1s cubic-bezier(.34,1.56,.64,1), background .12s ease, border-color .12s ease, opacity .12s ease; }
+      border-radius: 999px; overflow: hidden; font-family: inherit;
+      transition: transform .12s cubic-bezier(.22,.61,.36,1), background .14s ease, border-color .14s ease, opacity .14s ease; }
     .g-btn::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
       background: linear-gradient(180deg, rgba(255,255,255,.25), transparent 45%); }
     .g-btn:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.35); }
-    .g-btn:active { transform: scale(.94); }
+    .g-btn:active { transform: scale(.97); }
     .g-btn.primary { background: rgba(255,20,20,.22); border-color: rgba(255,70,70,.55); }
     .g-btn.danger { background: rgba(120,0,0,.45); border-color: rgba(255,0,0,.6); }
-    .g-btn.wide { width: 80%; padding: 10px 32px 10px 12px; text-align: left; font-size: 13px; }
+    .g-btn.wide { width: 100%; padding: 11px 34px 11px 14px; text-align: left; font-size: 13px; }
 
     .save-btn {
       opacity: .35; pointer-events: none; filter: saturate(.35) brightness(.8);
@@ -1470,36 +1596,44 @@ export const SettingsMenu = {
       box-shadow: 0 0 18px rgba(255,0,0,.28), inset 0 1px 0 rgba(255,255,255,.25);
     }
 
-    .settings-pages { position: relative; flex: 1; overflow: hidden; }
-    .pages-track { display: flex; width: 400%; height: 100%; will-change: transform; }
-    .settings-page { width: 25%; height: 100%; overflow-y: auto; padding: 10px 0 18px;
+    /* ★ СТРАНИЦЫ: жёсткий клип — НИКОГДА не видно две сразу ★ */
+    .settings-pages { position: relative; flex: 1; overflow: hidden; contain: layout paint; }
+    .pages-track { display: flex; height: 100%; width: 100%; will-change: transform; }
+    .settings-page {
+      flex: 0 0 100%; width: 100%; height: 100%; overflow-y: auto; overflow-x: hidden;
+      padding: 10px 0 18px; box-sizing: border-box;
       display: flex; flex-direction: column; align-items: center; gap: 9px;
-      scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.28) transparent; }
+      scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.28) transparent;
+      contain: layout paint;
+    }
     .settings-page::-webkit-scrollbar { width: 6px; }
     .settings-page::-webkit-scrollbar-thumb { background: rgba(255,255,255,.22); border-radius: 3px; }
-    .settings-page > * { flex: 0 0 auto; animation: wm-rise .18s cubic-bezier(.32,.72,0,1) both; }
-    @keyframes wm-rise { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+    .settings-page > * { flex: 0 0 auto; animation: wm-rise .22s cubic-bezier(.22,.61,.36,1) both; }
+    @keyframes wm-rise { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:none} }
 
-    .setting-group { width: 80%; padding: 8px 12px; border-radius: 16px; display: flex; flex-direction: column; gap: 6px; }
+    .setting-group { width: 86%; max-width: 620px; padding: 9px 13px; border-radius: 16px;
+      display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
     .setting-group label { font-size: 13px; color: #d8d8dc; display: flex; justify-content: space-between; align-items: center; }
     .setting-group label b { color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; }
 
     .tip-icon { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px;
       border-radius: 50%; font-size: 10px; font-weight: 700; background: rgba(255,255,255,.07);
       border: 1px solid rgba(255,255,255,.22); color: rgba(255,255,255,.8); cursor: help; flex-shrink: 0;
-      transition: background .12s ease, border-color .12s ease, transform .1s ease; }
+      transition: background .14s ease, border-color .14s ease; }
     .tip-icon:hover { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.5); }
-    .tip-icon.btn-tip { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 2; }
+    .tip-icon.btn-tip { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); z-index: 2; }
 
-    .liq-line { position: relative; height: 48px; touch-action: none; user-select: none; -webkit-user-select: none; outline: none; }
-    .liq-line.wide-labels { height: 58px; }
+    .liq-line { position: relative; height: 50px; touch-action: none; user-select: none; -webkit-user-select: none; outline: none; }
+    .liq-line.wide-labels { height: 60px; }
     .liq-line:focus-visible .liq-track { box-shadow: 0 0 0 3px rgba(255,255,255,.25), inset 0 1px 2px rgba(0,0,0,.55); }
     .liq-track { position: absolute; left: 26px; right: 26px; top: 34px; height: 4px; border-radius: 999px;
       background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.14);
       box-shadow: inset 0 1px 2px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.12); }
     .liq-fill { position: absolute; left: 27px; top: 35px; height: 3px; border-radius: 999px;
       background: rgba(255,255,255,.7); box-shadow: 0 0 8px rgba(255,255,255,.35); pointer-events: none; }
-    .liq-thumb { position: absolute; top: 36px; left: 26px; width: 28px; height: 28px; border-radius: 50%;
+
+    /* ★ ШАЙБА: позиционируем через transform (GPU), не left/top ★ */
+    .liq-thumb { position: absolute; top: 0; left: 0; width: 28px; height: 28px; border-radius: 50%;
       overflow: hidden; will-change: transform; pointer-events: none; z-index: 2;
       background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.4);
       -webkit-backdrop-filter: blur(3px) saturate(1.8);
@@ -1507,20 +1641,31 @@ export const SettingsMenu = {
       box-shadow: inset 0 2px 2px rgba(255,255,255,.55), inset 0 -2px 3px rgba(255,255,255,.12), 0 8px 20px rgba(0,0,0,.5); }
     .liq-thumb::before { content: ''; position: absolute; inset: 0; border-radius: inherit; z-index: 2;
       background: linear-gradient(180deg, rgba(255,255,255,.5), transparent 45%, rgba(255,255,255,.08)); }
-    .liq-thumb::after { content: ''; position: absolute; top: 15%; bottom: 15%; width: calc(var(--spill,0) * 20px);
-      border-radius: 50%; background: rgba(255,255,255,.3); filter: blur(2px); z-index: 1;
-      left: calc(var(--spilldir,0) * -1 * var(--spill,0) * 20px); opacity: var(--spill,0); }
-    .liq-vspill { position: absolute; left: 15%; right: 15%; height: calc(var(--spilly,0) * 18px);
-      border-radius: 50%; background: rgba(255,255,255,.28); filter: blur(2px); z-index: 1; pointer-events: none;
-      top: calc(50% - var(--spilldiry,1) * (50% + var(--spilly,0) * 9px)); opacity: var(--spilly,0); }
+    .liq-thumb::after { content: ''; position: absolute; top: 18%; bottom: 18%; width: calc(var(--spill,0) * 16px);
+      border-radius: 50%; background: rgba(255,255,255,.28); filter: blur(2px); z-index: 1;
+      left: calc(var(--spilldir,0) * -1 * var(--spill,0) * 16px); opacity: var(--spill,0); }
+    .liq-vspill { position: absolute; left: 18%; right: 18%; height: calc(var(--spilly,0) * 14px);
+      border-radius: 50%; background: rgba(255,255,255,.26); filter: blur(2px); z-index: 1; pointer-events: none;
+      top: calc(50% - var(--spilldiry,1) * (50% + var(--spilly,0) * 7px)); opacity: var(--spilly,0); }
     .liq-shine { position: absolute; top: 50%; left: var(--pressx,50%); width: 30px; height: 30px; z-index: 3;
       transform: translate(-50%,-50%); border-radius: 50%;
       background: radial-gradient(circle, rgba(255,255,255,.5), transparent 65%);
-      opacity: var(--pressop,0); transition: opacity .1s ease; }
+      opacity: var(--pressop,0); transition: opacity .14s ease; }
+    /* ★ рябь от нажатия — расходящееся кольцо как на воде ★ */
+    .liq-ripple { position: absolute; top: 50%; left: var(--rx,50%); width: 8px; height: 8px; z-index: 4;
+      transform: translate(-50%,-50%); border-radius: 50%; pointer-events: none;
+      border: 1.5px solid rgba(255,255,255,.55); opacity: 0; }
+    .liq-thumb.rip .liq-ripple { animation: wm-ripple .55s cubic-bezier(.22,.61,.36,1); }
+    @keyframes wm-ripple {
+      0%   { width: 6px; height: 6px; opacity: .75; }
+      100% { width: 34px; height: 34px; opacity: 0; }
+    }
+
     .liq-stop { position: absolute; top: 36px; left: calc(26px + (100% - 52px) * var(--t));
       transform: translate(-50%,-50%); background: none; border: none; cursor: pointer;
-      color: rgba(255,255,255,.5); padding: 5px; transition: color .12s ease, transform .1s ease; }
-    .liq-stop:active { transform: translate(-50%,-50%) scale(.9); }
+      color: rgba(255,255,255,.5); padding: 5px; font-family: inherit;
+      transition: color .16s ease, transform .14s cubic-bezier(.22,.61,.36,1); }
+    .liq-stop:active { transform: translate(-50%,-50%) scale(.94); }
     .liq-stop.on { color: #fff; }
     .liq-label { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%);
       font-size: 9.5px; font-weight: 600; text-align: center; line-height: 1.15;
@@ -1529,19 +1674,20 @@ export const SettingsMenu = {
       -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
       overflow: visible; text-overflow: clip; }
     .liq-stop.on .liq-label { background: rgba(255,255,255,.16); color: #fff; }
-    .liq-dot { display: block; width: 8px; height: 8px; border-radius: 50%; border: 2px solid currentColor; opacity: .85; }
+    .liq-dot { display: block; width: 8px; height: 8px; border-radius: 50%; border: 2px solid currentColor; opacity: .85;
+      transition: background .16s ease, box-shadow .16s ease; }
     .liq-stop.on .liq-dot { background: currentColor; box-shadow: 0 0 8px rgba(255,255,255,.5); }
 
-    .system-actions { display: flex; flex-direction: column; gap: 12px; width: 80%; align-items: center; }
+    .system-actions { display: flex; flex-direction: column; gap: 12px; width: 86%; max-width: 620px; align-items: stretch; }
 
-    .cat-bar-wrap { padding: 8px 12px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+    .cat-bar-wrap { padding: 8px 12px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); flex-shrink: 0; }
     .cat-bar { position: relative; display: flex; height: 52px; border-radius: 999px;
       touch-action: none; user-select: none; -webkit-user-select: none; max-width: 560px; margin: 0 auto;
       box-shadow: inset 0 2px 6px rgba(0,0,0,.5), inset 0 -1px 0 rgba(255,255,255,.12), 0 10px 30px rgba(0,0,0,.45); }
     .cat-btn { flex: 1; position: relative; z-index: 2; background: none; border: none; cursor: pointer;
-      color: rgba(255,255,255,.55); font-size: 14px; font-weight: 600; border-radius: 999px;
-      transition: color .12s ease, transform .1s ease; }
-    .cat-btn:active { transform: scale(.94); }
+      color: rgba(255,255,255,.55); font-size: 14px; font-weight: 600; border-radius: 999px; font-family: inherit;
+      transition: color .18s ease, transform .14s cubic-bezier(.22,.61,.36,1); }
+    .cat-btn:active { transform: scale(.97); }
     .cat-btn.active { color: #fff; text-shadow: 0 0 12px rgba(255,255,255,.45); }
     .cat-btn:focus-visible { outline: 2px solid rgba(255,255,255,.6); outline-offset: -4px; }
 
@@ -1553,27 +1699,26 @@ export const SettingsMenu = {
       box-shadow: inset 0 2px 2px rgba(255,255,255,.5), inset 0 -2px 3px rgba(255,255,255,.12), 0 8px 20px rgba(0,0,0,.45); }
     .pill::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
       background: linear-gradient(180deg, rgba(255,255,255,.35), transparent 42%, rgba(255,255,255,.06)); }
-    .pill::before { content: ''; position: absolute; top: 12%; bottom: 12%; width: calc(var(--spill,0) * 40px);
-      border-radius: 50%; background: rgba(255,255,255,.3); filter: blur(3px); z-index: 3;
-      left: calc(var(--spilldir,0) * -1 * var(--spill,0) * 40px); opacity: var(--spill,0); }
-    .pill-vspill { position: absolute; left: 6%; right: 6%; height: calc(var(--spilly,0) * 26px);
-      border-radius: 50%; background: rgba(255,255,255,.28); filter: blur(3px); z-index: 3; pointer-events: none;
-      top: calc(50% - var(--spilldiry,1) * (50% + var(--spilly,0) * 13px)); opacity: var(--spilly,0); }
+    .pill::before { content: ''; position: absolute; top: 14%; bottom: 14%; width: calc(var(--spill,0) * 32px);
+      border-radius: 50%; background: rgba(255,255,255,.28); filter: blur(3px); z-index: 3;
+      left: calc(var(--spilldir,0) * -1 * var(--spill,0) * 32px); opacity: var(--spill,0); }
+    .pill-vspill { position: absolute; left: 8%; right: 8%; height: calc(var(--spilly,0) * 20px);
+      border-radius: 50%; background: rgba(255,255,255,.26); filter: blur(3px); z-index: 3; pointer-events: none;
+      top: calc(50% - var(--spilldiry,1) * (50% + var(--spilly,0) * 10px)); opacity: var(--spilly,0); }
     .pill-press { position: absolute; top: 50%; left: var(--pressx,50%); width: 46px; height: 46px;
       transform: translate(-50%,-50%); border-radius: 50%; pointer-events: none;
       background: radial-gradient(circle, rgba(255,255,255,.5), transparent 65%);
-      opacity: var(--pressop,0); transition: opacity .1s ease; }
+      opacity: var(--pressop,0); transition: opacity .14s ease; }
 
-    /* ★ лок больше НЕ блокирует кнопки надолго (макс 120мс) ★ */
     .settings-layout.sound-locked { cursor: default; }
 
     .wm-overlay { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
       background: rgba(0,0,0,0); -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0);
-      transition: background .12s ease, backdrop-filter .12s ease; }
+      transition: background .14s ease, backdrop-filter .14s ease; }
     .wm-overlay.show { background: rgba(5,2,10,.6); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
     .wm-dialog { width: min(92%, 380px); padding: 18px; border-radius: 24px; background: rgba(26,18,34,.88);
-      transform: translateY(10px) scale(.96); opacity: 0;
-      transition: transform .12s cubic-bezier(.32,.72,0,1), opacity .1s ease; }
+      transform: translateY(8px) scale(.98); opacity: 0;
+      transition: transform .16s cubic-bezier(.22,.61,.36,1), opacity .14s ease; }
     .wm-overlay.show .wm-dialog { transform: none; opacity: 1; }
     .wm-dialog-title { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
     .wm-dialog-text { font-size: 14px; color: #cfcfd6; line-height: 1.45; margin-bottom: 14px; }
@@ -1586,13 +1731,13 @@ export const SettingsMenu = {
       border: 1px solid rgba(255,255,255,.18); border-radius: 12px;
       -webkit-backdrop-filter: blur(10px) saturate(1.4); backdrop-filter: blur(10px) saturate(1.4);
       box-shadow: 0 8px 24px rgba(0,0,0,.6); opacity: 0; transform: translateY(4px);
-      transition: opacity .1s ease, transform .1s ease; pointer-events: none; }
+      transition: opacity .12s ease, transform .12s ease; pointer-events: none; }
     .wm-tooltip.show { opacity: 1; transform: none; }
 
     @media (prefers-reduced-motion: reduce) {
       .settings-page > * { animation: none; }
       .wm-fog i { animation: none; }
-      .g-btn, .cat-btn, .wm-dialog, .wm-tooltip, .wob, .hapt { transition: none; animation: none; }
+      .g-btn, .cat-btn, .wm-dialog, .wm-tooltip, .wob, .hapt, .liq-ripple { transition: none; animation: none; }
     }
   `; }
 };

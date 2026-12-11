@@ -1,19 +1,17 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ+++++
+// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ++++++ (убрано дрожание).
 // ----------------------------------------------------------------------------
-// ИСПРАВЛЕНО:
-//  • CAP = сегменты как в нижней панели: шайба-пилюля ровно по сегменту,
-//    подписи центрированы и ограничены шириной сегмента → фон совпадает 1:1,
-//    ничего не вылезает за капсулу на крайних стопах.
-//  • Возвращена кнопка «Очистить логи» (выбор: все / ошибки / 7 / 30 дней).
-//  • Убрана ПОСТОЯННАЯ вибро-обратная связь (drag-тики и «стенка»);
-//    остались только короткие импульсы на дискретные события.
-//  • Окна (?) больше не закрываются сами: только тап вне или смахивание.
-// ----------------------------------------------------------------------------
-// • LINE (громкость ×2, яркость ×2): рельс + белая заливка до шайбы.
-// • CAP (режим звука, графика): капсула + пилюля по сегменту + зелёный текст.
-// • Движение: разгон → крейсер → торможение; в покое жёсткая фиксация.
+// ГЛАВНОЕ ИСПРАВЛЕНИЕ: cruise() больше не даёт предельного цикла у цели.
+//   • далеко  : разгон → крейсер goV → торможение по кривой √(2·a·d)
+//   • близко  : пропорциональная зона (ad < 34 px): vDes = d·12 → экспоненциальный
+//     подход БЕЗ перелёта → дрожание невозможно
+//   • финиш   : ad < .25 && |v| < 10 → mode='idle', жёсткая фиксация x=target
+//   • страховка: если 'go' живёт > 3 c → принудительный idle
+// Всё остальное без изменений: CAP-сегменты как нижняя панель, LINE с заливкой,
+// зелёный текст 1:1 под шайбой и под пилюлей (иконки частично), 4 кнопки системы
+// включая «Очистить логи», окна (?) держатся до тапа вне / смахивания,
+// постоянной вибрации нет.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -40,7 +38,6 @@ const SND = { click: 'btn_click', select: 'btn_select', back: 'btn_back', save: 
 const SND_LEN = { btn_click: .30, btn_select: .30, btn_back: .35, transition: .50, reset: 1.30 };
 const WIPE_CUT = 1.3;
 
-// ---------- геометрия ----------
 const LINE_H = 44, LINE_CY = 22, LINE_PAD = 30;
 const CAP_H = 48, CAP_CY = 24, CAP_PAD = 4;
 const KN_W = 56, KN_HL = 30, KN_HC = 40;
@@ -49,6 +46,10 @@ const GREEN = '#5BE584';
 
 // ---------- движение ----------
 const GO_ACC = 5200, GO_VMIN = 480, GO_VMAX = 2100;
+const GO_PROP = 34;          // ★ пропорциональная зона у цели, px ★
+const GO_PROP_K = 12;        // ★ vDes = d·12 → без перелёта ★
+const GO_SETTLE_D = .25, GO_SETTLE_V = 10;
+const GO_TIMEOUT = 3;        // страховка, сек
 const DRAG_K = 520, DRAG_C = 46.4;
 const ST_DIV = 1800, ST_MAX = .15, VOL_P = .46, SKEW = 2.0, VSM = 30, DEAD = .2;
 const P_SOFT = 52, C_MAX = .22, W_PUSH = 5, C_SM = 22;
@@ -171,18 +172,32 @@ const fp = o => { const x = Math.min(.95, Math.max(0, o) / P_SOFT); return x / (
 const fc = p => C_MAX * (1 - Math.exp(-p * .9));
 const fwp = p => W_PUSH * (1 - Math.exp(-p * .55));
 
+// ============================================================================
+// ★ КРЕЙСЕР БЕЗ ПРЕДЕЛЬНОГО ЦИКЛА ★
+// далеко: разгон → крейсер → торможение по √(2·a·d)
+// близко (≤ GO_PROP): vDes = d·K → чисто экспоненциальный подход, перелёт = 0
+// финиш: |d| < .25 && |v| < 10 → idle + жёсткая фиксация
+// ============================================================================
 function cruise(c, dt) {
   const d = c.target - c.x, ad = Math.abs(d);
-  if (ad < .5 && Math.abs(c.v) < 6) { c.x = c.target; c.v = 0; c.mode = 'idle'; return; }
-  const vDes = Math.sign(d) * Math.min(c.goV, Math.sqrt(2 * GO_ACC * ad));
-  const dv = vDes - c.v, am = GO_ACC * dt;
-  c.v += clamp(dv, -am, am);
+  if (ad < GO_SETTLE_D && Math.abs(c.v) < GO_SETTLE_V) {
+    c.x = c.target; c.v = 0; c.mode = 'idle'; c.goT = 0;
+    return;
+  }
+  c.goT = (c.goT || 0) + dt;
+  if (c.goT > GO_TIMEOUT) { c.x = c.target; c.v = 0; c.mode = 'idle'; c.goT = 0; return; }
+  let vDes;
+  if (ad < GO_PROP) vDes = d * GO_PROP_K;
+  else vDes = Math.sign(d) * Math.min(c.goV, Math.sqrt(2 * GO_ACC * ad));
+  const alpha = 1 - Math.exp(-dt * 20);
+  c.v += (vDes - c.v) * alpha;
   c.x += c.v * dt;
 }
 function go(c, target) {
   const d0 = Math.abs(target - c.x);
   c.goV = clamp(d0 * 8, GO_VMIN, GO_VMAX);
   c.target = target;
+  c.goT = 0;
   c.mode = d0 < .5 ? 'idle' : 'go';
   c._set = false;
 }
@@ -214,7 +229,7 @@ export const SettingsMenu = {
   _track: null, _vw: 0, _px: 0, _tcss: '', _shown: -1,
   _ctl: new Map(), _pages: [],
   _tip: null,
-  _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, mode: 'idle', goV: 0,
+  _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, mode: 'idle', goV: 0, goT: 0,
           downT: 0, downX: 0, moved: false, downIdx: 0, drag: false,
           centers: [], segW: 0, pad: 8, halfW: 0, rect: null,
           lb: [], ib: [], tabs: [],
@@ -318,7 +333,7 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: сегментные CAP, без постоянной вибрации', ['start()']);
+    L('open', 'настройки: крейсер без предельного цикла (дрожание устранено)', ['start()']);
   },
 
   async leave() {
@@ -647,7 +662,7 @@ export const SettingsMenu = {
     });
   },
 
-  // ---------- ОКНО (?) : держится до тапа вне или смахивания ----------
+  // ---------- ОКНО (?) ----------
   _tipOpen(icon) {
     const text = icon.closest('[data-tooltip]')?.dataset.tooltip;
     if (!text) return;
@@ -830,7 +845,6 @@ export const SettingsMenu = {
         <span class="knob kl"><span class="rim"></span><span class="spec"></span><span class="ripple"></span></span>
       </div></section>`;
   },
-  // ★ CAP: сегменты как в нижней панели ★
   _capHTML(id, label, opts, cur, tip) {
     const idx = Math.max(0, opts.findIndex(o => o[0] === String(cur))), n = opts.length;
     return `<section class="card" ${tip ? `data-tooltip="${esc(TIPS[tip])}"` : ''}>
@@ -855,7 +869,7 @@ export const SettingsMenu = {
       knob: el.querySelector('.knob'), fill: el.querySelector('.fill'), lb: [],
       cMin: +el.dataset.min || 0, cMax: +el.dataset.max || 150,
       idx: +el.dataset.idx || 0,
-      x: 0, v: 0, target: 0, vS: 0, mode: 'idle', goV: 0,
+      x: 0, v: 0, target: 0, vS: 0, mode: 'idle', goV: 0, goT: 0,
       f: 0, fS: 0, hold: 0, over: 0, comp: 0, side: 0,
       drag: false, grab: false, moved: false, downT: 0, downX: 0, lastOpt: -1,
       kw: KN_W, segW: 0,
@@ -872,7 +886,6 @@ export const SettingsMenu = {
     c.measure = () => { const r = el.getBoundingClientRect();
       c.rectL = r.left;
       if (isCap) {
-        // ★ сегментная сетка: шайба = сегмент, ничего не вылезает ★
         c.segW = (r.width - CAP_PAD * 2) / n;
         c.pos = opts.map((_, i) => CAP_PAD + c.segW * (i + .5));
         c.min = c.pos[0]; c.max = c.pos[n - 1];
@@ -997,7 +1010,7 @@ export const SettingsMenu = {
         const [nx, nv] = spr(c.x, c.v, c.target, DRAG_K, DRAG_C, dt);
         c.x = nx; c.v = nv;
       } else if (c.mode === 'go') cruise(c, dt);
-      else c.v = 0;
+      else { c.x = c.target; c.v = 0; }
 
       c.vS = sm(c.vS, c.v, dt, VSM);
       const p = fp(c.over);
@@ -1009,6 +1022,7 @@ export const SettingsMenu = {
       this._draw(c);
 
       if (c.mode === 'idle' && !c.downT && Math.abs(c.v) < .02 && c.comp < .002 && c.fS < .002) {
+        c.x = c.target; c.v = 0; c.vS = 0;
         c.comp = 0; c.fS = 0; c.hold = 0;
         this._draw(c, true); c._set = true; }
     });
@@ -1019,7 +1033,7 @@ export const SettingsMenu = {
         const [nx, nv] = spr(tb.x, tb.v, tb.target, DRAG_K, DRAG_C, dt);
         tb.x = nx; tb.v = nv;
       } else if (tb.mode === 'go') cruise(tb, dt);
-      else tb.v = 0;
+      else { tb.x = tb.target; tb.v = 0; }
       tb.vS = sm(tb.vS, tb.v, dt, VSM);
       tb.fS = sm(tb.fS, tb.f, dt, F_SM);
       tb.hold = sm(tb.hold, tb.downT ? 1 : 0, dt, 13);
@@ -1054,7 +1068,7 @@ export const SettingsMenu = {
       if (force || Math.abs(w - c._fw) > .6) { c.fill.style.width = w.toFixed(1) + 'px'; c._fw = w; }
     }
     if (c.isCap) this._hlAll(c, c.x, (c.kw * sx) / 2);
-    if (!c.isCap && c.mode !== 'idle') { const v = c.valAt(c.x);
+    if (!c.isCap && c.mode === 'drag') { const v = c.valAt(c.x);
       if (v !== c.lastV) { c.lastV = v; if (c.lab) c.lab.textContent = v;
         if (c.touched) { if (v !== c.startV) c.changed = true; c.onLive?.(v); } } }
   },
@@ -1217,8 +1231,6 @@ export const SettingsMenu = {
         this._lv.minBrightness = Settings.current.minBrightness; this._bright(); }
       TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
       L('reset-category', 'категория: ' + cat, ['Settings.resetCategory()']); }; },
-
-  // ★ последняя страница: 4 кнопки, включая «Очистить логи» ★
   _pSys(p) {
     p.insertAdjacentHTML('beforeend', `<div class="hint">Данные и обслуживание</div>
       <section class="card sys">
@@ -1385,7 +1397,6 @@ export const SettingsMenu = {
   background:linear-gradient(90deg,rgba(255,255,255,.85),#fff);
   box-shadow:0 0 16px rgba(255,255,255,.45);pointer-events:none;}
 
-/* ★ CAP: капсула делится на сегменты, как нижняя панель ★ */
 .cap{position:relative;height:${CAP_H}px;border-radius:999px;touch-action:none;
   user-select:none;-webkit-user-select:none;outline:none;overflow:visible;
   background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.12);

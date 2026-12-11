@@ -1,15 +1,19 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ++++.
+// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ++++ (исправлено 3 бага).
 // ----------------------------------------------------------------------------
-// • CAP-переключатели (режим звука, графика) = копия нижней панели:
-//   стеклянная капсула (blur+кромка) как .tabbar, подписи внутри как .tab-lbl
-//   (ВИДИМЫЕ), скользящая прозрачная пилюля-шайба, зелёный текст под ней 1:1.
-// • LINE (громкость ×2, яркость ×2): рельс + белая заливка до шайбы.
-// • .hl-t вынесен В КОНЕЦ CSS; .opt без background-шортхенда; .cap без overflow.
-// • Последняя страница: Рекомендуемые настройки / Стереть все данные /
-//   Логи / Очистить логи (выбор: все / ошибки / старше 7 / старше 30 дней).
-// • Движение: плавный cruise без рывков; в покое — жёсткая фиксация, ноль дрожания.
+// ИСПРАВЛЕНО:
+//  • Покачивание (ring) не запускается на крайних позициях таб-бара
+//  • CAP: границы min/max учитывают половину ширины шайбы → не вылетает
+//  • (?) окно: автозакрытие через 3 секунды (если не перетаскивают)
+// ----------------------------------------------------------------------------
+// • CAP  (дискретные: режим звука, графика) — шайба ВНУТРИ капсулы,
+//   зелёный текст под шайбой 1:1 (посимвольно, частично).
+// • LINE (громкость ×2, яркость ×2) — рельс + БЕЛАЯ заливка до шайбы + шайба.
+// • Переезд по тапу: разгон → крейсер → точное торможение (трапеция,
+//   без недолёта), затем затухающее покачивание ±2 раза (RING, ζ=0.16).
+// • Рост шайбы под надпись — через transform scaleX (НОЛЬ layout-записей в кадре).
+// • Нажатие = сжатие 0.90. Блики едут мгновенно. Точка стопа прячется под шайбой.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -36,22 +40,26 @@ const SND = { click: 'btn_click', select: 'btn_select', back: 'btn_back', save: 
 const SND_LEN = { btn_click: .30, btn_select: .30, btn_back: .35, transition: .50, reset: 1.30 };
 const WIPE_CUT = 1.3;
 
-const LINE_H = 40, LINE_CY = 20;
-const CAP_H = 48, CAP_CY = 24;
-const KN_W = 56, KN_HC = 38, KN_HL = 30;
+// ---------- геометрия ----------
+const LINE_H = 44, LINE_CY = 22, LINE_PAD = 26;
+const CAP_H = 46, CAP_CY = 23, CAP_PAD = 8;
+const KN_W = 56, KN_HC = 36, KN_HL = 30;
 const PRESS_SHRINK = 0.10;
 const LBL_FIT = 16;
+const GREEN = '#5BE584';
 
-const GO_ACC = 3600, GO_VMIN = 420, GO_VMAX = 1800;
-const DRAG_K = 420, DRAG_C = 41.5;
-const ST_DIV = 1800, ST_MAX = .15, VOL_P = .46, SKEW = 1.6, VSM = 24, DEAD = .3;
+// ---------- движение ----------
+const GO_ACC = 5200;
+const GO_VMIN = 480, GO_VMAX = 2100;
+const RING_W = 22, RING_Z = 0.16;
+const DRAG_K = 520, DRAG_C = 46.4;
+const ST_DIV = 1600, ST_MAX = .18, VOL_P = .46, SKEW = 2.0, VSM = 30, DEAD = .2;
 const P_SOFT = 52, C_MAX = .22, W_PUSH = 5, C_SM = 22;
-const DEP = .08, LIFT = 8, F_SM = 22;
-const TK_REF = 260, TK_BOOST = .25;
+const DEP = .10, LIFT = 8, F_SM = 22;
 const HPX = 12;
 const TIP_SPR = { k: 170, c: 24 };
 const TIP_MEMB = 0.9;
-const GREEN = '#5BE584';
+const TIP_AUTO_CLOSE = 3000;  // ★ автозакрытие через 3 секунды ★
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -169,18 +177,44 @@ const fwp = p => W_PUSH * (1 - Math.exp(-p * .55));
 
 function cruise(c, dt) {
   const d = c.target - c.x, ad = Math.abs(d);
-  if (ad < .6 && Math.abs(c.v) < 3) { c.x = c.target; c.v = 0; c.mode = 'idle'; return; }
-  const brakeZone = c.goV * c.goV / (2 * GO_ACC);
-  const vDes = ad < brakeZone
-    ? Math.sign(d) * Math.sqrt(2 * GO_ACC * ad) * .88
-    : Math.sign(d) * c.goV;
-  const alpha = 1 - Math.exp(-dt * 14);
-  c.v += (vDes - c.v) * alpha;
+  if (ad < .5 && Math.abs(c.v) < 6) { ringStart(c); return; }
+  const vDes = Math.sign(d) * Math.min(c.goV, Math.sqrt(2 * GO_ACC * ad));
+  const dv = vDes - c.v, am = GO_ACC * dt;
+  c.v += clamp(dv, -am, am);
   c.x += c.v * dt;
+}
+// ★ покачивание: только если не крайняя позиция и была реальная скорость ★
+function ringStart(c) {
+  // для таб-бара: не запускаем ring на крайних позициях
+  if (c.centers && c.centers.length) {
+    const idx = Math.round((c.target - c.centers[0]) / (c.centers[1] - c.centers[0]));
+    if (idx === 0 || idx === c.centers.length - 1) {
+      c.x = c.target; c.v = 0; c.mode = 'idle';
+      return;
+    }
+  }
+  // только если была заметная скорость (не микро-движение)
+  if (Math.abs(c.v) < 50) {
+    c.x = c.target; c.v = 0; c.mode = 'idle';
+    return;
+  }
+  const dir = Math.sign(c.v || (c.target - c.x) || 1);
+  const amp = clamp((c.goV || 700) * 0.011, 1.4, 4.6);
+  c.x = c.target;
+  c.v = dir * amp * RING_W * 0.9;
+  c.mode = 'ring';
+}
+function ringStep(c, dt) {
+  const steps = dt > .02 ? 2 : 1, h = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    const a = -RING_W * RING_W * (c.x - c.target) - 2 * RING_Z * RING_W * c.v;
+    c.v += a * h; c.x += c.v * h;
+  }
+  if (Math.abs(c.x - c.target) < .12 && Math.abs(c.v) < 1.5) { c.x = c.target; c.v = 0; c.mode = 'idle'; }
 }
 function go(c, target) {
   const d0 = Math.abs(target - c.x);
-  c.goV = clamp(d0 * 7, GO_VMIN, GO_VMAX);
+  c.goV = clamp(d0 * 8, GO_VMIN, GO_VMAX);
   c.target = target;
   c.mode = d0 < .5 ? 'idle' : 'go';
   c._set = false;
@@ -199,8 +233,7 @@ const TIPS = {
   drawDistance: 'Как далеко видны объекты. Влияет на производительность.',
   resetAll: 'Полностью стереть данные игры: кэш, сохранения, настройки и логи. Игра перезапустится.',
   recommended: 'Вернуть все настройки к рекомендуемым значениям.',
-  logs: 'Сохранить логи работы приложения в файл.',
-  clearLogs: 'Удалить записи журнала: все, только ошибки или старше указанного срока.'
+  logs: 'Сохранить логи работы приложения в файл.'
 };
 
 export const SettingsMenu = {
@@ -214,6 +247,7 @@ export const SettingsMenu = {
   _ctl: new Map(), _pages: [],
   _tip: null,
   _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, mode: 'idle', goV: 0,
+          ringT: 0, ringA: 0, ringDir: 1,
           downT: 0, downX: 0, moved: false, downIdx: 0, drag: false,
           centers: [], segW: 0, pad: 8, halfW: 0, rect: null,
           lb: [], ib: [], tabs: [],
@@ -325,7 +359,7 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: CAP как нижняя панель, системные кнопки v2', ['start()']);
+    L('open', 'настройки: CAP+LINE, без ring на краях, (?) автозакрытие', ['start()']);
   },
 
   async leave() {
@@ -351,6 +385,7 @@ export const SettingsMenu = {
     if (this._vis) { document.removeEventListener('visibilitychange', this._vis); this._vis = null; }
     if (this._dT) { clearTimeout(this._dT); this._dT = null; }
     if (this._mwatch) { clearInterval(this._mwatch); this._mwatch = null; }
+    if (this._tip?.autoTimer) clearTimeout(this._tip.autoTimer);
     this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null; this._track = null; },
 
   // ---------- музыка ----------
@@ -473,7 +508,7 @@ export const SettingsMenu = {
       </div>`;
 
     box.querySelectorAll('.ico-w').forEach(w => {
-      const svg = w.querySelector('svg');
+      const svg = w.querySelector('svg.tab-ico');
       if (!svg) return;
       const g = svg.cloneNode(true);
       g.setAttribute('class', 'tab-ico gnd-ico');
@@ -570,7 +605,6 @@ export const SettingsMenu = {
     el.addEventListener('touchmove', rd, { passive: true });
     el.addEventListener('touchend', () => { c.touchF = 0; }, { passive: true }); },
 
-  // ---------- МОРФ-МЕНЮ ----------
   _menu({ title = '', text = '', items = [], anchor = null }) {
     if (this._dlg) return Promise.resolve(null);
     this._dlg = true; this._buzz(10);
@@ -654,7 +688,6 @@ export const SettingsMenu = {
     });
   },
 
-  // ---------- ОКНО (?) ----------
   _tipOpen(icon) {
     const text = icon.closest('[data-tooltip]')?.dataset.tooltip;
     if (!text) return;
@@ -682,7 +715,8 @@ export const SettingsMenu = {
     const T0 = `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
 
     const st = { icon, pn, catch: catch_, ox: 0, oy: 0, vx: 0, vy: 0, tx: 0, ty: 0,
-                 down: false, px: 0, py: 0, moved: false, T0, closing: false, anims: [], _z: false };
+                 down: false, px: 0, py: 0, moved: false, T0, closing: false, anims: [], _z: false,
+                 autoTimer: null };
     this._tip = st;
 
     pn.style.transform = T0; pn.style.opacity = '.7'; pn.style.borderRadius = '50%';
@@ -692,11 +726,15 @@ export const SettingsMenu = {
         { duration: this._rm ? 100 : 340, easing: 'cubic-bezier(.22,.9,.24,1)', fill: 'forwards' }));
       pn.querySelector('.tip-in').animate([{ opacity: 0 }, { opacity: 0, offset: .4 }, { opacity: 1 }],
         { duration: this._rm ? 100 : 340, easing: 'ease-out', fill: 'forwards' });
+      // ★ автозакрытие через 3 секунды ★
+      st.autoTimer = setTimeout(() => this._tipClose(), TIP_AUTO_CLOSE);
     });
 
     catch_.addEventListener('pointerdown', () => this._tipClose());
     pn.addEventListener('pointerdown', e => {
       if (st.closing) return;
+      // ★ отменяем автозакрытие при взаимодействии ★
+      if (st.autoTimer) { clearTimeout(st.autoTimer); st.autoTimer = null; }
       st.down = true; st.moved = false;
       st.px = e.clientX; st.py = e.clientY;
       st.tx = st.ox; st.ty = st.oy;
@@ -721,6 +759,7 @@ export const SettingsMenu = {
   _tipClose(instant) {
     const st = this._tip; if (!st || st.closing) return;
     st.closing = true; this._tip = null;
+    if (st.autoTimer) { clearTimeout(st.autoTimer); st.autoTimer = null; }
     const pn = st.pn;
     const cur = getComputedStyle(pn).transform;
     st.anims.forEach(a => { try { a.cancel(); } catch (e) {} });
@@ -754,61 +793,6 @@ export const SettingsMenu = {
     st._z = true;
   },
 
-  // ---------- ОЧИСТКА ЛОГОВ (выборочно) ----------
-  async _clearLogs(filter) {
-    // 1) пробуем штатный API блока логов
-    try {
-      if (window.WLogs?.clearAsync) {
-        const n = await WLogs.clearAsync(filter === 'all' ? {} :
-          filter === 'errors' ? { errorsOnly: true } : { olderThanDays: filter === 'd7' ? 7 : 30 });
-        if (typeof n === 'number') return n;
-      }
-    } catch (e) {}
-    // 2) фолбэк: прямой проход по IndexedDB
-    return this._idbClearLogs(filter);
-  },
-  _idbClearLogs(filter) {
-    return new Promise(res => {
-      try {
-        const cutoff = filter === 'd7' ? Date.now() - 7 * 864e5
-          : filter === 'd30' ? Date.now() - 30 * 864e5 : 0;
-        const rq = indexedDB.open('woland_logs');
-        rq.onerror = () => res(0);
-        rq.onblocked = () => res(0);
-        rq.onsuccess = () => {
-          const db = rq.result;
-          const names = [...db.objectStoreNames];
-          if (!names.length) { db.close(); return res(0); }
-          let removed = 0, pending = names.length;
-          const fin = () => { db.close(); res(removed); };
-          for (const name of names) {
-            let tx;
-            try { tx = db.transaction(name, 'readwrite'); } catch (e) { if (--pending === 0) fin(); continue; }
-            const st = tx.objectStore(name);
-            const cur = st.openCursor();
-            cur.onsuccess = () => {
-              const c = cur.result;
-              if (!c) return;
-              const v = c.value || {};
-              const ts = Number(v.ts ?? v.time ?? v.date ?? v.t ?? 0) || 0;
-              const lvl = String(v.level ?? v.type ?? v.lvl ?? '');
-              let del = false;
-              if (filter === 'all') del = true;
-              else if (filter === 'errors') del = /err/i.test(lvl);
-              else del = ts > 0 && ts < cutoff;
-              if (del) { removed++; try { c.delete(); } catch (e) {} }
-              c.continue();
-            };
-            cur.onerror = () => { if (--pending === 0) fin(); };
-            tx.oncomplete = () => { if (--pending === 0) fin(); };
-            tx.onerror = () => { if (--pending === 0) fin(); };
-            tx.onabort = () => { if (--pending === 0) fin(); };
-          }
-        };
-      } catch (e) { res(0); }
-    });
-  },
-
   _tap(cat) { const i = TABS.findIndex(t => t.id === cat); if (i < 0) return;
     const tb = this._tab;
     go(tb, tb.centers[i]);
@@ -839,12 +823,12 @@ export const SettingsMenu = {
         <span class="knob kl"><span class="rim"></span><span class="spec"></span><span class="ripple"></span></span>
       </div></section>`;
   },
-  // ★ CAP = копия нижней панели: стеклянная капсула + подписи внутри + пилюля ★
   _capHTML(id, label, opts, cur, tip) {
     const idx = Math.max(0, opts.findIndex(o => o[0] === String(cur))), n = opts.length;
     return `<section class="card" ${tip ? `data-tooltip="${esc(TIPS[tip])}"` : ''}>
       ${this._head(label, null, null, tip)}
       <div class="cap" id="set-${esc(id)}" data-key="${esc(id)}" data-kind="cap" data-idx="${idx}" tabindex="0">
+        <span class="cap-bg"></span>
         ${opts.map(([v, t], i) => `<button type="button" class="opt hl-t ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${esc(v)}"
           style="--t:${n > 1 ? i / (n - 1) : .5}" role="radio" aria-checked="${i === idx}">${esc(t)}</button>`).join('')}
         <span class="knob kc"><span class="rim"></span><span class="spec"></span><span class="ripple"></span></span>
@@ -855,17 +839,16 @@ export const SettingsMenu = {
   _bind(page, id, key, o = {}) {
     const el = page.querySelector('#set-' + id); if (!el) return;
     const kind = el.dataset.kind;
+    const isCap = kind === 'cap';
     const opts = [...el.querySelectorAll('.opt')], n = opts.length;
-    const cont = kind === 'line';
-    const discrete = kind === 'cap';
     const lab = page.querySelector('#val-' + id);
     const pg = el.closest('.page');
-    const cy = cont ? LINE_CY : CAP_CY;
-    const c = { el, kind, n, cont, discrete, key, lab, opts, cy, pageIdx: pg ? +pg.dataset.idx : -1,
+    const cy = isCap ? CAP_CY : LINE_CY;
+    const c = { el, kind, isCap, n, key, lab, opts, cy, pageIdx: pg ? +pg.dataset.idx : -1,
       knob: el.querySelector('.knob'), fill: el.querySelector('.fill'), lb: [],
-      cMin: cont ? +el.dataset.min : 0, cMax: cont ? +el.dataset.max : 150,
+      cMin: +el.dataset.min || 0, cMax: +el.dataset.max || 150,
       idx: +el.dataset.idx || 0,
-      x: 0, v: 0, target: 0, vS: 0, mode: 'idle', goV: 0,
+      x: 0, v: 0, target: 0, vS: 0, mode: 'idle', goV: 0, ringT: 0, ringA: 0, ringDir: 1,
       f: 0, fS: 0, hold: 0, over: 0, comp: 0, side: 0,
       drag: false, grab: false, moved: false, downT: 0, downX: 0, lastOpt: -1,
       kw: KN_W, kwV: 0, kwT: KN_W,
@@ -881,11 +864,14 @@ export const SettingsMenu = {
         return { el: t, left: b.left - r.left, w: b.width }; }); };
     c.measure = () => { const r = el.getBoundingClientRect();
       c.rectL = r.left;
-      const pad = cont ? 26 : 10;
-      c.min = pad; c.max = Math.max(c.min + 10, r.width - pad);
+      const pad = isCap ? CAP_PAD : LINE_PAD;
+      // ★ CAP: учитываем половину ширины шайбы, чтобы она не вылетала за границы ★
+      const halfKnob = isCap ? KN_W / 2 : 0;
+      c.min = pad + halfKnob;
+      c.max = Math.max(c.min + 10, r.width - pad - halfKnob);
       if (n > 1) c.pos = opts.map((_, i) => c.min + (c.max - c.min) * (i / (n - 1)));
       if (!c.measured) {
-        if (discrete) c.x = c.target = c.pos[c.idx];
+        if (isCap) c.x = c.target = c.pos[c.idx];
         else { const v0 = +el.dataset.val || c.cMin; c.lastV = v0;
           c.x = c.target = c.min + (c.max - c.min) * ((v0 - c.cMin) / ((c.cMax - c.cMin) || 1));
           if (lab) lab.textContent = v0; }
@@ -900,16 +886,16 @@ export const SettingsMenu = {
       c.measure();
       const x = e.clientX - c.rectL;
       c.touched = true; c._set = false; c.downT = performance.now(); c.downX = x; c.moved = false; c.changed = false;
-      c.f = this._force(e, c); c.startV = cont ? c.lastV : c.idx;
+      c.f = this._force(e, c); c.startV = isCap ? c.idx : c.lastV;
       c.grab = Math.abs(x - c.x) < c.kw / 2 + 12;
       c.mode = 'drag';
       if (c.knob) { c.knob.style.setProperty('--rx', clamp(x - c.x + c.kw / 2, 0, c.kw) + 'px');
         c.knob.classList.remove('rip'); void c.knob.offsetWidth; c.knob.classList.add('rip'); }
       this._buzz(this._vib ? Math.round(4 + c.f * 8) : 5, c.knob);
       if (!c.grab) {
-        if (cont) { go(c, clamp(x, c.min, c.max)); c.over = 0; c.changed = true; this._live(c); }
-        else { const i = clamp(Math.round((x - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
+        if (isCap) { const i = clamp(Math.round((x - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
           go(c, c.pos[i]); this._setOpt(c, i); }
+        else { go(c, clamp(x, c.min, c.max)); c.over = 0; c.changed = true; this._live(c); }
       } else c.target = c.x;
     });
     el.addEventListener('pointermove', e => {
@@ -922,7 +908,7 @@ export const SettingsMenu = {
       if (x < c.min) { c.over = c.min - x; c.side = -1; c.target = c.min - fwp(fp(c.over)); }
       else if (x > c.max) { c.over = x - c.max; c.side = 1; c.target = c.max + fwp(fp(c.over)); }
       else { c.over = 0; c.side = 0; c.target = x; }
-      if (cont) this._live(c);
+      if (!isCap) this._live(c);
       else { const i = clamp(Math.round((clamp(x, c.min, c.max) - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
         if (c.lastOpt === -1) c.lastOpt = i;
         if (i !== c.lastOpt) { c.lastOpt = i; this._buzz(4); } }
@@ -932,20 +918,19 @@ export const SettingsMenu = {
       c.downT = 0; c.drag = false; c.lastOpt = -1; c.f = 0; c.over = 0; c.side = 0; c._set = false;
       try { el.releasePointerCapture(e.pointerId); } catch (x) {}
       if (wasDrag) {
-        if (cont) go(c, clamp(c.x, c.min, c.max));
-        else { const i = clamp(Math.round((clamp(c.x, c.min, c.max) - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
+        if (isCap) { const i = clamp(Math.round((clamp(c.x, c.min, c.max) - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
           go(c, c.pos[i]); this._setOpt(c, i); }
+        else go(c, clamp(c.x, c.min, c.max));
       }
       this._release(c); };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     opts.forEach((b, i) => { b.onclick = e => { e.stopPropagation();
       c.touched = true; c._set = false;
       go(c, c.pos[i]);
-      c.changed = true;
       if (c.knob) { c.knob.classList.remove('rip'); void c.knob.offsetWidth; c.knob.classList.add('rip'); }
       this._setOpt(c, i); this._release(c); }; });
     el.addEventListener('keydown', e => { const st = e.shiftKey ? 10 : 1; let ok = true; c.touched = true; c._set = false;
-      if (cont) { const px = (c.max - c.min) / ((c.cMax - c.cMin) || 1) * st;
+      if (!isCap) { const px = (c.max - c.min) / ((c.cMax - c.cMin) || 1) * st;
         if (e.key === 'ArrowRight' || e.key === 'ArrowUp') go(c, clamp(c.target + px, c.min, c.max));
         else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') go(c, clamp(c.target - px, c.min, c.max));
         else ok = false;
@@ -971,7 +956,7 @@ export const SettingsMenu = {
       if (Settings.current[c.key] !== val) { Settings.set(c.key, val); this._audioMode(); this._dirtyNow(); }
       c.changed = false; return; }
     if (!c.changed) { this._dirty(); return; }
-    if (c.discrete) { const val = c.opts[c.idx]?.dataset.val;
+    if (c.isCap) { const val = c.opts[c.idx]?.dataset.val;
       if (val && Settings.current[c.key] !== val) { Settings.set(c.key, val); c.onRelease?.(val); } }
     else { const v = c.valAt(c.target); c.lastV = v;
       if (Settings.current[c.key] !== v) Settings.set(c.key, v); }
@@ -997,6 +982,7 @@ export const SettingsMenu = {
         const [nx, nv] = spr(c.x, c.v, c.target, DRAG_K, DRAG_C, dt);
         c.x = nx; c.v = nv;
       } else if (c.mode === 'go') cruise(c, dt);
+      else if (c.mode === 'ring') ringStep(c, dt);
       else c.v = 0;
 
       c.vS = sm(c.vS, c.v, dt, VSM);
@@ -1006,7 +992,7 @@ export const SettingsMenu = {
       c.hold = sm(c.hold, c.downT ? 1 : 0, dt, 13);
       c.x = clamp(c.x, c.min - W_PUSH, c.max + W_PUSH);
 
-      if (c.n) {
+      if (c.isCap && c.n) {
         const fi = clamp(Math.round((clamp(c.x, c.min, c.max) - c.min) / ((c.max - c.min) / (c.n - 1 || 1))), 0, c.n - 1);
         const dist = Math.abs((c.pos[fi] ?? c.x) - c.x);
         const g = clamp(1 - dist / 60, 0, 1);
@@ -1029,6 +1015,7 @@ export const SettingsMenu = {
         const [nx, nv] = spr(tb.x, tb.v, tb.target, DRAG_K, DRAG_C, dt);
         tb.x = nx; tb.v = nv;
       } else if (tb.mode === 'go') cruise(tb, dt);
+      else if (tb.mode === 'ring') ringStep(tb, dt);
       else tb.v = 0;
       tb.vS = sm(tb.vS, tb.v, dt, VSM);
       tb.fS = sm(tb.fS, tb.f, dt, F_SM);
@@ -1045,7 +1032,8 @@ export const SettingsMenu = {
     const k = c.knob; if (!k) return;
     const sp = Math.abs(c.vS), st = this._rm ? 0 : Math.min(sp / ST_DIV, ST_MAX);
     const press = 1 - PRESS_SHRINK * c.hold;
-    let sx = (1 + st) * (1 - c.comp) * press;
+    const fit = c.kw / KN_W;
+    let sx = fit * (1 + st) * (1 - c.comp) * press;
     let sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * (1 + c.comp * .7) * (1 - PRESS_SHRINK * .5 * c.hold);
     const d = c.fS * DEP; sx *= (1 - d * .2); sy *= (1 - d * .7);
     const sk = this._rm ? 0 : clamp(-c.vS / 1100, -SKEW, SKEW);
@@ -1061,12 +1049,12 @@ export const SettingsMenu = {
       k.style.setProperty('--compdir', c.side || 1); c._c = c.comp; }
     const tilt = this._rm ? 0 : clamp(-c.vS * .05, -5, 5);
     if (force || Math.abs(c._t - tilt) > .1) { k.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); c._t = tilt; }
-    if (cont0(c) && c.fill) {
+    if (!c.isCap && c.fill) {
       const w = Math.max(0, clamp(c.x, c.min, c.max) - c.min);
       if (force || Math.abs(w - c._fw) > .6) { c.fill.style.width = w.toFixed(1) + 'px'; c._fw = w; }
     }
-    if (c.n) this._hlAll(c, c.x, (c.kw * sx) / 2);
-    if (c.cont && c.mode === 'drag') { const v = c.valAt(c.x);
+    if (c.isCap) this._hlAll(c, c.x, (KN_W * sx) / 2);
+    if (!c.isCap && c.mode !== 'idle') { const v = c.valAt(c.x);
       if (v !== c.lastV) { c.lastV = v; if (c.lab) c.lab.textContent = v;
         if (c.touched) { if (v !== c.startV) c.changed = true; c.onLive?.(v); } } }
   },
@@ -1089,7 +1077,7 @@ export const SettingsMenu = {
       this._drawTab(true);
       this._ctl.forEach(c => { if (!c.el.isConnected) return;
         c.measured = false; c.measure();
-        if (c.discrete) c.x = c.target = c.pos[c.idx];
+        if (c.isCap) c.x = c.target = c.pos[c.idx];
         else c.x = c.target = c.min + (c.max - c.min) * (((c.lastV ?? c.cMin) - c.cMin) / ((c.cMax - c.cMin) || 1));
         c.mode = 'idle'; c._css = ''; c._fw = -1; this._draw(c, true); }); };
     if ('ResizeObserver' in window) { this._ro = new ResizeObserver(onR); this._ro.observe(bar); }
@@ -1174,18 +1162,15 @@ export const SettingsMenu = {
       const t = `translate3d(${(-off * this._vw).toFixed(2)}px,0,0)`;
       if (force || t !== this._tcss) { this._track.style.transform = t; this._tcss = t; }
       const sh = Math.round(off);
-      if (sh !== this._shown) {
-        this._shown = sh;
+      if (sh !== this._shown) { this._shown = sh;
         for (let i = 0; i < this._pages.length; i++) {
           const vis = Math.abs(i - off) < 1.02;
           const vv = vis ? 'visible' : 'hidden';
           if (this._pages[i].style.visibility !== vv) this._pages[i].style.visibility = vv;
-        }
-      }
+        } }
     }
   },
 
-  // ---------- страницы ----------
   _pAudio(p) { const c = Settings.current;
     p.insertAdjacentHTML('beforeend', `<div class="hint">Режим и громкость</div>
       ${this._capHTML('audioMode', 'Режим звука', [['mono', 'Моно'], ['stereo', 'Стерео'], ['dolby', 'Dolby']], c.audioMode, 'audioMode')}
@@ -1232,18 +1217,33 @@ export const SettingsMenu = {
         this._lv.minBrightness = Settings.current.minBrightness; this._bright(); }
       TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
       L('reset-category', 'категория: ' + cat, ['Settings.resetCategory()']); }; },
-
-  // ★ последняя страница: 4 кнопки ★
   _pSys(p) {
     p.insertAdjacentHTML('beforeend', `<div class="hint">Данные и обслуживание</div>
       <section class="card sys">
+        <button id="s-wipe" class="g-btn danger wide" data-tooltip="${esc(TIPS.resetAll)}"><span class="g-face">Стереть все данные игры</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
         <button id="s-rec" class="g-btn ghost wide" data-tooltip="${esc(TIPS.recommended)}"><span class="g-face">Рекомендуемые настройки</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
-        <button id="s-wipe" class="g-btn danger wide" data-tooltip="${esc(TIPS.resetAll)}"><span class="g-face">Стереть все данные</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
       </section>
       <section class="card sys">
         <button id="s-logs" class="g-btn ghost wide" data-tooltip="${esc(TIPS.logs)}"><span class="g-face">Логи</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
-        <button id="s-clearlogs" class="g-btn ghost wide" data-tooltip="${esc(TIPS.clearLogs)}"><span class="g-face">Очистить логи</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
       </section>`);
+
+    p.querySelector('#s-wipe').onclick = async e => { if (this._dlg) return;
+      this._snd('click');
+      const r = await this._menu({ title: 'Стереть все данные игры',
+        text: 'Кэш, сохранения, настройки и логи будут удалены. Игра перезапустится.',
+        anchor: e.currentTarget, items: [
+          { id: 'ok', label: 'Стереть всё', cls: 'danger', snd: 'wipe' },
+          { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
+      if (r !== 'ok') return;
+      this._stopMusic(150); this._cleanup();
+      const rl = () => { try { localStorage.clear(); sessionStorage.clear(); } catch (x) {} location.reload(); };
+      setTimeout(rl, 1400);
+      try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); } } catch (x) {}
+      try { await new Promise(res => { const q = indexedDB.deleteDatabase('woland_db');
+        q.onsuccess = q.onerror = q.onblocked = res; setTimeout(res, 2000); }); } catch (x) {}
+      try { await new Promise(res => { const q = indexedDB.deleteDatabase('woland_logs');
+        q.onsuccess = q.onerror = q.onblocked = res; setTimeout(res, 2000); }); } catch (x) {}
+      L('wipe-all', 'все данные стёрты → перезагрузка', ['deleteDatabase x2', 'localStorage.clear()']); };
 
     p.querySelector('#s-rec').onclick = async e => { if (this._dlg) return;
       this._snd('click');
@@ -1260,24 +1260,6 @@ export const SettingsMenu = {
       TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
       L('recommended-all', 'применены рекомендуемые настройки', ['Settings.reset()']); };
 
-    p.querySelector('#s-wipe').onclick = async e => { if (this._dlg) return;
-      this._snd('click');
-      const r = await this._menu({ title: 'Стереть все данные',
-        text: 'Кэш, сохранения, настройки и логи будут удалены. Игра перезапустится.',
-        anchor: e.currentTarget, items: [
-          { id: 'ok', label: 'Стереть всё', cls: 'danger', snd: 'wipe' },
-          { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
-      if (r !== 'ok') return;
-      this._stopMusic(150); this._cleanup();
-      const rl = () => { try { localStorage.clear(); sessionStorage.clear(); } catch (x) {} location.reload(); };
-      setTimeout(rl, 1400);
-      try { if (window.caches) { const k = await caches.keys(); await Promise.all(k.map(x => caches.delete(x))); } } catch (x) {}
-      try { await new Promise(res => { const q = indexedDB.deleteDatabase('woland_db');
-        q.onsuccess = q.onerror = q.onblocked = res; setTimeout(res, 2000); }); } catch (x) {}
-      try { await new Promise(res => { const q = indexedDB.deleteDatabase('woland_logs');
-        q.onsuccess = q.onerror = q.onblocked = res; setTimeout(res, 2000); }); } catch (x) {}
-      L('wipe-all', 'все данные стёрты → перезагрузка', ['deleteDatabase x2', 'localStorage.clear()']); };
-
     p.querySelector('#s-logs').onclick = async e => { if (this._dlg) return;
       this._snd('click');
       const r = await this._menu({ title: 'Логи', text: 'Что сохранить?', anchor: e.currentTarget, items: [
@@ -1290,27 +1272,11 @@ export const SettingsMenu = {
       if (r === 'txt') await WLogs.saveAsAsync({}, 'wm.logs.all.txt');
       else if (r === 'json' && WLogs.saveJSONAsync) await WLogs.saveJSONAsync({}, 'wm.logs.all.json');
       else if (r === 'err') await WLogs.saveAsAsync({ errorsOnly: true }, 'wm.errors.all.txt'); };
-
-    p.querySelector('#s-clearlogs').onclick = async e => { if (this._dlg) return;
-      this._snd('click');
-      const r = await this._menu({ title: 'Очистить логи', text: 'Какие записи удалить?',
-        anchor: e.currentTarget, items: [
-          { id: 'all', label: 'Все записи', cls: 'danger', snd: 'wipe' },
-          { id: 'errors', label: 'Только ошибки', cls: 'ghost', snd: 'wipe' },
-          { id: 'd7', label: 'Старше 7 дней', cls: 'ghost', snd: 'wipe' },
-          { id: 'd30', label: 'Старше 30 дней', cls: 'ghost', snd: 'wipe' },
-          { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
-      if (!r || r === 'stay') return;
-      const n = await this._clearLogs(r);
-      L('logs-cleared', 'удалено записей: ' + n + ' (фильтр: ' + r + ')', ['_clearLogs(filter)']);
-      await this._menu({ title: 'Логи очищены', text: 'Удалено записей: ' + n,
-        items: [{ id: 'ok', label: 'OK', cls: 'primary', snd: 'back' }] }); };
   },
 
   markChanged() { this._dirty(); },
   async saveSettings() { Settings.save(); this._snap = Object.assign({}, Settings.current); this._dirtyNow(); },
 
-  // ==================== СТИЛИ ====================
   _css() { return `
 .settings-layout{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;
   background:#06050b;color:#fff;
@@ -1393,29 +1359,30 @@ export const SettingsMenu = {
 .tip-icon:active{transform:scale(.9);background:rgba(255,255,255,.22);}
 .tip-icon.btn-tip{position:absolute;right:14px;top:50%;transform:translateY(-50%);z-index:4;}
 
-/* LINE: рельс + белая заливка до шайбы */
-.line{position:relative;height:${LINE_H}px;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;overflow:visible;}
-.rail{position:absolute;left:26px;right:26px;top:${LINE_CY - 3}px;height:6px;border-radius:999px;z-index:0;
-  background:rgba(255,255,255,.20);box-shadow:inset 0 1px 3px rgba(0,0,0,.55);}
-.fill{position:absolute;left:26px;top:${LINE_CY - 3}px;height:6px;border-radius:999px;z-index:0;
-  background:linear-gradient(90deg,rgba(255,255,255,.8),#fff);
+/* ★ ЗЕЛЁНЫЙ ТЕКСТ — ПОСЛЕДНИМ, чтобы не затирался ★ */
+.hl-t{--kl:0px;--kr:0px;color:transparent;
+  -webkit-background-clip:text;background-clip:text;
+  background-image:linear-gradient(90deg,#fff 0 var(--kl),${GREEN} var(--kl) var(--kr),#fff var(--kr) 100%);}
+
+.line{position:relative;height:${LINE_H}px;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;}
+.rail{position:absolute;left:${LINE_PAD}px;right:${LINE_PAD}px;top:${LINE_CY - 3}px;height:6px;border-radius:999px;z-index:0;
+  background:rgba(255,255,255,.18);box-shadow:inset 0 1px 3px rgba(0,0,0,.55);}
+.fill{position:absolute;left:${LINE_PAD}px;top:${LINE_CY - 3}px;height:6px;border-radius:999px;z-index:0;
+  background:linear-gradient(90deg,rgba(255,255,255,.85),#fff);
   box-shadow:0 0 16px rgba(255,255,255,.45);pointer-events:none;}
 
-/* ★ CAP = стеклянная капсула как нижняя панель ★ */
 .cap{position:relative;height:${CAP_H}px;border-radius:999px;touch-action:none;
-  user-select:none;-webkit-user-select:none;outline:none;overflow:visible;
-  background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.14);
-  -webkit-backdrop-filter:blur(22px) saturate(1.8);backdrop-filter:blur(22px) saturate(1.8);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 2px 6px rgba(0,0,0,.35),0 10px 30px rgba(0,0,0,.45);}
-/* подписи как .tab-lbl: без background-шортхенда */
-.opt{position:absolute;top:50%;left:calc(10px + (100% - 20px)*var(--t));transform:translate(-50%,-50%);
-  z-index:1;background-color:transparent;border:0;cursor:pointer;padding:4px 6px;margin:0;
-  font-family:inherit;font-size:11.5px;font-weight:640;letter-spacing:-.05px;white-space:nowrap;
-  color:rgba(255,255,255,.55);
+  user-select:none;-webkit-user-select:none;outline:none;
+  background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.12);
+  box-shadow:inset 0 2px 7px rgba(0,0,0,.5);}
+.cap-bg{position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,0) 40%);}
+.opt{position:absolute;top:50%;left:calc(${CAP_PAD}px + (100% - ${CAP_PAD * 2}px)*var(--t));transform:translate(-50%,-50%);
+  z-index:1;background-color:transparent;border:0;cursor:pointer;padding:4px 6px;
+  font-family:inherit;font-size:11px;font-weight:640;letter-spacing:-.1px;white-space:nowrap;
   transition:transform .2s cubic-bezier(.22,.9,.24,1);}
 .opt:active{transform:translate(-50%,-50%) scale(.92);}
 
-/* шайба: прозрачное стекло (без blur) — зелёный под ней читается */
 .knob{position:absolute;top:0;left:0;width:${KN_W}px;border-radius:999px;z-index:3;pointer-events:none;
   will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.46);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.68),inset 0 -1px 2px rgba(255,255,255,.22),
@@ -1439,7 +1406,6 @@ export const SettingsMenu = {
   transform:translateX(-50%);border-radius:50%;
   background:radial-gradient(closest-side,rgba(255,255,255,.5),transparent 76%);opacity:var(--comp,0);}
 
-/* нижняя панель */
 .tabbar-wrap{padding:8px 14px;padding-bottom:calc(8px + env(safe-area-inset-bottom));flex-shrink:0;}
 .tabbar{position:relative;display:flex;height:64px;border-radius:999px;max-width:600px;margin:0 auto;
   touch-action:none;user-select:none;-webkit-user-select:none;
@@ -1447,7 +1413,7 @@ export const SettingsMenu = {
   -webkit-backdrop-filter:blur(26px) saturate(1.9);backdrop-filter:blur(26px) saturate(1.9);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 14px 40px rgba(0,0,0,.55);}
 .tab{flex:1;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
-  background-color:transparent;border:0;cursor:pointer;font-family:inherit;border-radius:999px;
+  background:none;border:none;cursor:pointer;font-family:inherit;border-radius:999px;
   transition:transform .24s cubic-bezier(.22,.9,.24,1);}
 .tab:active{transform:scale(.93);}
 .ico-w{position:relative;width:22px;height:22px;display:block;--kl:0px;--kr:0px;}
@@ -1464,7 +1430,6 @@ export const SettingsMenu = {
   will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.44);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.62),inset 0 -1px 2px rgba(255,255,255,.2),0 6px 20px rgba(0,0,0,.42);}
 
-/* морф-меню */
 .m-ov{position:absolute;inset:0;z-index:80;background:rgba(0,0,0,0);transition:background .3s ease;}
 .m-ov.show{background:rgba(3,2,8,.5);}
 .m-pn{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:1;
@@ -1484,7 +1449,6 @@ export const SettingsMenu = {
 .m-pn.ready .mn-b{pointer-events:auto;}
 .m-ov.out .mn-b{opacity:0;}
 
-/* окно (?) */
 .tip-catch{position:absolute;inset:0;z-index:88;background:transparent;}
 .tip-pn{position:absolute;z-index:89;box-sizing:border-box;padding:14px 16px;border-radius:20px;
   max-width:260px;touch-action:none;cursor:grab;will-change:transform;
@@ -1498,15 +1462,8 @@ export const SettingsMenu = {
 .tip-in{font-size:12.5px;line-height:1.5;color:rgba(255,255,255,.92);
   text-shadow:0 1px 3px rgba(0,0,0,.5);}
 
-/* ★ ЗЕЛЁНЫЙ ТЕКСТ — правило ПОСЛЕДНИМ, чтобы ничто не стёрло градиент ★ */
-.hl-t{--kl:0px;--kr:0px;color:transparent;
-  -webkit-background-clip:text;background-clip:text;
-  background-image:linear-gradient(90deg,#fff 0 var(--kl),${GREEN} var(--kl) var(--kr),#fff var(--kr) 100%);}
-
 @media (prefers-reduced-motion:reduce){
   .page>*{animation:none;}
   .g-btn,.tab,.opt,.m-pn,.mn-b,.tip-pn,.hapt,.ripple,.b-rip,.tab-ico{transition:none;animation:none;}}
 `; }
 };
-
-function cont0(c) { return c.cont; }

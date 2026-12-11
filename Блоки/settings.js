@@ -1,19 +1,19 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ++++ (исправлено 3 бага).
+// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ+++++
 // ----------------------------------------------------------------------------
 // ИСПРАВЛЕНО:
-//  • Покачивание (ring) не запускается на крайних позициях таб-бара
-//  • CAP: границы min/max учитывают половину ширины шайбы → не вылетает
-//  • (?) окно: автозакрытие через 3 секунды (если не перетаскивают)
+//  • CAP = сегменты как в нижней панели: шайба-пилюля ровно по сегменту,
+//    подписи центрированы и ограничены шириной сегмента → фон совпадает 1:1,
+//    ничего не вылезает за капсулу на крайних стопах.
+//  • Возвращена кнопка «Очистить логи» (выбор: все / ошибки / 7 / 30 дней).
+//  • Убрана ПОСТОЯННАЯ вибро-обратная связь (drag-тики и «стенка»);
+//    остались только короткие импульсы на дискретные события.
+//  • Окна (?) больше не закрываются сами: только тап вне или смахивание.
 // ----------------------------------------------------------------------------
-// • CAP  (дискретные: режим звука, графика) — шайба ВНУТРИ капсулы,
-//   зелёный текст под шайбой 1:1 (посимвольно, частично).
-// • LINE (громкость ×2, яркость ×2) — рельс + БЕЛАЯ заливка до шайбы + шайба.
-// • Переезд по тапу: разгон → крейсер → точное торможение (трапеция,
-//   без недолёта), затем затухающее покачивание ±2 раза (RING, ζ=0.16).
-// • Рост шайбы под надпись — через transform scaleX (НОЛЬ layout-записей в кадре).
-// • Нажатие = сжатие 0.90. Блики едут мгновенно. Точка стопа прячется под шайбой.
+// • LINE (громкость ×2, яркость ×2): рельс + белая заливка до шайбы.
+// • CAP (режим звука, графика): капсула + пилюля по сегменту + зелёный текст.
+// • Движение: разгон → крейсер → торможение; в покое жёсткая фиксация.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -41,25 +41,21 @@ const SND_LEN = { btn_click: .30, btn_select: .30, btn_back: .35, transition: .5
 const WIPE_CUT = 1.3;
 
 // ---------- геометрия ----------
-const LINE_H = 44, LINE_CY = 22, LINE_PAD = 26;
-const CAP_H = 46, CAP_CY = 23, CAP_PAD = 8;
-const KN_W = 56, KN_HC = 36, KN_HL = 30;
+const LINE_H = 44, LINE_CY = 22, LINE_PAD = 30;
+const CAP_H = 48, CAP_CY = 24, CAP_PAD = 4;
+const KN_W = 56, KN_HL = 30, KN_HC = 40;
 const PRESS_SHRINK = 0.10;
-const LBL_FIT = 16;
 const GREEN = '#5BE584';
 
 // ---------- движение ----------
-const GO_ACC = 5200;
-const GO_VMIN = 480, GO_VMAX = 2100;
-const RING_W = 22, RING_Z = 0.16;
+const GO_ACC = 5200, GO_VMIN = 480, GO_VMAX = 2100;
 const DRAG_K = 520, DRAG_C = 46.4;
-const ST_DIV = 1600, ST_MAX = .18, VOL_P = .46, SKEW = 2.0, VSM = 30, DEAD = .2;
+const ST_DIV = 1800, ST_MAX = .15, VOL_P = .46, SKEW = 2.0, VSM = 30, DEAD = .2;
 const P_SOFT = 52, C_MAX = .22, W_PUSH = 5, C_SM = 22;
-const DEP = .10, LIFT = 8, F_SM = 22;
+const DEP = .08, LIFT = 8, F_SM = 22;
 const HPX = 12;
 const TIP_SPR = { k: 170, c: 24 };
 const TIP_MEMB = 0.9;
-const TIP_AUTO_CLOSE = 3000;  // ★ автозакрытие через 3 секунды ★
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -177,40 +173,11 @@ const fwp = p => W_PUSH * (1 - Math.exp(-p * .55));
 
 function cruise(c, dt) {
   const d = c.target - c.x, ad = Math.abs(d);
-  if (ad < .5 && Math.abs(c.v) < 6) { ringStart(c); return; }
+  if (ad < .5 && Math.abs(c.v) < 6) { c.x = c.target; c.v = 0; c.mode = 'idle'; return; }
   const vDes = Math.sign(d) * Math.min(c.goV, Math.sqrt(2 * GO_ACC * ad));
   const dv = vDes - c.v, am = GO_ACC * dt;
   c.v += clamp(dv, -am, am);
   c.x += c.v * dt;
-}
-// ★ покачивание: только если не крайняя позиция и была реальная скорость ★
-function ringStart(c) {
-  // для таб-бара: не запускаем ring на крайних позициях
-  if (c.centers && c.centers.length) {
-    const idx = Math.round((c.target - c.centers[0]) / (c.centers[1] - c.centers[0]));
-    if (idx === 0 || idx === c.centers.length - 1) {
-      c.x = c.target; c.v = 0; c.mode = 'idle';
-      return;
-    }
-  }
-  // только если была заметная скорость (не микро-движение)
-  if (Math.abs(c.v) < 50) {
-    c.x = c.target; c.v = 0; c.mode = 'idle';
-    return;
-  }
-  const dir = Math.sign(c.v || (c.target - c.x) || 1);
-  const amp = clamp((c.goV || 700) * 0.011, 1.4, 4.6);
-  c.x = c.target;
-  c.v = dir * amp * RING_W * 0.9;
-  c.mode = 'ring';
-}
-function ringStep(c, dt) {
-  const steps = dt > .02 ? 2 : 1, h = dt / steps;
-  for (let i = 0; i < steps; i++) {
-    const a = -RING_W * RING_W * (c.x - c.target) - 2 * RING_Z * RING_W * c.v;
-    c.v += a * h; c.x += c.v * h;
-  }
-  if (Math.abs(c.x - c.target) < .12 && Math.abs(c.v) < 1.5) { c.x = c.target; c.v = 0; c.mode = 'idle'; }
 }
 function go(c, target) {
   const d0 = Math.abs(target - c.x);
@@ -233,7 +200,8 @@ const TIPS = {
   drawDistance: 'Как далеко видны объекты. Влияет на производительность.',
   resetAll: 'Полностью стереть данные игры: кэш, сохранения, настройки и логи. Игра перезапустится.',
   recommended: 'Вернуть все настройки к рекомендуемым значениям.',
-  logs: 'Сохранить логи работы приложения в файл.'
+  logs: 'Сохранить логи работы приложения в файл.',
+  clearLogs: 'Удалить записи журнала: все, только ошибки или старше указанного срока.'
 };
 
 export const SettingsMenu = {
@@ -247,7 +215,6 @@ export const SettingsMenu = {
   _ctl: new Map(), _pages: [],
   _tip: null,
   _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, mode: 'idle', goV: 0,
-          ringT: 0, ringA: 0, ringDir: 1,
           downT: 0, downX: 0, moved: false, downIdx: 0, drag: false,
           centers: [], segW: 0, pad: 8, halfW: 0, rect: null,
           lb: [], ib: [], tabs: [],
@@ -275,14 +242,6 @@ export const SettingsMenu = {
   _buzz(ms, el) { if (this._vib) { try { navigator.vibrate(ms); } catch (e) {} return; }
     if (el?.classList) { el.classList.remove('hapt'); void el.offsetWidth; el.classList.add('hapt');
       setTimeout(() => el.classList.remove('hapt'), 120); } },
-  _hapt(c, dt) { if (!this._vib) return;
-    const sp = Math.abs(c.vS);
-    if (c.downT && sp > 24) { c.pathAcc += sp * dt;
-      if (c.pathAcc >= HPX) { c.pathAcc = 0; const n = performance.now();
-        if (n - c.lastVib > 24) { try { navigator.vibrate(Math.round(clamp(3 + c.fS * 5 + sp / 900, 3, 9))); } catch (e) {} c.lastVib = n; } } }
-    if (c.comp > .09 && !c._wv) { c._wv = true; const q = Math.round(clamp(8 + c.comp * 44, 8, 22));
-      try { navigator.vibrate([q, 12, Math.round(q * .7)]); } catch (e) {} }
-    else if (c.comp < .035) c._wv = false; },
   _force(e, c) { if (e.pointerType === 'mouse') return .5;
     if (e.pressure > .01 && e.pressure !== .5) return clamp((e.pressure - .15) / .85, 0, 1);
     const f = c?.touchF || 0; if (f > .01) return clamp(f * 1.35, 0, 1);
@@ -359,7 +318,7 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: CAP+LINE, без ring на краях, (?) автозакрытие', ['start()']);
+    L('open', 'настройки: сегментные CAP, без постоянной вибрации', ['start()']);
   },
 
   async leave() {
@@ -385,7 +344,6 @@ export const SettingsMenu = {
     if (this._vis) { document.removeEventListener('visibilitychange', this._vis); this._vis = null; }
     if (this._dT) { clearTimeout(this._dT); this._dT = null; }
     if (this._mwatch) { clearInterval(this._mwatch); this._mwatch = null; }
-    if (this._tip?.autoTimer) clearTimeout(this._tip.autoTimer);
     this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null; this._track = null; },
 
   // ---------- музыка ----------
@@ -605,6 +563,7 @@ export const SettingsMenu = {
     el.addEventListener('touchmove', rd, { passive: true });
     el.addEventListener('touchend', () => { c.touchF = 0; }, { passive: true }); },
 
+  // ---------- МОРФ-МЕНЮ ----------
   _menu({ title = '', text = '', items = [], anchor = null }) {
     if (this._dlg) return Promise.resolve(null);
     this._dlg = true; this._buzz(10);
@@ -688,6 +647,7 @@ export const SettingsMenu = {
     });
   },
 
+  // ---------- ОКНО (?) : держится до тапа вне или смахивания ----------
   _tipOpen(icon) {
     const text = icon.closest('[data-tooltip]')?.dataset.tooltip;
     if (!text) return;
@@ -715,8 +675,7 @@ export const SettingsMenu = {
     const T0 = `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
 
     const st = { icon, pn, catch: catch_, ox: 0, oy: 0, vx: 0, vy: 0, tx: 0, ty: 0,
-                 down: false, px: 0, py: 0, moved: false, T0, closing: false, anims: [], _z: false,
-                 autoTimer: null };
+                 down: false, px: 0, py: 0, moved: false, T0, closing: false, anims: [], _z: false };
     this._tip = st;
 
     pn.style.transform = T0; pn.style.opacity = '.7'; pn.style.borderRadius = '50%';
@@ -726,15 +685,11 @@ export const SettingsMenu = {
         { duration: this._rm ? 100 : 340, easing: 'cubic-bezier(.22,.9,.24,1)', fill: 'forwards' }));
       pn.querySelector('.tip-in').animate([{ opacity: 0 }, { opacity: 0, offset: .4 }, { opacity: 1 }],
         { duration: this._rm ? 100 : 340, easing: 'ease-out', fill: 'forwards' });
-      // ★ автозакрытие через 3 секунды ★
-      st.autoTimer = setTimeout(() => this._tipClose(), TIP_AUTO_CLOSE);
     });
 
     catch_.addEventListener('pointerdown', () => this._tipClose());
     pn.addEventListener('pointerdown', e => {
       if (st.closing) return;
-      // ★ отменяем автозакрытие при взаимодействии ★
-      if (st.autoTimer) { clearTimeout(st.autoTimer); st.autoTimer = null; }
       st.down = true; st.moved = false;
       st.px = e.clientX; st.py = e.clientY;
       st.tx = st.ox; st.ty = st.oy;
@@ -759,7 +714,6 @@ export const SettingsMenu = {
   _tipClose(instant) {
     const st = this._tip; if (!st || st.closing) return;
     st.closing = true; this._tip = null;
-    if (st.autoTimer) { clearTimeout(st.autoTimer); st.autoTimer = null; }
     const pn = st.pn;
     const cur = getComputedStyle(pn).transform;
     st.anims.forEach(a => { try { a.cancel(); } catch (e) {} });
@@ -793,6 +747,59 @@ export const SettingsMenu = {
     st._z = true;
   },
 
+  // ---------- ОЧИСТКА ЛОГОВ ----------
+  async _clearLogs(filter) {
+    try {
+      if (window.WLogs?.clearAsync) {
+        const n = await WLogs.clearAsync(filter === 'all' ? {} :
+          filter === 'errors' ? { errorsOnly: true } : { olderThanDays: filter === 'd7' ? 7 : 30 });
+        if (typeof n === 'number') return n;
+      }
+    } catch (e) {}
+    return this._idbClearLogs(filter);
+  },
+  _idbClearLogs(filter) {
+    return new Promise(res => {
+      try {
+        const cutoff = filter === 'd7' ? Date.now() - 7 * 864e5
+          : filter === 'd30' ? Date.now() - 30 * 864e5 : 0;
+        const rq = indexedDB.open('woland_logs');
+        rq.onerror = () => res(0);
+        rq.onblocked = () => res(0);
+        rq.onsuccess = () => {
+          const db = rq.result;
+          const names = [...db.objectStoreNames];
+          if (!names.length) { db.close(); return res(0); }
+          let removed = 0, pending = names.length;
+          const fin = () => { db.close(); res(removed); };
+          for (const name of names) {
+            let tx;
+            try { tx = db.transaction(name, 'readwrite'); } catch (e) { if (--pending === 0) fin(); continue; }
+            const st = tx.objectStore(name);
+            const cur = st.openCursor();
+            cur.onsuccess = () => {
+              const c = cur.result;
+              if (!c) return;
+              const v = c.value || {};
+              const ts = Number(v.ts ?? v.time ?? v.date ?? v.t ?? 0) || 0;
+              const lvl = String(v.level ?? v.type ?? v.lvl ?? '');
+              let del = false;
+              if (filter === 'all') del = true;
+              else if (filter === 'errors') del = /err/i.test(lvl);
+              else del = ts > 0 && ts < cutoff;
+              if (del) { removed++; try { c.delete(); } catch (e) {} }
+              c.continue();
+            };
+            cur.onerror = () => { if (--pending === 0) fin(); };
+            tx.oncomplete = () => { if (--pending === 0) fin(); };
+            tx.onerror = () => { if (--pending === 0) fin(); };
+            tx.onabort = () => { if (--pending === 0) fin(); };
+          }
+        };
+      } catch (e) { res(0); }
+    });
+  },
+
   _tap(cat) { const i = TABS.findIndex(t => t.id === cat); if (i < 0) return;
     const tb = this._tab;
     go(tb, tb.centers[i]);
@@ -823,14 +830,14 @@ export const SettingsMenu = {
         <span class="knob kl"><span class="rim"></span><span class="spec"></span><span class="ripple"></span></span>
       </div></section>`;
   },
+  // ★ CAP: сегменты как в нижней панели ★
   _capHTML(id, label, opts, cur, tip) {
     const idx = Math.max(0, opts.findIndex(o => o[0] === String(cur))), n = opts.length;
     return `<section class="card" ${tip ? `data-tooltip="${esc(TIPS[tip])}"` : ''}>
       ${this._head(label, null, null, tip)}
       <div class="cap" id="set-${esc(id)}" data-key="${esc(id)}" data-kind="cap" data-idx="${idx}" tabindex="0">
-        <span class="cap-bg"></span>
         ${opts.map(([v, t], i) => `<button type="button" class="opt hl-t ${i === idx ? 'on' : ''}" data-i="${i}" data-val="${esc(v)}"
-          style="--t:${n > 1 ? i / (n - 1) : .5}" role="radio" aria-checked="${i === idx}">${esc(t)}</button>`).join('')}
+          style="--t:${(i + .5) / n}" role="radio" aria-checked="${i === idx}">${esc(t)}</button>`).join('')}
         <span class="knob kc"><span class="rim"></span><span class="spec"></span><span class="ripple"></span></span>
       </div></section>`;
   },
@@ -848,11 +855,11 @@ export const SettingsMenu = {
       knob: el.querySelector('.knob'), fill: el.querySelector('.fill'), lb: [],
       cMin: +el.dataset.min || 0, cMax: +el.dataset.max || 150,
       idx: +el.dataset.idx || 0,
-      x: 0, v: 0, target: 0, vS: 0, mode: 'idle', goV: 0, ringT: 0, ringA: 0, ringDir: 1,
+      x: 0, v: 0, target: 0, vS: 0, mode: 'idle', goV: 0,
       f: 0, fS: 0, hold: 0, over: 0, comp: 0, side: 0,
       drag: false, grab: false, moved: false, downT: 0, downX: 0, lastOpt: -1,
-      kw: KN_W, kwV: 0, kwT: KN_W,
-      pathAcc: 0, lastVib: 0, touchF: 0, touched: false, _wv: false,
+      kw: KN_W, segW: 0,
+      pathAcc: 0, lastVib: 0, touchF: 0, touched: false,
       startV: null, changed: false, lastV: null, _set: false,
       min: 0, max: 0, pos: [], rectL: 0, measured: false,
       _css: '', _fw: -1, _f: -1, _c: -1, _w: -1, _t: -99,
@@ -864,18 +871,26 @@ export const SettingsMenu = {
         return { el: t, left: b.left - r.left, w: b.width }; }); };
     c.measure = () => { const r = el.getBoundingClientRect();
       c.rectL = r.left;
-      const pad = isCap ? CAP_PAD : LINE_PAD;
-      // ★ CAP: учитываем половину ширины шайбы, чтобы она не вылетала за границы ★
-      const halfKnob = isCap ? KN_W / 2 : 0;
-      c.min = pad + halfKnob;
-      c.max = Math.max(c.min + 10, r.width - pad - halfKnob);
-      if (n > 1) c.pos = opts.map((_, i) => c.min + (c.max - c.min) * (i / (n - 1)));
+      if (isCap) {
+        // ★ сегментная сетка: шайба = сегмент, ничего не вылезает ★
+        c.segW = (r.width - CAP_PAD * 2) / n;
+        c.pos = opts.map((_, i) => CAP_PAD + c.segW * (i + .5));
+        c.min = c.pos[0]; c.max = c.pos[n - 1];
+        c.kw = Math.max(40, c.segW - 6);
+        if (c.knob) c.knob.style.width = c.kw + 'px';
+        opts.forEach(t => { t.style.maxWidth = Math.floor(c.segW - 10) + 'px'; });
+      } else {
+        c.min = LINE_PAD; c.max = Math.max(c.min + 10, r.width - LINE_PAD);
+        c.kw = KN_W;
+        if (c.knob) c.knob.style.width = KN_W + 'px';
+      }
       if (!c.measured) {
         if (isCap) c.x = c.target = c.pos[c.idx];
         else { const v0 = +el.dataset.val || c.cMin; c.lastV = v0;
           c.x = c.target = c.min + (c.max - c.min) * ((v0 - c.cMin) / ((c.cMax - c.cMin) || 1));
           if (lab) lab.textContent = v0; }
-        c.measured = true; c.measureLb();
+        c.measured = true;
+        requestAnimationFrame(() => c.measureLb());
       }
       c._set = false; };
     c.measure(); this._tf(el, c);
@@ -887,13 +902,13 @@ export const SettingsMenu = {
       const x = e.clientX - c.rectL;
       c.touched = true; c._set = false; c.downT = performance.now(); c.downX = x; c.moved = false; c.changed = false;
       c.f = this._force(e, c); c.startV = isCap ? c.idx : c.lastV;
-      c.grab = Math.abs(x - c.x) < c.kw / 2 + 12;
+      c.grab = Math.abs(x - c.x) < c.kw / 2 + 10;
       c.mode = 'drag';
       if (c.knob) { c.knob.style.setProperty('--rx', clamp(x - c.x + c.kw / 2, 0, c.kw) + 'px');
         c.knob.classList.remove('rip'); void c.knob.offsetWidth; c.knob.classList.add('rip'); }
       this._buzz(this._vib ? Math.round(4 + c.f * 8) : 5, c.knob);
       if (!c.grab) {
-        if (isCap) { const i = clamp(Math.round((x - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
+        if (isCap) { const i = clamp(Math.round((x - CAP_PAD) / c.segW - .5), 0, n - 1);
           go(c, c.pos[i]); this._setOpt(c, i); }
         else { go(c, clamp(x, c.min, c.max)); c.over = 0; c.changed = true; this._live(c); }
       } else c.target = c.x;
@@ -909,7 +924,7 @@ export const SettingsMenu = {
       else if (x > c.max) { c.over = x - c.max; c.side = 1; c.target = c.max + fwp(fp(c.over)); }
       else { c.over = 0; c.side = 0; c.target = x; }
       if (!isCap) this._live(c);
-      else { const i = clamp(Math.round((clamp(x, c.min, c.max) - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
+      else { const i = clamp(Math.round((clamp(x, c.min, c.max) - CAP_PAD) / c.segW - .5), 0, n - 1);
         if (c.lastOpt === -1) c.lastOpt = i;
         if (i !== c.lastOpt) { c.lastOpt = i; this._buzz(4); } }
     }, { passive: true });
@@ -918,7 +933,7 @@ export const SettingsMenu = {
       c.downT = 0; c.drag = false; c.lastOpt = -1; c.f = 0; c.over = 0; c.side = 0; c._set = false;
       try { el.releasePointerCapture(e.pointerId); } catch (x) {}
       if (wasDrag) {
-        if (isCap) { const i = clamp(Math.round((clamp(c.x, c.min, c.max) - c.min) / ((c.max - c.min) / (n - 1 || 1))), 0, n - 1);
+        if (isCap) { const i = clamp(Math.round((clamp(c.x, c.min, c.max) - CAP_PAD) / c.segW - .5), 0, n - 1);
           go(c, c.pos[i]); this._setOpt(c, i); }
         else go(c, clamp(c.x, c.min, c.max));
       }
@@ -982,7 +997,6 @@ export const SettingsMenu = {
         const [nx, nv] = spr(c.x, c.v, c.target, DRAG_K, DRAG_C, dt);
         c.x = nx; c.v = nv;
       } else if (c.mode === 'go') cruise(c, dt);
-      else if (c.mode === 'ring') ringStep(c, dt);
       else c.v = 0;
 
       c.vS = sm(c.vS, c.v, dt, VSM);
@@ -992,19 +1006,9 @@ export const SettingsMenu = {
       c.hold = sm(c.hold, c.downT ? 1 : 0, dt, 13);
       c.x = clamp(c.x, c.min - W_PUSH, c.max + W_PUSH);
 
-      if (c.isCap && c.n) {
-        const fi = clamp(Math.round((clamp(c.x, c.min, c.max) - c.min) / ((c.max - c.min) / (c.n - 1 || 1))), 0, c.n - 1);
-        const dist = Math.abs((c.pos[fi] ?? c.x) - c.x);
-        const g = clamp(1 - dist / 60, 0, 1);
-        c.kwT = KN_W + Math.max(0, (c.lb[fi]?.w ?? 0) + LBL_FIT - KN_W) * g * g;
-      } else c.kwT = KN_W;
-      const [wx, wv] = spr(c.kw, c.kwV, c.kwT, 320, 36, dt);
-      c.kw = wx; c.kwV = wv;
+      this._draw(c);
 
-      this._hapt(c, dt); this._draw(c);
-
-      if (c.mode === 'idle' && !c.downT && Math.abs(c.v) < .02 && Math.abs(c.kw - c.kwT) < .2 &&
-          c.comp < .002 && c.fS < .002) {
+      if (c.mode === 'idle' && !c.downT && Math.abs(c.v) < .02 && c.comp < .002 && c.fS < .002) {
         c.comp = 0; c.fS = 0; c.hold = 0;
         this._draw(c, true); c._set = true; }
     });
@@ -1015,7 +1019,6 @@ export const SettingsMenu = {
         const [nx, nv] = spr(tb.x, tb.v, tb.target, DRAG_K, DRAG_C, dt);
         tb.x = nx; tb.v = nv;
       } else if (tb.mode === 'go') cruise(tb, dt);
-      else if (tb.mode === 'ring') ringStep(tb, dt);
       else tb.v = 0;
       tb.vS = sm(tb.vS, tb.v, dt, VSM);
       tb.fS = sm(tb.fS, tb.f, dt, F_SM);
@@ -1032,15 +1035,12 @@ export const SettingsMenu = {
     const k = c.knob; if (!k) return;
     const sp = Math.abs(c.vS), st = this._rm ? 0 : Math.min(sp / ST_DIV, ST_MAX);
     const press = 1 - PRESS_SHRINK * c.hold;
-    const fit = c.kw / KN_W;
-    let sx = fit * (1 + st) * (1 - c.comp) * press;
+    let sx = (1 + st) * (1 - c.comp) * press;
     let sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * (1 + c.comp * .7) * (1 - PRESS_SHRINK * .5 * c.hold);
     const d = c.fS * DEP; sx *= (1 - d * .2); sy *= (1 - d * .7);
     const sk = this._rm ? 0 : clamp(-c.vS / 1100, -SKEW, SKEW);
     const css = `translate3d(${c.x.toFixed(2)}px,${c.cy}px,0) translate(-50%,-50%) skewX(${sk.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
     if (force || css !== c._css) { k.style.transform = css; c._css = css; }
-    const wpx = Math.round(c.kw);
-    if (force || wpx !== c._w) { k.style.width = wpx + 'px'; c._w = wpx; }
     if (force || Math.abs(c._f - c.fS) > .02) {
       k.style.setProperty('--depth', c.fS.toFixed(3));
       k.style.setProperty('--lift', ((1 - c.fS) * LIFT).toFixed(2) + 'px'); c._f = c.fS; }
@@ -1053,7 +1053,7 @@ export const SettingsMenu = {
       const w = Math.max(0, clamp(c.x, c.min, c.max) - c.min);
       if (force || Math.abs(w - c._fw) > .6) { c.fill.style.width = w.toFixed(1) + 'px'; c._fw = w; }
     }
-    if (c.isCap) this._hlAll(c, c.x, (KN_W * sx) / 2);
+    if (c.isCap) this._hlAll(c, c.x, (c.kw * sx) / 2);
     if (!c.isCap && c.mode !== 'idle') { const v = c.valAt(c.x);
       if (v !== c.lastV) { c.lastV = v; if (c.lab) c.lab.textContent = v;
         if (c.touched) { if (v !== c.startV) c.changed = true; c.onLive?.(v); } } }
@@ -1114,9 +1114,6 @@ export const SettingsMenu = {
     if (x < a) { tb.over = a - x; tb.target = a - fwp(fp(tb.over)); }
     else if (x > b) { tb.over = x - b; tb.target = b + fwp(fp(tb.over)); }
     else { tb.over = 0; tb.target = x; }
-    if (this._vib) { tb.pathAcc += Math.abs(x - (tb._lastX ?? x)); tb._lastX = x;
-      if (tb.pathAcc > HPX * 1.4) { tb.pathAcc = 0; const n = performance.now();
-        if (n - tb.lastVib > 28) { try { navigator.vibrate(Math.round(3 + tb.f * 5)); } catch (x2) {} tb.lastVib = n; } } }
     const i = clamp(Math.round((clamp(x, a, b) - tb.pad) / tb.segW - .5), 0, TABS.length - 1);
     if (TABS[i].id !== this.currentTab) this._commit(i); },
   _tUp(e) { const tb = this._tab; if (!tb.downT) return;
@@ -1162,15 +1159,18 @@ export const SettingsMenu = {
       const t = `translate3d(${(-off * this._vw).toFixed(2)}px,0,0)`;
       if (force || t !== this._tcss) { this._track.style.transform = t; this._tcss = t; }
       const sh = Math.round(off);
-      if (sh !== this._shown) { this._shown = sh;
+      if (sh !== this._shown) {
+        this._shown = sh;
         for (let i = 0; i < this._pages.length; i++) {
           const vis = Math.abs(i - off) < 1.02;
           const vv = vis ? 'visible' : 'hidden';
           if (this._pages[i].style.visibility !== vv) this._pages[i].style.visibility = vv;
-        } }
+        }
+      }
     }
   },
 
+  // ---------- страницы ----------
   _pAudio(p) { const c = Settings.current;
     p.insertAdjacentHTML('beforeend', `<div class="hint">Режим и громкость</div>
       ${this._capHTML('audioMode', 'Режим звука', [['mono', 'Моно'], ['stereo', 'Стерео'], ['dolby', 'Dolby']], c.audioMode, 'audioMode')}
@@ -1217,19 +1217,22 @@ export const SettingsMenu = {
         this._lv.minBrightness = Settings.current.minBrightness; this._bright(); }
       TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
       L('reset-category', 'категория: ' + cat, ['Settings.resetCategory()']); }; },
+
+  // ★ последняя страница: 4 кнопки, включая «Очистить логи» ★
   _pSys(p) {
     p.insertAdjacentHTML('beforeend', `<div class="hint">Данные и обслуживание</div>
       <section class="card sys">
-        <button id="s-wipe" class="g-btn danger wide" data-tooltip="${esc(TIPS.resetAll)}"><span class="g-face">Стереть все данные игры</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
+        <button id="s-wipe" class="g-btn danger wide" data-tooltip="${esc(TIPS.resetAll)}"><span class="g-face">Стереть все данные</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
         <button id="s-rec" class="g-btn ghost wide" data-tooltip="${esc(TIPS.recommended)}"><span class="g-face">Рекомендуемые настройки</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
       </section>
       <section class="card sys">
         <button id="s-logs" class="g-btn ghost wide" data-tooltip="${esc(TIPS.logs)}"><span class="g-face">Логи</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
+        <button id="s-clearlogs" class="g-btn ghost wide" data-tooltip="${esc(TIPS.clearLogs)}"><span class="g-face">Очистить логи</span><span class="tip-icon btn-tip">?</span><span class="b-rip"></span></button>
       </section>`);
 
     p.querySelector('#s-wipe').onclick = async e => { if (this._dlg) return;
       this._snd('click');
-      const r = await this._menu({ title: 'Стереть все данные игры',
+      const r = await this._menu({ title: 'Стереть все данные',
         text: 'Кэш, сохранения, настройки и логи будут удалены. Игра перезапустится.',
         anchor: e.currentTarget, items: [
           { id: 'ok', label: 'Стереть всё', cls: 'danger', snd: 'wipe' },
@@ -1272,11 +1275,27 @@ export const SettingsMenu = {
       if (r === 'txt') await WLogs.saveAsAsync({}, 'wm.logs.all.txt');
       else if (r === 'json' && WLogs.saveJSONAsync) await WLogs.saveJSONAsync({}, 'wm.logs.all.json');
       else if (r === 'err') await WLogs.saveAsAsync({ errorsOnly: true }, 'wm.errors.all.txt'); };
+
+    p.querySelector('#s-clearlogs').onclick = async e => { if (this._dlg) return;
+      this._snd('click');
+      const r = await this._menu({ title: 'Очистить логи', text: 'Какие записи удалить?',
+        anchor: e.currentTarget, items: [
+          { id: 'all', label: 'Все записи', cls: 'danger', snd: 'wipe' },
+          { id: 'errors', label: 'Только ошибки', cls: 'ghost', snd: 'wipe' },
+          { id: 'd7', label: 'Старше 7 дней', cls: 'ghost', snd: 'wipe' },
+          { id: 'd30', label: 'Старше 30 дней', cls: 'ghost', snd: 'wipe' },
+          { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
+      if (!r || r === 'stay') return;
+      const n = await this._clearLogs(r);
+      L('logs-cleared', 'удалено записей: ' + n + ' (фильтр: ' + r + ')', ['_clearLogs(filter)']);
+      await this._menu({ title: 'Логи очищены', text: 'Удалено записей: ' + n,
+        items: [{ id: 'ok', label: 'OK', cls: 'primary', snd: 'back' }] }); };
   },
 
   markChanged() { this._dirty(); },
   async saveSettings() { Settings.save(); this._snap = Object.assign({}, Settings.current); this._dirtyNow(); },
 
+  // ==================== СТИЛИ ====================
   _css() { return `
 .settings-layout{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;
   background:#06050b;color:#fff;
@@ -1359,27 +1378,24 @@ export const SettingsMenu = {
 .tip-icon:active{transform:scale(.9);background:rgba(255,255,255,.22);}
 .tip-icon.btn-tip{position:absolute;right:14px;top:50%;transform:translateY(-50%);z-index:4;}
 
-/* ★ ЗЕЛЁНЫЙ ТЕКСТ — ПОСЛЕДНИМ, чтобы не затирался ★ */
-.hl-t{--kl:0px;--kr:0px;color:transparent;
-  -webkit-background-clip:text;background-clip:text;
-  background-image:linear-gradient(90deg,#fff 0 var(--kl),${GREEN} var(--kl) var(--kr),#fff var(--kr) 100%);}
-
-.line{position:relative;height:${LINE_H}px;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;}
+.line{position:relative;height:${LINE_H}px;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;overflow:visible;}
 .rail{position:absolute;left:${LINE_PAD}px;right:${LINE_PAD}px;top:${LINE_CY - 3}px;height:6px;border-radius:999px;z-index:0;
   background:rgba(255,255,255,.18);box-shadow:inset 0 1px 3px rgba(0,0,0,.55);}
 .fill{position:absolute;left:${LINE_PAD}px;top:${LINE_CY - 3}px;height:6px;border-radius:999px;z-index:0;
   background:linear-gradient(90deg,rgba(255,255,255,.85),#fff);
   box-shadow:0 0 16px rgba(255,255,255,.45);pointer-events:none;}
 
+/* ★ CAP: капсула делится на сегменты, как нижняя панель ★ */
 .cap{position:relative;height:${CAP_H}px;border-radius:999px;touch-action:none;
-  user-select:none;-webkit-user-select:none;outline:none;
+  user-select:none;-webkit-user-select:none;outline:none;overflow:visible;
   background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.12);
   box-shadow:inset 0 2px 7px rgba(0,0,0,.5);}
-.cap-bg{position:absolute;inset:0;border-radius:inherit;pointer-events:none;
-  background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,0) 40%);}
-.opt{position:absolute;top:50%;left:calc(${CAP_PAD}px + (100% - ${CAP_PAD * 2}px)*var(--t));transform:translate(-50%,-50%);
-  z-index:1;background-color:transparent;border:0;cursor:pointer;padding:4px 6px;
-  font-family:inherit;font-size:11px;font-weight:640;letter-spacing:-.1px;white-space:nowrap;
+.opt{position:absolute;top:50%;left:calc(${CAP_PAD}px + (100% - ${CAP_PAD * 2}px)*var(--t));
+  transform:translate(-50%,-50%);
+  z-index:1;background-color:transparent;border:0;cursor:pointer;padding:2px 4px;margin:0;
+  font-family:inherit;font-size:10.5px;font-weight:640;letter-spacing:-.05px;
+  white-space:normal;text-align:center;line-height:1.15;
+  color:rgba(255,255,255,.55);
   transition:transform .2s cubic-bezier(.22,.9,.24,1);}
 .opt:active{transform:translate(-50%,-50%) scale(.92);}
 
@@ -1413,7 +1429,7 @@ export const SettingsMenu = {
   -webkit-backdrop-filter:blur(26px) saturate(1.9);backdrop-filter:blur(26px) saturate(1.9);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 14px 40px rgba(0,0,0,.55);}
 .tab{flex:1;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
-  background:none;border:none;cursor:pointer;font-family:inherit;border-radius:999px;
+  background-color:transparent;border:0;cursor:pointer;font-family:inherit;border-radius:999px;
   transition:transform .24s cubic-bezier(.22,.9,.24,1);}
 .tab:active{transform:scale(.93);}
 .ico-w{position:relative;width:22px;height:22px;display:block;--kl:0px;--kr:0px;}
@@ -1461,6 +1477,11 @@ export const SettingsMenu = {
 .tip-pn.grab{cursor:grabbing;}
 .tip-in{font-size:12.5px;line-height:1.5;color:rgba(255,255,255,.92);
   text-shadow:0 1px 3px rgba(0,0,0,.5);}
+
+/* ★ ЗЕЛЁНЫЙ ТЕКСТ — правило ПОСЛЕДНИМ ★ */
+.hl-t{--kl:0px;--kr:0px;color:transparent;
+  -webkit-background-clip:text;background-clip:text;
+  background-image:linear-gradient(90deg,#fff 0 var(--kl),${GREEN} var(--kl) var(--kr),#fff var(--kr) 100%);}
 
 @media (prefers-reduced-motion:reduce){
   .page>*{animation:none;}

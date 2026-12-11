@@ -1,29 +1,28 @@
 // Блоки/menu.js
 // ============================================================================
-// Woland's Mansion — Главное меню. ПОЛНАЯ ВЕРСИЯ.
+// Woland's Mansion — Главное меню. ПОЛНАЯ ВЕРСИЯ (hardened).
 // ----------------------------------------------------------------------------
-// • Титул: лого собирается (blur+scale+глитч), ДО «Нажмите на экран» ввод
-//   ПОЛНОСТЬЮ игнорируется (pointerEvents='none', клики/клавиши отсекаются) —
-//   анимацию прервать нельзя. В момент готовности — ДВОЙНАЯ вибрация [45,90,45].
-// • 3D-кнопки: вибрация 9 мс на нажатие, 12 мс на выбор, press-анимация с
-//   бликом под пальцем и рябью.
-// • Переход в блок: import('./module-<id>.js'); если блока НЕТ →
-//   WError.blockLoad(...) (экран Error.js), меню НЕ перезапускается,
-//   лог module-missing. Появился блок → открывается штатно, без ошибок.
-// • Возврат из блоков (Настройки/Игра/Об игре): МЯГКОЕ появление — layout
-//   проявляется из чёрного 700 мс, кнопки въезжают каскадом (blur→0,
-//   translateY→0, scale→1) с cubic-bezier(.16,.84,.28,1).
-// • Музыка menu_theme: fadeIn через setInterval по шине music, duck на
-//   переходах, бесконечный цикл; при возврате перезапускается сама.
-// • Фон: menu_bg + вспышки menu_lightning (blend screen), виньетка.
+// • НЕПОТОПЛЯЕМОСТЬ: каждый этап старта в try/catch + логи; watchdog'и:
+//   – титул не готов за 4 c → принудительно готов (клик разблокируется);
+//   – экран не стал видимым → принудительно opacity=1;
+//   – лого не загрузилось → текстовый фолбэк.
+// • До «Нажмите на экран» ввод игнорируется полностью (анимацию не прервать);
+//   в момент готовности — двойная вибрация [45,90,45].
+// • 3D-кнопки: вибрация 9 мс (нажатие) / 12 мс (выбор), press-анимация, рябь.
+// • Блок не найден → WError.blockLoad (Error.js), меню НЕ перезапускается.
+// • Возврат из блоков: layout проявляется из чёрного 700 мс, кнопки каскадом
+//   (blur→0, translateY→0, scale→1) — плавно.
+// • Музыка menu_theme: фейд через gain шины music (base*0.2 → base за 1.2 c),
+//   без зануления шины и без setInterval-фейда (ничто не «резко уходит»).
+// • Фон: menu_bg + вспышки menu_lightning (blend screen) + виньетка.
 // ============================================================================
 
 const MUSIC = 'menu_theme';
 
 const BUTTONS = [
-  { id: 'btn-game',     label: 'Игра',        module: 'module-game',     icon: 'play' },
-  { id: 'btn-settings', label: 'Настройки',   module: 'module-settings', icon: 'gear' },
-  { id: 'btn-about',    label: 'Об игре',     module: 'module-about',    icon: 'info' }
+  { id: 'btn-game',     label: 'Игра',      module: 'module-game',     icon: 'play' },
+  { id: 'btn-settings', label: 'Настройки', module: 'module-settings', icon: 'gear' },
+  { id: 'btn-about',    label: 'Об игре',   module: 'module-about',    icon: 'info' }
 ];
 
 const ICONS = {
@@ -39,7 +38,7 @@ export const Menu = {
   container: null, isMounted: false, isTransitioning: false,
   titleReady: false, duck: 1,
   _screensEl: null, _layout: null, _cur: null, _went: false,
-  _musicSrc: null, _mRetry: false, _mRetryInt: null, _fadeInt: null,
+  _musicSrc: null, _mRetryInt: null, _lightEl: null,
   _lightInt: null, _timers: [], _rm: false, _vib: false,
 
   // ---------- утилиты ----------
@@ -47,9 +46,10 @@ export const Menu = {
   _buzzPattern(p) { if (!this._vib) return; try { navigator.vibrate(p); } catch (e) {} },
   _snd(id) { const e = window.SoundsEngine; if (!e) return;
     try { e.play(id, { type: 'effects', dolby: false, volume: 1 }); } catch (x) {} },
-  _timer(fn, ms) { const t = setTimeout(fn, ms); this._timers.push(t); return t; },
+  _timer(fn, ms) { const t = setTimeout(() => { try { fn(); } catch (e) { L('timer-fail', 'сбой таймера', ['_timer()'], e, 'warn'); } }, ms);
+    this._timers.push(t); return t; },
   _clearTimers() { this._timers.forEach(t => clearTimeout(t)); this._timers = [];
-    if (this._lightInt) { clearInterval(this._lightInt); this._lightInt = null; } },
+    if (this._lightInt) { clearTimeout(this._lightInt); this._lightInt = null; } },
   _tex(id) {
     try {
       const G = window.GameAssets || window.Assets || window.ASSETS;
@@ -64,41 +64,38 @@ export const Menu = {
     return null;
   },
 
-  // ---------- музыка ----------
-  _musicTarget() {
-    const e = window.SoundsEngine;
-    const base = e?.volumes?.music ?? 0.8;
-    return base * this.duck;
-  },
-  _applyDuck(ms = 300) {
-    const e = window.SoundsEngine; if (!e?.ctx) return;
-    const n = e.masterMusic; if (!n?.gain) { try { e.setMasterVolume('music', this._musicTarget()); } catch (x) {} return; }
+  // ---------- музыка (фейд через gain шины, без зануления) ----------
+  _musicBase() { const e = window.SoundsEngine; return e?.volumes?.music ?? 0.8; },
+  _musicTarget() { return this._musicBase() * this.duck; },
+  _gainNode() { const e = window.SoundsEngine; return e?.masterMusic?.gain ?? null; },
+  _rampBus(to, ms) {
+    const e = window.SoundsEngine, g = this._gainNode();
+    if (!e?.ctx || !g) { try { e?.setMasterVolume?.('music', to); } catch (x) {} return; }
     const t = e.ctx.currentTime;
-    try { n.gain.cancelScheduledValues(t);
-      n.gain.setValueAtTime(Math.max(1e-4, n.gain.value), t);
-      n.gain.linearRampToValueAtTime(Math.max(1e-4, this._musicTarget()), t + ms / 1000); } catch (x) {}
+    try { g.cancelScheduledValues(t);
+      g.setValueAtTime(Math.max(1e-4, g.value), t);
+      g.linearRampToValueAtTime(Math.max(1e-4, to), t + ms / 1000); } catch (x) {}
   },
   startMusic() {
     const e = window.SoundsEngine; if (!e || this._musicSrc) return;
-    if (!e.loadedBuffers?.[MUSIC]) { this._mRetry = true; this._scheduleRetry(); return; }
-    try { e.setMasterVolume('music', 0.0001); } catch (x) {}
+    if (!e.loadedBuffers?.[MUSIC]) { this._scheduleRetry(); return; }
     let src = null;
-    try { src = e.play(MUSIC, { type: 'music', loop: true, volume: 1, dolby: false }); } catch (x) {}
-    if (!src) { this._mRetry = true; this._scheduleRetry(); return; }
+    try { src = e.play(MUSIC, { type: 'music', loop: true, volume: 1, dolby: false }); } catch (x) {
+      L('music-play-fail', 'play() бросил исключение', ["SoundsEngine.play('menu_theme')"], x, 'warn'); }
+    if (!src) { this._scheduleRetry(); return; }
     this._musicSrc = src;
     try { src.loop = true; } catch (x) {}
-    // ★ fadeIn через setInterval по шине music ★
-    const target = this._musicTarget();
-    const t0 = performance.now(), DUR = 1200;
-    if (this._fadeInt) clearInterval(this._fadeInt);
-    this._fadeInt = setInterval(() => {
-      const k = clamp((performance.now() - t0) / DUR, 0, 1);
-      const s = k * k * (3 - 2 * k);
-      try { e.setMasterVolume('music', 0.0001 + (target - 0.0001) * s); } catch (x) {}
-      if (k >= 1) { clearInterval(this._fadeInt); this._fadeInt = null; }
-    }, 50);
-    L('music-start', 'музыка меню запущена, vol=' + target.toFixed(3),
-      ["SoundsEngine.play('menu_theme', ...)", 'fadeIn setInterval']);
+    // ★ плавный вход: base*0.2 → base за 1.2 c, шину НЕ зануляем ★
+    const base = this._musicTarget();
+    const g = this._gainNode();
+    if (g && e.ctx) {
+      const t = e.ctx.currentTime;
+      try { g.cancelScheduledValues(t);
+        g.setValueAtTime(Math.max(1e-4, base * 0.2), t);
+        g.linearRampToValueAtTime(base, t + 1.2); } catch (x) {}
+    }
+    L('music-start', 'музыка меню запущена, vol=' + base.toFixed(3),
+      ["SoundsEngine.play('menu_theme', ...)", 'gain ramp 0.2→1.0 за 1.2с']);
   },
   _scheduleRetry() {
     if (this._mRetryInt) return;
@@ -106,23 +103,19 @@ export const Menu = {
     this._mRetryInt = setInterval(() => {
       tries++;
       const e = window.SoundsEngine;
-      if (e?.loadedBuffers?.[MUSIC]) { clearInterval(this._mRetryInt); this._mRetryInt = null; this._mRetry = false; this.startMusic(); }
-      else if (tries > 60) { clearInterval(this._mRetryInt); this._mRetryInt = null; }
+      if (e?.loadedBuffers?.[MUSIC]) { clearInterval(this._mRetryInt); this._mRetryInt = null; this.startMusic(); }
+      else if (tries > 60) { clearInterval(this._mRetryInt); this._mRetryInt = null;
+        L('music-missing', 'буфер menu_theme так и не появился', ['_scheduleRetry()'], null, 'warn'); }
     }, 250);
   },
   _ensureMusic() { if (!this._musicSrc) this.startMusic(); },
+  _applyDuck(ms = 300) { this._rampBus(this._musicTarget(), ms); },
   stopMusic(fade = 400) {
     const e = window.SoundsEngine; const s = this._musicSrc; this._musicSrc = null;
-    if (this._fadeInt) { clearInterval(this._fadeInt); this._fadeInt = null; }
     if (!e || !s) return;
-    const n = e.masterMusic;
-    if (n?.gain && e.ctx) {
-      const t = e.ctx.currentTime;
-      try { n.gain.cancelScheduledValues(t);
-        n.gain.setValueAtTime(Math.max(1e-4, n.gain.value), t);
-        n.gain.linearRampToValueAtTime(0.0001, t + fade / 1000); } catch (x) {}
-    }
-    setTimeout(() => { try { e.stop(s); } catch (x) {} }, fade + 30);
+    this._rampBus(0.0001, fade);
+    setTimeout(() => { try { e.stop(s); } catch (x) {}
+      try { this._rampBus(this._musicBase(), 60); } catch (x) {} }, fade + 30);
   },
 
   // ---------- каркас ----------
@@ -146,19 +139,20 @@ export const Menu = {
     const lu = this._tex('menu_lightning');
     if (lu) { this._lightEl.style.backgroundImage = `url("${lu}")`; this._startLightning(); }
     this.isMounted = true;
+    L('shell-ok', 'каркас меню собран', ['container.innerHTML = ...', 'this.isMounted = true']);
   },
   _startLightning() {
     if (!this._lightEl) return;
     const flash = () => {
+      if (!this._lightEl?.isConnected) return;
       const el = this._lightEl;
       el.style.transition = 'none'; el.style.opacity = '0';
       requestAnimationFrame(() => {
         el.style.transition = 'opacity .09s ease-out';
         el.style.opacity = String(0.25 + Math.random() * 0.35);
-        setTimeout(() => { el.style.transition = 'opacity .9s ease-in'; el.style.opacity = '0'; }, 90);
+        this._timer(() => { el.style.transition = 'opacity .9s ease-in'; el.style.opacity = '0'; }, 90);
       });
       this._lightInt = setTimeout(flash, 3500 + Math.random() * 6000);
-      this._timers.push(this._lightInt);
     };
     this._timer(flash, 1800);
   },
@@ -170,7 +164,11 @@ export const Menu = {
     const el = name === 'title' ? this._buildTitle() : this._buildMain();
     this._screensEl.appendChild(el);
     this._cur = el;
-    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      el.classList.add('in');
+      // ★ watchdog видимости: если transition не сработал — форсим ★
+      this._timer(() => { if (el.isConnected && getComputedStyle(el).opacity < '0.9') el.style.opacity = '1'; }, 450);
+    }));
     L('render-screen', 'экран: ' + name, ['renderScreen(screenName)', 'hideOld().then(renderNew)']);
     return el;
   },
@@ -188,10 +186,19 @@ export const Menu = {
     d.style.pointerEvents = 'none';                 // ★ до готовности ввод мёртв ★
     const logo = this._tex('menu_logo');
     d.innerHTML = `
-      ${logo ? `<img class="t-logo" src="${logo}" alt="" draggable="false">` : `<div class="t-logo-fallback">Woland's Mansion</div>`}
+      ${logo ? `<img class="t-logo" src="${logo}" alt="" draggable="false">` : ''}
+      <div class="t-logo-fallback" ${logo ? 'style="display:none"' : ''}>Woland's Mansion</div>
       <div class="press-text" id="press-text">Нажмите на экран</div>`;
+    const img = d.querySelector('.t-logo');
+    if (img) img.addEventListener('error', () => {
+      img.remove();
+      const fb = d.querySelector('.t-logo-fallback');
+      if (fb) fb.style.display = '';
+      L('logo-fail', 'menu_logo не загрузился → текстовый фолбэк', ['img.onerror']);
+    });
     d.addEventListener('pointerdown', e => this._onTitle(e));
     d.addEventListener('click', e => this._onTitle(e));
+    d.addEventListener('keydown', e => this._onTitle(e));
     return d;
   },
   _onTitle(e) {
@@ -201,8 +208,15 @@ export const Menu = {
     this.goToMenu();
   },
   _titleTimeline() {
-    const readyAt = this._rm ? 400 : 2600;
+    const readyAt = this._rm ? 400 : 2400;
     this._timer(() => this._markTitleReady(), readyAt);
+    // ★ watchdog: если что-то убило таймлайн — титул всё равно разблокируется ★
+    this._timer(() => {
+      if (!this.titleReady) {
+        L('title-watchdog', 'титул не готов за 4 c → форсим готовность', ['_markTitleReady()'], null, 'warn');
+        this._markTitleReady();
+      }
+    }, 4000);
   },
   _markTitleReady() {
     if (this.titleReady) return;
@@ -281,6 +295,7 @@ export const Menu = {
       // ★ блока нет → честная ошибка Error.js; меню НЕ перезапускаем ★
       L('module-missing', 'блок не найден: ' + info.module, [`import('./${name}')`], err, 'error');
       this.isTransitioning = false;
+      this.duck = 1; this._applyDuck(300);
       if (window.WError?.blockLoad) WError.blockLoad(name, err);
       else if (window.WError?.runtime) WError.runtime('missing module: ' + info.module, err);
       return;
@@ -289,6 +304,7 @@ export const Menu = {
     if (typeof Start !== 'function') {
       L('module-missing', 'блок не дал Start: ' + info.module, ['mod.Start(...)'], null, 'error');
       this.isTransitioning = false;
+      this.duck = 1; this._applyDuck(300);
       if (window.WError?.blockLoad) WError.blockLoad(name, new Error('no Start export in ' + name));
       return;
     }
@@ -302,24 +318,25 @@ export const Menu = {
     }
   },
 
-  // ---------- старт ----------
+  // ---------- старт (непотопляемый) ----------
   async start(mode = 'title') {
+    const box = document.getElementById('game-container');
+    if (!box) throw new Error('game-container not found');
+    this.container = box;
+    this._rm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this._vib = !!navigator.vibrate;
+    this._went = false; this.titleReady = false; this.isTransitioning = false; this.duck = 1;
+    try { window.SoundsEngine?.init?.(); } catch (e) {}
+
+    try { this._shell(); }
+    catch (err) { L('shell-fail', 'каркас не собрался', ['_shell()'], err, 'error'); throw err; }
+
+    L('start', 'меню отрисовано, mode=' + mode, ['container.innerHTML = ...', 'this.isMounted = true']);
+
     try {
-      const box = document.getElementById('game-container');
-      if (!box) throw new Error('game-container not found');
-      this.container = box;
-      this._rm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      this._vib = !!navigator.vibrate;
-      this._went = false; this.titleReady = false; this.isTransitioning = false; this.duck = 1;
-      window.SoundsEngine?.init?.();
-
-      this._shell();
-      L('start', 'меню отрисовано, mode=' + mode, ['container.innerHTML = ...', 'this.isMounted = true']);
-
       if (mode === 'title') {
         await this.renderScreen('title');
         this._titleTimeline();
-        this._ensureMusic();
       } else {
         // ★ МЯГКОЕ появление после возврата из блоков ★
         this._layout.style.opacity = '0';
@@ -328,13 +345,22 @@ export const Menu = {
           this._layout.style.transition = 'opacity .7s cubic-bezier(.22,.9,.24,1)';
           this._layout.style.opacity = '1';
         }));
-        this._ensureMusic();
       }
     } catch (err) {
-      L('start-fatal', 'КРИТИЧЕСКАЯ ошибка меню', ['Menu.start()'], err, 'error');
-      if (window.WError?.runtime) WError.runtime('menu start failed', err);
-      throw err;
+      L('screen-fail', 'экран не построился → аварийный главный экран', ['renderScreen()'], err, 'error');
+      try {
+        this._screensEl.innerHTML = '';
+        const em = this._buildMain();
+        this._screensEl.appendChild(em);
+        this._cur = em;
+        em.classList.add('in'); em.style.opacity = '1';
+        this.titleReady = true;
+      } catch (e2) {}
     }
+
+    // ★ музыка поднимается ПОСЛЕ экранов и никогда не роняет старт ★
+    try { this._ensureMusic(); }
+    catch (err) { L('music-fail', 'ошибка запуска музыки', ['_ensureMusic()'], err, 'warn'); }
   }
 };
 
@@ -362,12 +388,12 @@ Menu._css = function () { return `
 .screen.title{gap:0;}
 .t-logo{max-width:min(72%,640px);max-height:44%;object-fit:contain;pointer-events:none;
   filter:drop-shadow(0 18px 50px rgba(0,0,0,.8));
-  animation:logoIn 1.7s cubic-bezier(.22,.9,.24,1) both, logoGlitch .5s 1.7s both;}
+  animation:logoIn 1.6s cubic-bezier(.22,.9,.24,1) both, logoGlitch .5s 1.6s both;}
 .t-logo-fallback{font-size:clamp(28px,7vw,54px);font-weight:800;letter-spacing:.02em;
   text-shadow:0 6px 40px rgba(120,60,200,.5);
-  animation:logoIn 1.7s cubic-bezier(.22,.9,.24,1) both;}
-@keyframes logoIn{from{opacity:0;transform:scale(1.16);filter:blur(16px) drop-shadow(0 18px 50px rgba(0,0,0,.8));}
-  to{opacity:1;transform:scale(1);filter:blur(0) drop-shadow(0 18px 50px rgba(0,0,0,.8));}}
+  animation:logoIn 1.6s cubic-bezier(.22,.9,.24,1) both;}
+@keyframes logoIn{from{opacity:0;transform:scale(1.16);filter:blur(16px);}
+  to{opacity:1;transform:scale(1);filter:blur(0);}}
 @keyframes logoGlitch{0%{transform:translate(0,0) skewX(0)}18%{transform:translate(-3px,1px) skewX(-2deg);opacity:.75}
   34%{transform:translate(3px,-1px) skewX(2deg);opacity:.95}52%{transform:translate(-2px,0) skewX(0);opacity:.8}
   100%{transform:translate(0,0) skewX(0);opacity:1}}
@@ -387,7 +413,6 @@ Menu._css = function () { return `
 @keyframes headIn{from{opacity:0;transform:translateY(-14px);filter:blur(6px);}to{opacity:1;transform:none;filter:blur(0);}}
 .m-buttons{display:flex;flex-direction:column;gap:14px;width:min(78%,430px);}
 
-/* ★ 3D-кнопки + плавный каскад появления (в т.ч. после возврата из блоков) ★ */
 .m-btn{position:relative;height:58px;border:none;border-radius:20px;cursor:pointer;
   font-family:inherit;color:#fff;overflow:hidden;--gx:50%;--gy:50%;
   background:linear-gradient(168deg,rgba(255,255,255,.16),rgba(255,255,255,.05) 46%,rgba(255,255,255,.09));

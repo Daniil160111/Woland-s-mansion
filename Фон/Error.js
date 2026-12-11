@@ -1,307 +1,183 @@
-// Фон/error.js
+// Фон/Error.js
 // ============================================================================
-// ПЕРЕХВАТЧИК ОШИБОК Woland's Mansion
+// Woland's Mansion — Экран ошибки. СТИЛЬ NINTENDO GAMECUBE (1:1).
 // ----------------------------------------------------------------------------
-// Работает в фоне постоянно (запускается сразу после logs.js).
-// Типы ошибок:
-//   block-load    — ошибка загрузки блока (динамический import)
-//   critical-hang — критическая ошибка, зависающая систему
-//   critical-vuln — критическая ошибка с уязвимостью
-//   runtime       — обычные runtime-ошибки / unhandledrejection
-//   shader        — ошибка компиляции/рендера шейдера
-//   display       — ошибка дисплея/рендера
-// Экран ошибки: стиль Nintendo GameCube (затемнённый фон, красно-фиолетовая панель,
-// 3D-куб логотип, название WOLAND'S MANSION), кнопки «Скачать логи» и «Перезапуск».
-// На каждое действие — свой лог через window.WLogs.
-// Публичный API: window.WError
+// • Блок ПОЛНОСТЬЮ САМОСТОЯТЕЛЬНЫЙ: нет импортов; свой <style> инжектится
+//   один раз; опционально читает window.WLogs / window.GameAssets.
+// • Вид по референсу GameCube:
+//    – чёрный фон во весь экран;
+//    – КАРТИНКА НАЗВАНИЯ ИГРЫ вместо куба: за панелью, вылезает сверху
+//      (~42% высоты скрыто под панелью, как логотип GameCube);
+//    – надпись «Woland's Mansion» УБРАНА (картинка названия уже есть);
+//    – куб УБРАН;
+//    – панель: градиент красный→пурпурный, полупрозрачная (логотип слегка
+//      просвечивает, как в референсе), тонкая светлая рамка, 60% ширины
+//      экрана, не касается краёв (padding 4vh/4vw + max-height 66vh);
+//    – текст белый, жирный, по центру: «Произошла ошибка.» + детали +
+//      «Проверьте подключение и попробуйте перезапустить игру.»;
+//    – кнопки «Скачать логи» / «Перезапуск» — ПОД панелью (на месте
+//      слов-логотипа GameCube).
+// • API (совместим со всеми вызовами): WError.blockLoad(name, err),
+//   WError.runtime(msg, err), WError.network(url, err), WError.show(opts),
+//   WError.hide(), WError.init().
 // ============================================================================
-(function () {
-  'use strict';
 
-  const STYLE_ID = 'werror-style';
+const LOGO_FALLBACK = './Текстуры/Меню/Название.jpg';
 
-  // ---------------------------------------------------------------- экранирование
-  function esc(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  // ---------------------------------------------------------------- стили
-  function injectStyle() {
-    if (document.getElementById(STYLE_ID)) return;
-    const s = document.createElement('style');
-    s.id = STYLE_ID;
-    s.textContent = `
-#werror-overlay {
-  position: fixed; inset: 0; z-index: 2147483647;
-  display: none; align-items: center; justify-content: center;
-  background: rgba(0,0,0,.5);
-  font-family: 'WolandFont', 'Courier New', monospace;
-  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
-}
-#werror-overlay.show { display: flex; }
-
-.werror-cube {
-  width: 120px; height: 120px; margin-bottom: -30px;
-  position: relative; z-index: 2;
-  filter: drop-shadow(0 8px 24px rgba(80,120,255,.6));
-  animation: cube-float 3s ease-in-out infinite alternate;
-}
-@keyframes cube-float { 0%{transform:translateY(0)} 100%{transform:translateY(-6px)} }
-.werror-cube svg { width: 100%; height: 100%; }
-
-.werror-panel {
-  position: relative; z-index: 1;
-  width: min(92vw, 560px); padding: 28px 24px 24px; border-radius: 6px;
-  background: linear-gradient(135deg, #d4002a 0%, #b8004a 45%, #7a00aa 100%);
-  border: 3px solid rgba(255,255,255,.85);
-  box-shadow: 0 0 0 2px rgba(0,0,0,.4), 0 20px 60px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.3);
-  text-align: center; color: #fff;
-}
-
-.werror-title {
-  font-size: clamp(22px, 5vw, 34px); font-weight: 900;
-  letter-spacing: 3px; line-height: 1.05; text-transform: uppercase;
-  text-shadow: 0 2px 0 rgba(0,0,0,.35), 0 0 18px rgba(255,255,255,.25);
-  margin-bottom: 14px;
-}
-.werror-title .wm-line1 { display: block; font-size: .62em; letter-spacing: 6px; opacity: .92; }
-.werror-title .wm-line2 { display: block; }
-
-.werror-type {
-  display: inline-block; font-size: 11px; letter-spacing: 2px; text-transform: uppercase;
-  padding: 3px 10px; border-radius: 3px; margin-bottom: 12px;
-  background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.35);
-}
-
-.werror-msg {
-  font-size: clamp(13px, 2.6vw, 16px); line-height: 1.5;
-  background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.18);
-  border-radius: 4px; padding: 12px 14px; margin-bottom: 8px;
-  max-height: 30vh; overflow-y: auto; text-align: left;
-  word-break: break-word; white-space: pre-wrap;
-  scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.4) transparent;
-}
-.werror-msg::-webkit-scrollbar { width: 6px; }
-.werror-msg::-webkit-scrollbar-thumb { background: rgba(255,255,255,.4); border-radius: 3px; }
-
-.werror-hint {
-  font-size: 11px; opacity: .8; margin-bottom: 16px; letter-spacing: .5px;
-}
-
-.werror-buttons { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-.werror-btn {
-  font-family: inherit; font-size: 14px; font-weight: 700; letter-spacing: 1px;
-  padding: 11px 22px; border-radius: 4px; cursor: pointer;
-  border: 2px solid rgba(255,255,255,.85); text-transform: uppercase;
-  transition: transform .12s ease, background .12s ease, filter .12s ease;
-}
-.werror-btn:active { transform: scale(.95); }
-.werror-btn.logs { background: rgba(255,255,255,.16); color: #fff; }
-.werror-btn.logs:hover { background: rgba(255,255,255,.28); }
-.werror-btn.restart { background: #fff; color: #b8002a; }
-.werror-btn.restart:hover { filter: brightness(.92); }
+const CSS = `
+.werr-root{position:fixed;inset:0;z-index:99999;background:#000;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:4vh 4vw;box-sizing:border-box;
+  font-family:-apple-system,'SF Pro Display','Segoe UI',system-ui,'WolandFont',sans-serif;
+  -webkit-font-smoothing:antialiased;}
+.werr-logo{position:relative;z-index:1;width:min(46%,420px);height:auto;
+  user-select:none;pointer-events:none;margin-bottom:-30px;
+  filter:drop-shadow(0 0 26px rgba(140,90,230,.55)) drop-shadow(0 6px 30px rgba(0,0,0,.8));}
+.werr-panel{position:relative;z-index:2;width:60%;max-width:860px;max-height:66vh;
+  overflow:auto;box-sizing:border-box;text-align:center;color:#fff;
+  background:linear-gradient(115deg,rgba(232,0,16,.90),rgba(206,0,104,.88) 48%,rgba(176,0,206,.90));
+  -webkit-backdrop-filter:blur(3px) saturate(1.25);backdrop-filter:blur(3px) saturate(1.25);
+  border:3px solid #d9c9f2;border-radius:6px;
+  box-shadow:0 0 0 1px rgba(0,0,0,.65),0 22px 70px rgba(0,0,0,.75),inset 0 1px 0 rgba(255,255,255,.25);
+  padding:clamp(14px,3.4vh,30px) clamp(16px,3vw,40px);
+  display:flex;flex-direction:column;align-items:center;gap:clamp(8px,1.8vh,16px);}
+.werr-panel::-webkit-scrollbar{width:6px;}
+.werr-panel::-webkit-scrollbar-thumb{background:rgba(255,255,255,.35);border-radius:3px;}
+.werr-l1{font-size:clamp(17px,3.6vh,30px);font-weight:800;letter-spacing:1px;
+  text-shadow:0 2px 8px rgba(80,0,40,.45);}
+.werr-l2{font-size:clamp(12px,2.5vh,20px);font-weight:700;letter-spacing:.4px;
+  line-height:1.45;word-break:break-word;max-width:100%;
+  text-shadow:0 2px 6px rgba(80,0,40,.4);}
+.werr-hint{font-size:clamp(11px,2.2vh,18px);font-weight:700;letter-spacing:.6px;
+  opacity:.95;text-shadow:0 2px 6px rgba(80,0,40,.4);}
+.werr-actions{position:relative;z-index:3;display:flex;gap:clamp(10px,2vw,22px);
+  margin-top:clamp(12px,3vh,26px);flex-wrap:wrap;justify-content:center;}
+.werr-btn{cursor:pointer;font-family:inherit;font-weight:800;letter-spacing:2px;
+  text-transform:uppercase;font-size:clamp(11px,2.2vh,17px);
+  padding:clamp(8px,1.8vh,14px) clamp(18px,3vw,36px);border-radius:6px;
+  transition:transform .18s cubic-bezier(.22,.9,.24,1),filter .18s ease,box-shadow .18s ease;}
+.werr-btn:active{transform:scale(.94);filter:brightness(1.15);}
+.werr-btn:disabled{opacity:.5;cursor:default;}
+.werr-btn--logs{background:linear-gradient(180deg,#e0409a,#b3146f);
+  border:2px solid #ffd7ec;color:#fff;
+  box-shadow:0 8px 26px rgba(224,64,154,.35),inset 0 1px 0 rgba(255,255,255,.4);}
+.werr-btn--restart{background:#fff;border:2px solid #fff;color:#d40048;
+  box-shadow:0 8px 26px rgba(255,255,255,.22),inset 0 -2px 0 rgba(0,0,0,.12);}
+@media (max-width:560px){.werr-panel{width:80%;}.werr-logo{width:62%;}}
+@media (prefers-reduced-motion:reduce){.werr-btn{transition:none;}}
 `;
-    document.head.appendChild(s);
-  }
 
-  // ---------------------------------------------------------------- DOM экрана
-  let overlay = null;
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const errMessage = e => {
+  if (!e) return '';
+  const m = (e && (e.message || e.reason || e)) || '';
+  return String(m).trim();
+};
+const mk = html => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 
-  function buildOverlay() {
-    if (overlay) return overlay;
-    injectStyle();
-    overlay = document.createElement('div');
-    overlay.id = 'werror-overlay';
-    overlay.innerHTML = `
-<div style="display:flex;flex-direction:column;align-items:center">
-  <div class="werror-cube">
-    <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-      <polygon points="50,6 92,30 50,54 8,30" fill="#9db4ff" stroke="#5a78e0" stroke-width="2"/>
-      <polygon points="8,30 50,54 50,94 8,70" fill="#5a78e0" stroke="#3a52b0" stroke-width="2"/>
-      <polygon points="92,30 50,54 50,94 92,70" fill="#7a96f0" stroke="#3a52b0" stroke-width="2"/>
-      <polygon points="50,18 78,34 50,50 22,34" fill="#cdd9ff" opacity=".7"/>
-    </svg>
-  </div>
-  <div class="werror-panel">
-    <div class="werror-title"><span class="wm-line1">Woland's</span><span class="wm-line2">Mansion</span></div>
-    <div class="werror-type" id="we-type">ERROR</div>
-    <div class="werror-msg" id="we-msg">An error has occurred.</div>
-    <div class="werror-hint">Проверьте подключение и попробуйте перезапустить игру.</div>
-    <div class="werror-buttons">
-      <button type="button" class="werror-btn logs" id="we-dl">Скачать логи</button>
-      <button type="button" class="werror-btn restart" id="we-rs">Перезапуск</button>
-    </div>
-  </div>
-</div>`;
-    document.body.appendChild(overlay);
+let root = null;
+let styleInjected = false;
 
-    overlay.querySelector('#we-rs').addEventListener('click', () => {
-      try {
-        if (window.WLogs) WLogs.info('error', 'restart', 'пользователь нажал «Перезапуск»',
-          ["$('#we-rs').click", 'location.reload()']);
-      } catch (e) {}
-      location.reload();
-    });
+function ensureStyle() {
+  if (styleInjected || document.getElementById('werr-style')) { styleInjected = true; return; }
+  document.head.appendChild(mk(`<style id="werr-style">${CSS}</style>`));
+  styleInjected = true;
+}
 
-    overlay.querySelector('#we-dl').addEventListener('click', () => {
-      try {
-        if (window.WLogs) {
-          WLogs.info('error', 'download-logs', 'пользователь нажал «Скачать логи»',
-            ["$('#we-dl').click", "WLogs.saveAs({}, 'wm.errors.txt')"]);
-          WLogs.saveAs({}, 'wm.errors.txt');
-        }
-      } catch (e) {}
-    });
+function hide() {
+  if (root) { root.remove(); root = null; }
+}
 
-    return overlay;
-  }
+function show(opts = {}) {
+  const {
+    lines = [],
+    hint = 'Проверьте подключение и попробуйте перезапустить игру.',
+    logMsg = '',
+    logErr = null
+  } = opts;
 
-  // ---------------------------------------------------------------- типы и показ
-  const TYPE_LABELS = {
-    'block-load':    'BLOCK LOAD ERROR',
-    'critical-hang': 'CRITICAL · SYSTEM HANG',
-    'critical-vuln': 'CRITICAL · VULNERABILITY',
-    'runtime':       'RUNTIME ERROR',
-    'shader':        'SHADER ERROR',
-    'display':       'DISPLAY ERROR'
+  ensureStyle();
+  hide();
+
+  const logoUrl = (window.GameAssets && window.GameAssets.menu_logo) || LOGO_FALLBACK;
+
+  root = mk(`
+    <div class="werr-root" role="alertdialog" aria-modal="true" aria-label="Ошибка">
+      <img class="werr-logo" src="${esc(logoUrl)}" alt="" draggable="false">
+      <div class="werr-panel">
+        <div class="werr-l1">Произошла ошибка.</div>
+        ${lines.filter(Boolean).map(l => `<div class="werr-l2">${esc(l)}</div>`).join('')}
+        <div class="werr-hint">${esc(hint)}</div>
+      </div>
+      <div class="werr-actions">
+        <button class="werr-btn werr-btn--logs" type="button">Скачать логи</button>
+        <button class="werr-btn werr-btn--restart" type="button">Перезапуск</button>
+      </div>
+    </div>`);
+
+  document.body.appendChild(root);
+
+  // ★ картинка названия: прячем нижнюю часть ПОД панель (вылезает сверху) ★
+  const img = root.querySelector('.werr-logo');
+  const place = () => {
+    const h = img.getBoundingClientRect().height;
+    if (h > 4) img.style.marginBottom = '-' + Math.round(h * 0.42) + 'px';
   };
+  if (img.complete && img.naturalWidth) place();
+  else img.onload = place;
+  img.onerror = () => { img.style.display = 'none'; };   // нет картинки — просто панель
 
-  function show(type, title, message, err) {
+  const logsBtn = root.querySelector('.werr-btn--logs');
+  logsBtn.onclick = async () => {
     try {
-      const ov = buildOverlay();
-      const typeEl = ov.querySelector('#we-type');
-      const msgEl = ov.querySelector('#we-msg');
-
-      typeEl.textContent = TYPE_LABELS[type] || 'ERROR';
-
-      let text = '';
-      if (title) text += title + '\n\n';
-      text += (message || 'An error has occurred.');
-      if (err) {
-        const detail = err.stack || err.message || String(err);
-        text += '\n\n— details —\n' + detail;
-      }
-      msgEl.textContent = text;
-
-      ov.classList.add('show');
-    } catch (e) {
-      // сам экран ошибки не должен падать
-      try { console.error('[WError] show() failed:', e); } catch (x) {}
-    }
-  }
-
-  // ---------------------------------------------------------------- лог-хелпер
-  function rec(action, message, code, err, level) {
-    try {
-      if (!window.WLogs) return;
-      const fn = level === 'warn' ? WLogs.warn : WLogs.error;
-      fn.call(WLogs, 'error', action, message, code, err);
-    } catch (x) {}
-  }
-
-  // ---------------------------------------------------------------- публичный API
-  window.WError = {
-
-    blockLoad: function (moduleName, err) {
-      const msg = 'Не удалось загрузить блок: ' + (moduleName || '?');
-      rec('block-load', msg, ["WError.blockLoad('" + moduleName + "')"], err, 'error');
-      show('block-load', msg, err && (err.message || String(err)), err);
-    },
-
-    criticalHang: function (message, err) {
-      rec('critical-hang', message || 'система зависла', ['WError.criticalHang(message)'], err, 'error');
-      show('critical-hang', 'Критическая ошибка', message || 'Система перестала отвечать.', err);
-    },
-
-    criticalVuln: function (message, err) {
-      rec('critical-vuln', message || 'обнаружена уязвимость', ['WError.criticalVuln(message)'], err, 'error');
-      show('critical-vuln', 'Критическая уязвимость', message || 'Обнаружена потенциальная уязвимость.', err);
-    },
-
-    critical: function (title, message, err) {
-      rec('critical-hang', (title ? title + ': ' : '') + (message || ''), ['WError.critical(title, message)'], err, 'error');
-      show('critical-hang', title || 'Критическая ошибка', message || '', err);
-    },
-
-    runtime: function (message, err) {
-      rec('runtime', message || 'runtime error', ['WError.runtime(message)'], err, 'error');
-      show('runtime', null, message || 'Произошла ошибка.', err);
-    },
-
-    shader: function (message, err) {
-      rec('shader', message || 'ошибка шейдера', ['WError.shader(message)'], err, 'error');
-      show('shader', 'Ошибка шейдера', message || '', err);
-    },
-
-    display: function (message, err) {
-      rec('display', message || 'ошибка дисплея', ['WError.display(message)'], err, 'error');
-      show('display', 'Ошибка дисплея', message || '', err);
-    },
-
-    show: show
-  };
-
-  // ---------------------------------------------------------------- ранний перехват (фон, постоянно)
-  function hookGlobalErrors() {
-    window.addEventListener('error', function (ev) {
-      try {
-        if (window.WLogs) {
-          WLogs.error('webview', 'error', ev.message || 'runtime error',
-            [(ev.filename || '?') + ':' + (ev.lineno || 0) + ':' + (ev.colno || 0)],
-            ev.error);
-        }
-      } catch (e) {}
-      // показываем экран только для фатальных (Error instance)
-      if (ev.error && ev.error instanceof Error) {
-        show('runtime', null, ev.message || 'Произошла ошибка.', ev.error);
-      }
-    }, true);
-
-    window.addEventListener('unhandledrejection', function (ev) {
-      try {
-        const reason = ev.reason;
-        if (window.WLogs) {
-          WLogs.error('webview', 'unhandledrejection',
-            (reason && (reason.message || String(reason))) || 'unhandled promise rejection',
-            [], reason instanceof Error ? reason : null);
-        }
-      } catch (e) {}
-      const reason = ev.reason;
-      if (reason instanceof Error) {
-        show('runtime', null, reason.message || 'Promise rejection.', reason);
-      }
-    });
-
-    window.addEventListener('rejectionhandled', function (ev) {
-      try {
-        if (window.WLogs) {
-          WLogs.warn('webview', 'rejectionhandled', 'promise rejection обработан позже (возможно, ложная тревога)',
-            ['window.rejectionhandled']);
-        }
-      } catch (e) {}
-    });
-  }
-
-  // ---------------------------------------------------------------- старт
-  function start() {
-    injectStyle();
-    hookGlobalErrors();
-    try {
-      if (window.WLogs) {
-        WLogs.info('error', 'init', 'перехватчик ошибок запущен (window.onerror, unhandledrejection, rejectionhandled)',
-          ['injectStyle()', 'hookGlobalErrors()']);
+      if (window.WLogs?.saveAsAsync) { await window.WLogs.saveAsAsync({}, 'wm.errors.txt'); return; }
+      if (window.WLogs?.queryAsync) {
+        const rows = await window.WLogs.queryAsync({});
+        const txt = rows.map(r => `[${r.ts || r.time || ''}][${r.block || ''}][${r.level || ''}] ${r.msg || r.message || ''}`).join('\n');
+        const blob = new Blob([txt], { type: 'text/plain' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'wm.errors.txt';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        return;
       }
     } catch (e) {}
-  }
+    logsBtn.textContent = 'Логи недоступны';
+    logsBtn.disabled = true;
+  };
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start);
-  } else {
-    start();
+  root.querySelector('.werr-btn--restart').onclick = () => { location.reload(); };
+
+  try { window.WLogs?.error?.('error-ui', logMsg || 'показан экран ошибки', ['WError.show()'], logErr); } catch (e) {}
+}
+
+export const WError = {
+  init() { ensureStyle(); },
+  show,
+  hide,
+  blockLoad(name, err) {
+    show({
+      lines: ['Не удалось загрузить блок: ' + name, errMessage(err)],
+      logMsg: 'блок не загрузился: ' + name,
+      logErr: err
+    });
+  },
+  runtime(msg, err) {
+    show({
+      lines: [msg, errMessage(err)],
+      logMsg: 'runtime: ' + msg,
+      logErr: err
+    });
+  },
+  network(url, err) {
+    show({
+      lines: ['Сеть: не удалось загрузить ' + url, errMessage(err)],
+      hint: 'Проверьте подключение к сети и попробуйте перезапустить игру.',
+      logMsg: 'network: ' + url,
+      logErr: err
+    });
   }
-})();
+};
+
+window.WError = WError;

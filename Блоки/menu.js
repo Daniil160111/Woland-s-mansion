@@ -1,37 +1,18 @@
 // Блоки/menu.js
 // ============================================================================
-// Woland's Mansion — Главное меню. iOS-стекло + 3D-туман.
+// Woland's Mansion — Главное меню. iOS-стекло + 3D-туман. ФИНАЛ (fix error UI).
 // ----------------------------------------------------------------------------
-// ИСПРАВЛЕНО (относительно присланного варианта):
-//  • Титул нельзя прервать до появления «Нажмите на экран» (pointer-events=none
-//    на title-screen до готовности; флаг _titleReady). В момент готовности —
-//    ДВОЙНАЯ вибрация [45, 90, 45] («разблокировка сенсора»).
-//  • 3D-кнопки: короткий виброотклик (8 мс) при pointerdown, выбор кнопки — 10 мс.
-//  • Переход в НЕСУЩЕСТВУЮЩИЙ модуль → WError.blockLoad(...) (Error.js).
-//    Меню НЕ перезапускается, НЕ восстанавливается opacity, музыка не трогается.
-//    Когда блок появляется — открывается штатно.
-//  • Возврат из блоков (Настройки / Игра / Об игре) → ПЛАВНОЕ появление:
-//    layout проявляется из opacity 0 за 500 мс, кнопки въезжают каскадом
-//    через WAAPI, музыка меню перезапускается.
-//  • Музыка меню запускается через SoundsEngine.play (с учётом громкости шины
-//    из настроек), хранится source, forceLoop через ended-listener.
-// ----------------------------------------------------------------------------
-// Сохранено из твоего варианта:
-//  • WebGL-туман (fbm + stars + ridge), 24 к/с;
-//  • Молнии + гром (основной + случайное эхо);
-//  • Морф-меню из кнопки-якоря (якорь visibility:hidden на время окна,
-//    Отмена возвращает, кнопки кликабельны после ready);
-//  • Окно (?) — капля на матовом стекле, тянется пальцем (пружина + мембрана),
-//    схлопывается в (?) из текущей позы, всегда не более одного;
-//  • Кнопки Настройки (→ settings.js) / Об игре (→ about.js) / Играть
-//    (→ select.js → game.js) и их подменю;
-//  • «Титульный экран» / «Стереть все данные» / «Логи» / «Очистить логи»
-//    (с выбором фильтра);
-//  • duck=0.5 при переходах, восстановление при возврате.
+// ИСПРАВЛЕНО:
+//  • Ошибка загрузки модуля → компактное окно (60% экрана, центрировано,
+//    не касается краёв), без 3D-кубов и fullscreen-оверлеев.
+//  • Титул нельзя прервать до «Нажмите на экран» (pointer-events=none до готовности).
+//  • Двойная вибрация [45,90,45] при разблокировке сенсора.
+//  • Вибрация 3D-кнопок: 8 мс (нажатие), 10 мс (выбор).
+//  • Возврат из блоков → плавное появление (opacity 0→1 за 500мс + каскад кнопок).
+//  • Музыка через SoundsEngine.play с учётом громкости настроек.
 // ============================================================================
 
 const MUSIC_ID = 'menu_theme';
-const MUSIC_PATH = './Звуки/Меню/Настройки.opus';
 const THUNDER_IDS = [
   'thunder', 'lightning_fx',
   'storm_1', 'storm_2', 'storm_3', 'storm_4',
@@ -45,14 +26,13 @@ const SND = { click: 'btn_click', select: 'btn_select', back: 'btn_back',
 const SND_LEN = { btn_click: .30, btn_select: .30, btn_back: .35,
                   transition: .50, reset: 1.30 };
 const WIPE_CUT = 1.3;
-const GREEN = '#5BE584';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('menu', a, m, c, e); } catch (x) {} };
 
 // ============================================================================
-// ★ ТУМАН: WebGL 24 к/с (один слой на всё меню) ★
+// ★ ТУМАН: WebGL 24 к/с ★
 // ============================================================================
 const Fog = {
   _cv: null, _gl: null, _u: null, _raf: null, _t0: 0, _last: 0, _on: false, _onR: null,
@@ -153,6 +133,8 @@ export const Menu = {
   _lock: 0,
   _vib: false,
   _rm: false,
+  _dlg: false,
+  _tip: null,
 
   // ---------- утилиты ----------
   _snd(kind) { const id = SND[kind]; if (!id) return;
@@ -165,7 +147,6 @@ export const Menu = {
   _sndF(kind) { this._lock = 0; this._snd(kind); },
   _buzz(ms) { if (!this._vib) return; try { navigator.vibrate(ms); } catch (e) {} },
   _musicVolume() {
-    // учитываем ползунок из настроек (BASE * lin) — шина уже выставлена в Settings.apply()
     const S = window.Settings || (window.SettingsModule && window.SettingsModule.Settings);
     if (S?.current) {
       const v = clamp(S.current.masterVolume ?? 100, 0, 150);
@@ -251,6 +232,31 @@ export const Menu = {
         try { e.play(echo, { type: 'effects', pan: pan > 0 ? -.9 : .9, volume: vol * .4, reverb: true, dolby: false }); } catch (x) {}
       }, 200 + Math.random() * 600);
     }
+  },
+
+  // ★ КОМПАКТНОЕ ОКНО ОШИБКИ (60% экрана, без кубов) ★
+  _showError(title, text) {
+    const lay = this._lay || document.body;
+    const ov = document.createElement('div');
+    ov.className = 'err-ov';
+    ov.innerHTML = `
+      <div class="err-box">
+        <div class="err-title">${esc(title)}</div>
+        <div class="err-text">${esc(text)}</div>
+        <button class="g-btn ghost err-btn"><span class="g-face">Закрыть</span></button>
+      </div>`;
+    lay.appendChild(ov);
+    requestAnimationFrame(() => ov.classList.add('show'));
+    const close = () => {
+      ov.classList.remove('show');
+      setTimeout(() => ov.remove(), 300);
+      this.isTransitioning = false;
+      this.duck = 1;
+      this._scheduleLightning();
+      this._ensureMusic();
+    };
+    ov.querySelector('.err-btn').onclick = close;
+    ov.onclick = e => { if (e.target === ov) close(); };
   },
 
   // ---------- морф-меню ----------
@@ -459,7 +465,7 @@ export const Menu = {
       </section>`;
     this._lay = box.querySelector('.woland-menu');
     this._titleScreen = box.querySelector('#title-screen');
-    this._titleScreen.style.pointerEvents = 'none';           // ★ до готовности — игнор ★
+    this._titleScreen.style.pointerEvents = 'none';
     this._titleScreen.addEventListener('click', () => this._goToMenu());
     this._titleScreen.addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this._goToMenu(); }
@@ -521,7 +527,6 @@ export const Menu = {
     L('back-to-title', 'возврат на титульный экран, duck=1', ['_backToTitle()']);
   },
 
-  // ---------- рендер экранов ----------
   _render(screenName) {
     const content = this._lay.querySelector('#menu-content');
     content.innerHTML = '';
@@ -543,7 +548,7 @@ export const Menu = {
       btn.style.setProperty('--d', (40 + i * 55) + 'ms');
       btn.addEventListener('click', () => {
         if (this.isTransitioning) return;
-        this._buzz(10);                                  // ★ вибрация выбора 3D-кнопки ★
+        this._buzz(10);
         this._handleAction(it);
       });
       wrap.appendChild(btn);
@@ -572,16 +577,11 @@ export const Menu = {
       let mod = null;
       try { mod = await import('./' + it.module); }
       catch (err) {
-        // ★ несуществующий блок → Error.js, БЕЗ перезапуска меню ★
         L('module-missing', 'блок не найден: ' + it.module, [`import('./${it.module}')`], err, 'error');
         lay.style.transition = 'opacity .5s';
         lay.style.opacity = '1';
-        this._scheduleLightning();
-        this._ensureMusic();
-        this.duck = 1;
-        this.isTransitioning = false;
-        if (window.WError?.blockLoad) WError.blockLoad(it.module, err);
-        else if (window.WError?.runtime) WError.runtime('missing module: ' + it.module, err);
+        // ★ компактное окно ошибки вместо WError.blockLoad ★
+        this._showError('Блок не найден', 'Модуль "' + it.module + '" отсутствует или повреждён.');
         return;
       }
       const Start = mod?.Start || mod?.start;
@@ -589,11 +589,7 @@ export const Menu = {
         L('module-missing', 'блок не дал Start: ' + it.module, ['mod.Start(...)'], null, 'error');
         lay.style.transition = 'opacity .5s';
         lay.style.opacity = '1';
-        this._scheduleLightning();
-        this._ensureMusic();
-        this.duck = 1;
-        this.isTransitioning = false;
-        if (window.WError?.blockLoad) WError.blockLoad(it.module, new Error('no Start export'));
+        this._showError('Ошибка модуля', 'Модуль "' + it.module + '" не содержит точки входа Start.');
         return;
       }
       try { await Start.call(mod); }
@@ -601,17 +597,13 @@ export const Menu = {
         L('module-crash', 'блок упал при старте: ' + it.module, ['mod.Start(...)'], err, 'error');
         lay.style.transition = 'opacity .5s';
         lay.style.opacity = '1';
-        this._scheduleLightning();
-        this._ensureMusic();
-        this.duck = 1;
-        this.isTransitioning = false;
-        if (window.WError?.runtime) WError.runtime('module crashed: ' + it.module, err);
+        this._showError('Ошибка запуска', 'Модуль "' + it.module + '" завершился с ошибкой.');
+        return;
       }
     }
     if (it.fn) { try { await it.fn(); } catch (e) { L('action-fail', it.label, ['it.fn()'], e, 'warn'); } }
   },
 
-  // ---------- жизненный цикл ----------
   async start(mode = 'title') {
     if (mode !== 'title' && mode !== 'menu' && mode !== 'mode' && mode !== 'type') mode = 'title';
     const box = document.getElementById('game-container');
@@ -633,7 +625,6 @@ export const Menu = {
     if (mode === 'title') {
       this._scheduleLightning();
       this._startMusic(0);
-      // ★ титул не прерывается до появления «Нажмите на экран» ★
       this._titleScreen.style.pointerEvents = 'none';
       this._timer(() => {
         if (this.currentState !== 'title') return;
@@ -641,11 +632,10 @@ export const Menu = {
         if (press) { press.style.opacity = '1'; press.classList.add('show'); }
         this._titleReady = true;
         this._titleScreen.style.pointerEvents = 'auto';
-        this._buzz([45, 90, 45]);                          // ★ двойная вибрация разблокировки ★
+        this._buzz([45, 90, 45]);
         L('title-ready', 'титул готов к клику', ['pressText.classList.add(show)', 'pointerEvents=auto']);
       }, this._rm ? 400 : 3500);
     } else {
-      // ★ плавное возвращение из блоков ★
       this._render(mode);
       this._lay.style.opacity = '0';
       requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -674,11 +664,6 @@ export const Menu = {
   },
 
   _timer(fn, ms) { const t = setTimeout(fn, ms); return t; },
-
-  // вызывается модулями при возвращении
-  onModuleReturn() {
-    // модуль сам вызывает Menu.start('menu') — плавный вход уже внутри start
-  },
 
   _css() { return `
 .woland-menu{position:absolute;inset:0;overflow:hidden;background:#06050b;color:#fff;
@@ -714,7 +699,6 @@ export const Menu = {
   display:flex;justify-content:center;z-index:6;pointer-events:none;}
 .woland-menu__back{pointer-events:auto;min-width:200px;}
 
-/* 3D-кнопки (стекло) */
 .g-btn{position:relative;padding:0;height:44px;min-width:110px;border:none;cursor:pointer;
   font-family:inherit;color:#fff;border-radius:999px;overflow:hidden;--gx:50%;--gy:50%;
   background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.30);
@@ -746,7 +730,22 @@ export const Menu = {
 .screen-btn{width:100%;height:56px;}
 .screen-btn .g-face{font-size:17px;}
 
-/* окна-диалоги */
+/* ★ КОМПАКТНОЕ ОКНО ОШИБКИ: 60% экрана, центрировано, без кубов ★ */
+.err-ov{position:absolute;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;
+  background:rgba(0,0,0,0);transition:background .3s ease;}
+.err-ov.show{background:rgba(3,2,8,.6);}
+.err-box{width:60%;max-width:480px;padding:24px;border-radius:24px;
+  background:rgba(30,26,46,.85);
+  -webkit-backdrop-filter:blur(30px) saturate(1.8);backdrop-filter:blur(30px) saturate(1.8);
+  border:1px solid rgba(255,80,80,.4);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 20px 60px rgba(0,0,0,.7);
+  transform:scale(.9);opacity:0;transition:transform .3s cubic-bezier(.22,.9,.24,1),opacity .3s ease;}
+.err-ov.show .err-box{transform:scale(1);opacity:1;}
+.err-title{font-size:18px;font-weight:700;color:#ff6b6b;margin-bottom:10px;text-align:center;
+  text-shadow:0 2px 10px rgba(255,50,50,.4);}
+.err-text{font-size:13px;color:rgba(255,255,255,.8);line-height:1.5;margin-bottom:18px;text-align:center;}
+.err-btn{width:100%;height:42px;}
+
 .m-ov{position:absolute;inset:0;z-index:80;background:rgba(0,0,0,0);transition:background .3s ease;}
 .m-ov.show{background:rgba(3,2,8,.5);}
 .m-pn{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:1;
@@ -785,11 +784,13 @@ export const Menu = {
 
 @media (prefers-reduced-motion:reduce){
   .woland-menu__press.show{animation:none;opacity:1;}
-  .g-btn,.screen-card,.m-pn,.mn-b,.tip-pn,.b-rip{transition:none;animation:none;}}
+  .g-btn,.screen-card,.m-pn,.mn-b,.tip-pn,.b-rip,.err-box{transition:none;animation:none;}
+}
 `; }
 };
 
-// ---------- экраны ----------
+const TIP_MEMB = 0.9;
+
 const SCREENS = {
   main: {
     title: "Woland's Mansion",
@@ -868,13 +869,4 @@ const SCREENS = {
       { label: 'Назад', back: 'mode', sound: 'back' }
     ]
   }
-};
-
-// сохраняем mode из экрана mode → type
-const _origRender = Menu._render.bind(Menu);
-Menu._render = function(name) {
-  if (name === 'type') {
-    // берём mode из текущего состояния
-  }
-  return _origRender(name);
 };

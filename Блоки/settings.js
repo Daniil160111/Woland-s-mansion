@@ -8,6 +8,7 @@
 //   после чего ЖЁСТКИЙ стоп (x = target, v = 0, mode = idle).
 // • Принудительная заморозка: если режим idle держится > 0.35 c — ставим
 //   _set = true и больше НЕ пишем transform вообще (ноль дрожания).
+// • Кольцо отрабатывает РОВНО ОДИН РАЗ (флаг ringDone) — без бесконечной вибрации.
 // • Работает на всех страницах, включая крайние.
 // • vw берётся из .pages.clientWidth каждый кадр → правая страница не обрезана.
 // ----------------------------------------------------------------------------
@@ -57,7 +58,7 @@ const DEP = .08, LIFT = 8, F_SM = 22;
 const HPX = 12;
 const TIP_SPR = { k: 170, c: 24 };
 const TIP_MEMB = 0.9;
-// ★ кольцо: лесенка +2/−2/+1/−1 → 0, жёсткий стоп в 0.8 c ★
+// ★ кольцо: лесенка +2/−2/+1/−1 → 0, жёсткий стоп в 0.8 c, РОВНО ОДИН РАЗ ★
 const RING_F = 2.6;          // Гц
 const RING_L = 3.6;          // затухание: ×0.5 за полуволну
 const RING_DUR = 0.8;        // сек, после — freeze
@@ -177,8 +178,9 @@ const fp = o => { const x = Math.min(.95, Math.max(0, o) / P_SOFT); return x / (
 const fc = p => C_MAX * (1 - Math.exp(-p * .9));
 const fwp = p => W_PUSH * (1 - Math.exp(-p * .55));
 
-// ---------- крейсер + кольцо-лесенка ----------
+// ---------- крейсер + кольцо-лесенка (РОВНО ОДИН РАЗ) ----------
 function cruise(c, dt) {
+  if (c.mode !== 'go') return;                 // защита: не трогаем чужие режимы
   const d = c.target - c.x, ad = Math.abs(d);
   if (ad < .6 && Math.abs(c.v) < 3) {
     c.ringDir = Math.sign(c.v || d || c.lastDir || 1);
@@ -192,17 +194,21 @@ function cruise(c, dt) {
   c.x += c.v * dt;
 }
 function ringStart(c) {
+  if (c.mode === 'ring') return;               // защита от повторного запуска
   c.ringDir = c.ringDir || Math.sign(c.v || (c.target - c.x) || 1);
-  c.ringA = clamp((c.goV || 700) * 0.010, 1.6, 3.0);   // первый выброс ≈ ±2 px
+  c.ringA = clamp((c.goV || 700) * 0.010, 1.6, 3.0);
   c.ringT = 0;
+  c.ringDone = false;
   c.x = c.target;
   c.v = 0;
   c.mode = 'ring';
 }
 function ringStep(c, dt) {
+  if (c.ringDone) { c.mode = 'idle'; return; } // кольцо уже отработало
   c.ringT += dt;
-  if (c.ringT >= RING_DUR) {                            // ★ жёсткий стоп ★
+  if (c.ringT >= RING_DUR) {                   // ★ жёсткий стоп ★
     c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0;
+    c.ringDone = true;
     return;
   }
   const k = Math.exp(-c.ringT * RING_L);
@@ -218,6 +224,7 @@ function go(c, target) {
   c.mode = d0 < .5 ? 'idle' : 'go';
   c._set = false;
   c._idleT = 0;
+  c.ringDone = false;                          // сбрасываем флаг кольца
 }
 
 const TIPS = {
@@ -248,7 +255,7 @@ export const SettingsMenu = {
   _ctl: new Map(), _pages: [],
   _tip: null,
   _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, mode: 'idle', goV: 0,
-          ringT: 0, ringA: 0, ringDir: 1, lastDir: 1, _idleT: 0,
+          ringT: 0, ringA: 0, ringDir: 1, lastDir: 1, _idleT: 0, ringDone: false,
           downT: 0, downX: 0, moved: false, downIdx: 0, drag: false,
           centers: [], segW: 0, pad: 8, halfW: 0, rect: null,
           lb: [], ib: [], tabs: [],
@@ -330,6 +337,7 @@ export const SettingsMenu = {
     this._lv = { brightness: Settings.current.brightness, minBrightness: Settings.current.minBrightness };
     this._snap = Object.assign({}, Settings.current);
     this.hasUnsavedChanges = false;
+    this._tab._set = false; this._tab.ringDone = false;
 
     this.applyEngineVolumes(0);
     this._shell(box);
@@ -889,7 +897,7 @@ export const SettingsMenu = {
       knob: el.querySelector('.knob'), fill: el.querySelector('.fill'), lb: [],
       cMin: +el.dataset.min || 0, cMax: +el.dataset.max || 150,
       idx: +el.dataset.idx || 0,
-      x: 0, v: 0, target: 0, vS: 0, mode: 'idle', goV: 0, ringT: 0, ringA: 0, ringDir: 1, lastDir: 1, _idleT: 0,
+      x: 0, v: 0, target: 0, vS: 0, mode: 'idle', goV: 0, ringT: 0, ringA: 0, ringDir: 1, lastDir: 1, _idleT: 0, ringDone: false,
       f: 0, fS: 0, hold: 0, over: 0, comp: 0, side: 0,
       drag: false, grab: false, moved: false, downT: 0, downX: 0, lastOpt: -1,
       kw: KN_W, segW: 0,
@@ -925,7 +933,8 @@ export const SettingsMenu = {
         c.measured = true;
         requestAnimationFrame(() => c.measureLb());
       }
-      c._set = false; };
+      // ❗ НЕ сбрасываем _set здесь — только при явном pointerdown/go.
+    };
     c.measure(); this._tf(el, c);
 
     el.addEventListener('pointerdown', e => {
@@ -1042,13 +1051,16 @@ export const SettingsMenu = {
 
       this._draw(c);
 
-      // ★ заморозка: idle + (всё затухло ИЛИ простой > 0.35 c) ★
+      // ★ заморозка: только после того как кольцо отработало И затухло ★
       if (c.mode === 'idle' && !c.downT) {
         c._idleT = (c._idleT || 0) + dt;
         if ((Math.abs(c.v) < .02 && c.comp < .002 && c.fS < .002) || c._idleT > IDLE_FREEZE) {
           c.x = c.target; c.v = 0; c.vS = 0;
           c.comp = 0; c.fS = 0; c.hold = 0;
-          this._draw(c, true); c._set = true; }
+          this._draw(c, true);
+          c._set = true;
+          c.ringDone = false;   // готовность к следующему go
+        }
       } else c._idleT = 0;
     });
 
@@ -1069,7 +1081,10 @@ export const SettingsMenu = {
         tb._idleT = (tb._idleT || 0) + dt;
         if ((Math.abs(tb.v) < .02 && tb.fS < .002 && tb.hold < .002) || tb._idleT > IDLE_FREEZE) {
           tb.x = tb.target; tb.v = 0; tb.vS = 0; tb.fS = 0; tb.hold = 0;
-          this._drawTab(true); tb._set = true; }
+          this._drawTab(true);
+          tb._set = true;
+          tb.ringDone = false;
+        }
       } else tb._idleT = 0;
     }
   },
@@ -1107,20 +1122,22 @@ export const SettingsMenu = {
     const i = TABS.findIndex(t => t.id === this.currentTab);
     this._tab.x = this._tab.target = this._tab.centers[i];
     this._tab.mode = 'idle';
+    this._tab.ringDone = false;
+    this._tab._set = false;
     this._px = i;
     this._drawTab(true);
     const onR = () => { this._tab.rect = null;
       this._measureTab();
       const j = TABS.findIndex(t => t.id === this.currentTab);
       this._tab.x = this._tab.target = this._tab.centers[j];
-      this._tab.v = 0; this._tab._css = ''; this._tab._set = false; this._tab.mode = 'idle';
+      this._tab.v = 0; this._tab._css = ''; this._tab._set = false; this._tab.mode = 'idle'; this._tab.ringDone = false;
       this._px = j;
       this._drawTab(true);
       this._ctl.forEach(c => { if (!c.el.isConnected) return;
         c.measured = false; c.measure();
         if (c.isCap) c.x = c.target = c.pos[c.idx];
         else c.x = c.target = c.min + (c.max - c.min) * (((c.lastV ?? c.cMin) - c.cMin) / ((c.cMax - c.cMin) || 1));
-        c.mode = 'idle'; c._css = ''; c._fw = -1; this._draw(c, true); }); };
+        c.mode = 'idle'; c.ringDone = false; c._css = ''; c._fw = -1; this._draw(c, true); }); };
     if ('ResizeObserver' in window) { this._ro = new ResizeObserver(onR); this._ro.observe(bar); }
     else window.addEventListener('resize', onR); },
   _measureTab() { const bar = document.getElementById('tabbar'), pill = document.getElementById('tabpill');
@@ -1140,7 +1157,7 @@ export const SettingsMenu = {
     try { bar.setPointerCapture(e.pointerId); } catch (x) {}
     this._tab.rect = null; this._measureTab();
     const x = e.clientX - this._tab.rect.left, tb = this._tab;
-    tb.drag = false; tb.moved = false; tb.downX = x; tb.downT = performance.now(); tb._set = false; tb._idleT = 0;
+    tb.drag = false; tb.moved = false; tb.downX = x; tb.downT = performance.now(); tb._set = false; tb._idleT = 0; tb.ringDone = false;
     tb.downIdx = clamp(Math.floor((x - tb.pad) / tb.segW), 0, TABS.length - 1);
     tb.f = this._force(e, tb);
     tb.mode = 'drag'; tb.target = tb.x;

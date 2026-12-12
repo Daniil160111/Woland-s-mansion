@@ -1,15 +1,17 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ (без кольца, чистое стерео).
+// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ (без анимации остановки).
 // ----------------------------------------------------------------------------
-// • Покачивание при остановке УДАЛЕНО ПОЛНОСТЬЮ: крейсер снижает скорость по
-//   кривой √(2·a·d) и встаёт ТОЧНО в цель — без дрожания и без колебаний.
-// • Музыка настроек играется ЧИСТЫМ СТЕРЕО (modeOverride:'stereo', dolby:false)
-//   — никаких задранных басов / провалов громкости от surround-цепочки.
-//   Dolby/surround остаётся ТОЛЬКО у эффектов и демо-звука режима.
-// • CAP-сегменты как нижняя панель, LINE с заливкой, зелёный текст 1:1 под
-//   шайбой и под пилюлей (иконки частично), 4 кнопки системы, окна (?) и
-//   морф-меню — без изменений.
+// • КОЛЬЦА/ПОКАЧИВАНИЯ НЕТ ВОВСЕ: cruise() монотонно приближается к цели:
+//   разгон → крейсер → торможение √(2·a·d) → экспоненциальный доводчик
+//   (≤26 px, v = 12·d) → шаг кадра ограничен остатком (перелёт невозможен)
+//   → точная фиксация (|d| < 0.25 px) → idle → freeze через 0.35 c простоя
+//   (transform больше не пишется вообще).
+// • CAP-сегменты как нижняя панель (шайба = сегмент, зелёный текст 1:1),
+//   LINE с белой заливкой (громкость/яркость), иконки вкладок зеленеют частично.
+// • Музыка настроек — чистое стерео (modeOverride:'stereo', dolby:false).
+// • Система: Стереть все данные / Рекомендуемые / Логи / Очистить логи.
+// • Окна (?) держатся до тапа вне или смахивания; морф-меню из кнопки и обратно.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -42,8 +44,13 @@ const KN_W = 56, KN_HL = 30, KN_HC = 40;
 const PRESS_SHRINK = 0.10;
 const GREEN = '#5BE584';
 
-// ---------- движение: ТОЛЬКО крейсер с плавным торможением ----------
+// ---------- движение: ТОЛЬКО монотонный крейсер, без колебаний ----------
 const GO_ACC = 5200, GO_VMIN = 480, GO_VMAX = 2100;
+const GO_PROP = 26;      // px — зона экспоненциального доводчика
+const GO_PROP_K = 12;    // 1/s — жёсткость доводчика
+const GO_SET_D = 0.25;   // px — порог точной фиксации
+const GO_VSM = 26;       // 1/s — сглаживание скорости
+const IDLE_FREEZE = 0.35;// c простоя в idle → _set (transform не пишется)
 const DRAG_K = 520, DRAG_C = 46.4;
 const ST_DIV = 1800, ST_MAX = .15, VOL_P = .46, SKEW = 2.0, VSM = 30, DEAD = .2;
 const P_SOFT = 52, C_MAX = .22, W_PUSH = 5, C_SM = 22;
@@ -51,7 +58,6 @@ const DEP = .08, LIFT = 8, F_SM = 22;
 const HPX = 12;
 const TIP_SPR = { k: 170, c: 24 };
 const TIP_MEMB = 0.9;
-const IDLE_FREEZE = 0.35;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -167,14 +173,24 @@ const fp = o => { const x = Math.min(.95, Math.max(0, o) / P_SOFT); return x / (
 const fc = p => C_MAX * (1 - Math.exp(-p * .9));
 const fwp = p => W_PUSH * (1 - Math.exp(-p * .55));
 
-// ★ крейсер: разгон → крейсер → плавное торможение → ТОЧНАЯ остановка ★
+// ============================================================================
+// ★ КРЕЙСЕР БЕЗ КОЛЕБАНИЙ: монотонное приближение, перелёт невозможен ★
+// ============================================================================
 function cruise(c, dt) {
-  const d = c.target - c.x, ad = Math.abs(d);
-  if (ad < .6 && Math.abs(c.v) < 3) { c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0; return; }
-  const vDes = Math.sign(d) * Math.min(c.goV, Math.sqrt(2 * GO_ACC * ad));
-  const dv = vDes - c.v, am = GO_ACC * dt;
-  c.v += clamp(dv, -am, am);
-  c.x += c.v * dt;
+  const d = c.target - c.x;
+  const ad = Math.abs(d);
+  if (ad < GO_SET_D) { c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0; return; }
+  let vDes;
+  if (ad < GO_PROP) vDes = d * GO_PROP_K;                       // экспоненциальный доводчик
+  else vDes = Math.sign(d) * Math.min(c.goV, Math.sqrt(2 * GO_ACC * (ad - GO_PROP * 0.5)));
+  const alpha = 1 - Math.exp(-dt * GO_VSM);
+  c.v += (vDes - c.v) * alpha;
+  const step = c.v * dt;
+  if (Math.abs(step) >= ad) {                                    // ★ шаг не больше остатка ★
+    c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0;
+    return;
+  }
+  c.x += step;
 }
 function go(c, target) {
   const d0 = Math.abs(target - c.x);
@@ -317,7 +333,7 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: стоп без дрожания, музыка в чистом стерео', ['start()']);
+    L('open', 'настройки: монотонная остановка без колебаний', ['start()']);
   },
 
   async leave() {
@@ -345,7 +361,7 @@ export const SettingsMenu = {
     if (this._mwatch) { clearInterval(this._mwatch); this._mwatch = null; }
     this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null; this._track = null; this._pagesEl = null; },
 
-  // ---------- музыка: ВСЕГДА чистое стерео ----------
+  // ---------- музыка: чистое стерео ----------
   _ensureBuf(e) { if (e.loadedBuffers[MUSIC_ID] || this._mload) return;
     this._mload = (async () => { try {
       const r = await fetch(new URL(MUSIC_PATH, document.baseURI).href, { cache: 'force-cache' });
@@ -362,7 +378,6 @@ export const SettingsMenu = {
   _again(off) { const e = window.SoundsEngine; if (!e || !this._on || this._leaving) return;
     if (!e.loadedBuffers[MUSIC_ID]) { this._mretry = true; return; }
     try {
-      // ★ dolby:false + modeOverride:'stereo' → музыка вне surround/бас-цепочки ★
       const s = e.play(MUSIC_ID, { type: 'music', loop: true, loopEndOffset: 0, volume: 1,
         offset: off || 0, dolby: false, modeOverride: 'stereo' });
       if (!s) { this._mretry = true; return; }

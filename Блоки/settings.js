@@ -1,24 +1,16 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. Жидкое стекло (Glass-HQ/liquid-glass) + физика.
+// Woland's Mansion — Настройки. Жидкое стекло + 3D-физика + Force Touch.
 // ----------------------------------------------------------------------------
-// • СТЕКЛО (3-tier fallback):
-//   1) @glass-sdk/liquid-glass (Glass-HQ) — WebGL2/WebGPU: blur + refraction +
-//      chromatic aberration + specular + edge highlight. Для шайб, модалок,
-//      тултипов, карточек, кнопок «Назад»/«Сохранить».
-//   2) @ybouane/liquidglass — SVG backdrop-filter для модалок (если #1 упал).
-//   3) CSS-фолбэк: backdrop-filter + mask (чистый центр, размытые рёбра).
-// • ФИЗИКА (исправлено):
-//   – НЕТ вертикального дрожания шайб (jY удалён из _draw/_drawTab).
-//   – Нелинейная инерция: _oscAmp = min(pow(|v|/500, 1.3)·6, 12).
-//   – Плавнее: OSC_TAU=0.22, OSC_FREQ=22.
-//   – Нелинейное растяжение: st = min(pow(sp/ST_DIV, 1.2), ST_MAX).
-//   – 3D-наклон rotateX/Y (без jitter по Y).
-//   – Зажатие → увеличение на 14% (не сжатие).
-//   – Адаптивный размер CAP-шайбы = ширина текста сегмента + 28px.
-// • МУЗЫКА: без modeOverride → режим mono/stereo/dolby слышен живьём.
+// • ГЛАВНОЕ ИСПРАВЛЕНИЕ: _remeasureAll() после layout → шайбы изначально
+//   правильно центрированы (не ждут нажатия).
+// • СТЕКЛО: реальная библиотека `liquidglass` (ybouane) для неподвижных
+//   кнопок шапки и sys-кнопок; CSS-стекло для шайб (blur + rim + specular
+//   + хроматическая аберрация через цветные inset-тени).
+// • ФИЗИКА: нелинейная инерция, растяжение, 3D-вибрация, Force Touch.
+// • СКРОЛЛ: сброс инерции при скролле страницы.
+// • МУЗЫКА: без modeOverride → mono/stereo/dolby слышен живьём.
 // • Возврат в меню: Menu.start('title') → полная анимация титула.
-// • Fog: preserveDrawingBuffer:true (нужно для чтения fog в стекло).
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -50,31 +42,27 @@ const CAP_H = 48, CAP_CY = 24, CAP_PAD = 4;
 const KN_W = 56, KN_HL = 30, KN_HC = 40;
 const GREEN = '#5BE584';
 
-// движение
 const GO_ACC = 5200, GO_VMIN = 480, GO_VMAX = 2100;
 const GO_PROP = 26, GO_PROP_K = 12, GO_SET_D = 0.25, GO_VSM = 26;
 const IDLE_FREEZE = 0.35;
 const DRAG_K = 520, DRAG_C = 46.4;
 
-// растяжение
-const ST_DIV = 1500, ST_MAX = .35, VOL_P = .55, SKEW = 2.4, VSM = 30, DEAD = .2;
+const ST_DIV = 1200, ST_MAX = .38, VOL_P = .55, SKEW = 2.4, VSM = 30, DEAD = .2;
 const P_SOFT = 52, C_MAX = .22, W_PUSH = 5, C_SM = 22;
 const DEP = .08, LIFT = 8, F_SM = 22;
-const PRESS_GROW = 0.14;
+const PRESS_GROW = 0.16;
+const FORCE_PRESS_MAX = 0.26;
 
-// инерция
-const OSC_TAU = 0.22;
-const OSC_FREQ = 22;
-const OSC_MAX = 12;
+const OSC_TAU = 0.24;
+const OSC_FREQ = 21;
+const OSC_MAX = 14;
 
-// 3D (без вертикального jitter!)
-const VIB_ROT_K = 0.012;
+const VIB_ROT_K = 0.010;
 const VIB_ROT_MAX = 3.5;
 const VIB_JIT_X_K = 0.006;
-const VIB_JIT_X_MAX = 1.0;
+const VIB_JIT_X_MAX = 1.1;
 
-// адаптивный размер
-const KN_PAD = 28;
+const KN_PAD = 34;
 
 const HPX = 12;
 const TIP_SPR = { k: 170, c: 24 };
@@ -85,7 +73,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('settings', a, m, c, e); } catch (x) {} };
 
 // ============================================================================
-// ★ ТУМАН (WebGL, preserveDrawingBuffer для чтения в liquid-glass) ★
+// ТУМАН
 // ============================================================================
 const Fog = {
   _cv: null, _gl: null, _u: null, _raf: null, _t0: 0, _last: 0, _on: false, _onR: null,
@@ -132,8 +120,7 @@ void main(){
       host.insertBefore(cv, host.firstChild);
       const gl = cv.getContext('webgl', {
         antialias: false, alpha: false, depth: false, stencil: false,
-        powerPreference: 'low-power',
-        preserveDrawingBuffer: true
+        powerPreference: 'low-power', preserveDrawingBuffer: true
       });
       if (!gl) { cv.remove(); return false; }
       const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o);
@@ -198,9 +185,6 @@ const fp = o => { const x = Math.min(.95, Math.max(0, o) / P_SOFT); return x / (
 const fc = p => C_MAX * (1 - Math.exp(-p * .9));
 const fwp = p => W_PUSH * (1 - Math.exp(-p * .55));
 
-// ============================================================================
-// ★ КРЕЙСЕР + НЕЛИНЕЙНАЯ ИНЕРЦИЯ (сила удара → амплитуда колебаний) ★
-// ============================================================================
 function cruise(c, dt) {
   const d = c.target - c.x;
   const ad = Math.abs(d);
@@ -213,7 +197,7 @@ function cruise(c, dt) {
   const step = c.v * dt;
   if (Math.abs(step) >= ad) {
     const lv = Math.abs(c.v);
-    c._oscAmp = Math.min(Math.pow(lv / 500, 1.3) * 6, OSC_MAX);
+    c._oscAmp = Math.min(Math.pow(lv / 450, 1.35) * 7, OSC_MAX);
     c._oscT = 0;
     c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0;
     return;
@@ -253,18 +237,16 @@ export const SettingsMenu = {
 
   _on: false, _leaving: false, _lock: 0, _vib: false, _rm: false,
   _mus: null, _demo: null, _mt: 0, _mload: null, _mretry: false, _mwatch: null,
-  _vis: null, _ro: null, _dlg: false, _pend: null,
+  _vis: null, _ro: null, _ro2: null, _dlg: false, _pend: null,
   _snap: null, _dT: null, _saveBtn: null, _backBtn: null, _lay: null, _lv: null,
   _track: null, _pagesEl: null, _px: 0, _tcss: '', _shown: -1,
   _ctl: new Map(), _pages: [],
   _tip: null,
 
-  // ★ стекло ★
-  _glass: null,
-  _glassReady: false,
-  _glassQueue: [],
-  _glassSurfaces: [],
-  _glassKind: null,
+  _glassLg: null, _glassTop: null, _glassReady: false,
+
+  _scrollBound: false,
+  _pageScrollHandler: null,
 
   _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, mode: 'idle', goV: 0, _idleT: 0,
           downT: 0, downX: 0, moved: false, downIdx: 0, drag: false,
@@ -295,11 +277,19 @@ export const SettingsMenu = {
   _buzz(ms, el) { if (this._vib) { try { navigator.vibrate(ms); } catch (e) {} return; }
     if (el?.classList) { el.classList.remove('hapt'); void el.offsetWidth; el.classList.add('hapt');
       setTimeout(() => el.classList.remove('hapt'), 120); } },
-  _force(e, c) { if (e.pointerType === 'mouse') return .5;
-    if (e.pressure > .01 && e.pressure !== .5) return clamp((e.pressure - .15) / .85, 0, 1);
-    const f = c?.touchF || 0; if (f > .01) return clamp(f * 1.35, 0, 1);
-    if (e.width > 0 && e.height > 0) return clamp((e.width * e.height - 100) / 700, .15, 1);
-    return .4; },
+
+  _force(e, c) {
+    if (e.pointerType === 'mouse') return .5;
+    if (typeof e.pressure === 'number' && e.pressure > .01 && e.pressure !== .5) {
+      return clamp((e.pressure - .15) / .85, 0, 1);
+    }
+    const f = c?.touchF || 0;
+    if (f > .01) return clamp(f * 1.35, 0, 1);
+    if (e.width > 0 && e.height > 0) {
+      return clamp((e.width * e.height - 100) / 700, .15, 1);
+    }
+    return .4;
+  },
 
   _eq() { const a = this._snap || {}, b = Settings.current || {};
     for (const k in b) if (a[k] !== b[k]) return false;
@@ -326,109 +316,129 @@ export const SettingsMenu = {
     }
   },
 
-  // ---------- СТЕКЛО: 3-tier инициализация ----------
+  // ---------- СТЕКЛО: настоящий liquidglass (ybouane) для неподвижных кнопок ----------
   async _initGlass() {
     const lay = this._lay;
     if (!lay) return;
 
-    const tryLib = async (url, flag) => {
-      const mod = await import(url);
-      const make = mod.createGlassScene || mod.createGlass || mod.default?.createGlassScene;
-      if (!make) throw new Error('no factory');
-      const scene = make(lay);
-      if (!scene || !scene.addSurface) throw new Error('bad scene');
-      return { scene, kind: flag };
-    };
-
     try {
-      // 1) Glass-HQ (WebGL2/WebGPU)
-      const { scene, kind } = await tryLib(
-        'https://cdn.jsdelivr.net/npm/@glass-sdk/liquid-glass/+esm', 'glasshq'
-      ).catch(() => tryLib(
-        'https://cdn.jsdelivr.net/npm/@glass-sdk/liquid-glass/dom/+esm', 'glasshq'
-      ));
+      const mod = await import('https://cdn.jsdelivr.net/npm/liquidglass/+esm');
+      const LiquidGlass = mod.LiquidGlass || mod.default?.LiquidGlass || mod.default;
+      if (!LiquidGlass || typeof LiquidGlass.init !== 'function') {
+        throw new Error('LiquidGlass.init not found');
+      }
 
-      this._glass = scene;
-      this._glassKind = kind;
+      // Кнопки шапки (прямые дети .top)
+      const top = lay.querySelector('.top');
+      if (top) {
+        const btns = [...top.querySelectorAll('.g-btn')];
+        if (btns.length) {
+          try {
+            this._glassTop = await LiquidGlass.init({
+              root: top,
+              glassElements: btns,
+              defaults: {
+                cornerRadius: 999, zRadius: 999,
+                floating: false, button: true,
+                saturation: 0.20, brightness: 0.06, tintStrength: 0.06,
+                refraction: 0.65, chromAberration: 0.04,
+                edgeHighlight: 0.10, specular: 0.45, fresnel: 0.9,
+                shadowOpacity: 0.30
+              }
+            });
+            btns.forEach(b => b.classList.add('glass-active'));
+            L('glass', 'liquidglass: кнопки шапки', ['LiquidGlass.init']);
+          } catch (e) {
+            L('glass-btn', 'liquidglass btns fail', ['LiquidGlass.init'], e, 'warn');
+          }
+        }
+      }
 
-      // Контент, который преломляется = fog + veil
-      const content = document.createElement('div');
-      content.className = 'glass-content';
-      content.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:0;';
-      const fog = lay.querySelector('.fog-gl');
-      const veil = lay.querySelector('.veil');
-      if (fog) content.appendChild(fog);
-      if (veil) content.appendChild(veil);
-      lay.insertBefore(content, lay.firstChild);
-
-      if (scene.setContent) scene.setContent(content);
-      else if ('content' in scene) scene.content = content;
-
+      this._glassLg = LiquidGlass;
       this._glassReady = true;
-      L('glass', 'Glass-HQ инициализирован', ['createGlassScene', 'setContent']);
-
-      // Проливаем очередь
-      const q = this._glassQueue.slice();
-      this._glassQueue = [];
-      for (const it of q) this._addGlassSurface(it.el, it.opts);
-
     } catch (e) {
-      L('glass-hq', 'Glass-HQ недоступен, фолбэк CSS', ['import'], e, 'warn');
+      L('glass', 'liquidglass недоступен — CSS-стекло', ['import liquidglass'], e, 'warn');
       this._glassReady = false;
-      this._glassKind = null;
     }
   },
 
-  _addGlassSurface(el, opts = {}) {
-    if (!el) return null;
-    if (!this._glassReady || !this._glass) {
-      this._glassQueue.push({ el, opts });
-      return null;
+  _tryAddGlass(el, opts = {}) {
+    if (!el || !this._glassReady || !this._glassTop) return;
+    if (el.classList?.contains('glass-active')) return;
+    // Библиотека работает только с прямыми детьми root (.top), поэтому
+    // шайбы/модалки/тултипы — через CSS-фолбэк. Сюда попадают только
+    // кнопки, которые действительно прямые дети .top.
+    const top = this._lay?.querySelector('.top');
+    if (top && el.parentElement === top && typeof this._glassTop.add === 'function') {
+      try {
+        this._glassTop.add(el, opts);
+        el.classList.add('glass-active');
+      } catch (e) {
+        L('glass-add', 'add fail', [el.className], e, 'warn');
+      }
     }
-    try {
-      const surface = this._glass.addSurface(el, {
-        material: opts.material || 'regular',
-        appearance: opts.appearance || 'auto',
-        radius: opts.radius ?? 'capsule',
-        ...opts
+  },
+
+  // ---------- СКРОЛЛ ----------
+  _bindScroll() {
+    if (this._scrollBound) return;
+    this._pageScrollHandler = e => {
+      const pg = e.target?.closest?.('.page');
+      if (!pg) return;
+      const idx = +pg.dataset.idx;
+      if (idx !== TABS.findIndex(t => t.id === this.currentTab)) return;
+      this._onPageScroll(idx);
+    };
+    this._lay?.addEventListener('scroll', this._pageScrollHandler, { passive: true, capture: true });
+    this._scrollBound = true;
+  },
+
+  _onPageScroll(idx) {
+    this._ctl.forEach(c => {
+      if (c.pageIdx !== idx) return;
+      if (c.mode === 'drag' || c.downT) return;
+      if (c._oscAmp || c.v || c.vS) {
+        c._oscAmp = 0; c._oscT = 0;
+        c.v = 0; c.vS = 0;
+        c.x = c.target;
+        this._draw(c, true);
+      }
+    });
+    requestAnimationFrame(() => {
+      this._ctl.forEach(c => {
+        if (c.pageIdx !== idx) return;
+        try { c.rectL = c.el.getBoundingClientRect().left; } catch (e) {}
       });
-      el.classList.add('glass-active');
-      if (surface) {
-        this._glassSurfaces.push({ el, surface });
-        return surface;
+    });
+  },
+
+  // ★ ГЛАВНОЕ ИСПРАВЛЕНИЕ: пересчёт всех шайб после layout ★
+  _remeasureAll() {
+    if (!this._on) return;
+    this._ctl.forEach(c => {
+      if (!c.el.isConnected) return;
+      c.measured = false;
+      c.measure();
+      if (c.isCap) {
+        c.x = c.target = c.pos[c.idx];
+        c.kwCur = c.optKW[c.idx] || c.kw;
+        c._kwW = c.kwCur;
+        if (c.knob) c.knob.style.width = c.kwCur.toFixed(1) + 'px';
+      } else {
+        const v = c.lastV ?? c.cMin;
+        c.x = c.target = c.min + (c.max - c.min) * ((v - c.cMin) / ((c.cMax - c.cMin) || 1));
       }
-    } catch (e) {
-      L('glass-surface', 'addSurface fail', [el.className], e, 'warn');
-    }
-    return null;
-  },
-
-  _removeGlassSurface(el) {
-    for (let i = 0; i < this._glassSurfaces.length; i++) {
-      const it = this._glassSurfaces[i];
-      if (it.el === el) {
-        try { it.surface?.remove?.(); } catch (e) {}
-        el.classList.remove('glass-active');
-        this._glassSurfaces.splice(i, 1);
-        return;
-      }
-    }
-  },
-
-  _clearGlassSurfaces() {
-    for (const it of this._glassSurfaces) {
-      try { it.surface?.remove?.(); } catch (e) {}
-      it.el?.classList?.remove('glass-active');
-    }
-    this._glassSurfaces = [];
-    this._glassQueue = [];
-  },
-
-  _glassTick() {
-    if (!this._glassReady || !this._glass) return;
-    if (typeof this._glass.markDirty === 'function') {
-      try { this._glass.markDirty(); } catch (e) {}
-    }
+      c.mode = 'idle';
+      c._css = '';
+      c._oscAmp = 0; c._oscT = 0;
+      c.v = 0; c.vS = 0; c._set = false;
+      this._draw(c, true);
+    });
+    // шрифты могут загрузиться позже — пересчитать lb ещё раз
+    requestAnimationFrame(() => {
+      if (!this._on) return;
+      this._ctl.forEach(c => { if (c.el.isConnected) c.measureLb(); });
+    });
   },
 
   // ---------- вход / выход ----------
@@ -451,13 +461,12 @@ export const SettingsMenu = {
     this._rm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this._ctl.clear(); this._pages = []; this._tip = null;
     this._px = 0; this._tcss = ''; this._shown = -1;
+    this._scrollBound = false;
     this._lv = { brightness: Settings.current.brightness, minBrightness: Settings.current.minBrightness };
     this._snap = Object.assign({}, Settings.current);
     this.hasUnsavedChanges = false;
 
-    // сброс стекла
-    this._glass = null; this._glassReady = false;
-    this._glassQueue = []; this._glassSurfaces = []; this._glassKind = null;
+    this._glassLg = null; this._glassTop = null; this._glassReady = false;
 
     this.applyEngineVolumes(0);
     this._shell(box);
@@ -474,8 +483,26 @@ export const SettingsMenu = {
     this._preloadDemo();
     Ticker.start((dt, now) => this._tick(dt, now));
 
-    // ★ стекло — после того как fog примонтирован ★
+    // ★★★ КРИТИЧНО: пересчёт после layout ★★★
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (!this._on) return;
+        this._remeasureAll();
+        this._initTab();
+      });
+    });
+
     requestAnimationFrame(() => this._initGlass());
+    requestAnimationFrame(() => this._bindScroll());
+
+    // ResizeObserver на #pages — пересчёт при любом изменении размеров
+    if ('ResizeObserver' in window && this._pagesEl) {
+      this._ro2 = new ResizeObserver(() => {
+        if (!this._on) return;
+        this._remeasureAll();
+      });
+      this._ro2.observe(this._pagesEl);
+    }
 
     if (!this._rm && this._lay?.animate)
       this._lay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease-out' });
@@ -484,7 +511,7 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: жидкое стекло + нелинейная физика', ['start()']);
+    L('open', 'настройки: жидкое стекло + Force Touch + правильная инициализация', ['start()', '_remeasureAll ×2 rAF']);
   },
 
   async leave() {
@@ -512,9 +539,13 @@ export const SettingsMenu = {
 
   _cleanup() {
     Ticker.stop(); Fog.unmount();
-    this._clearGlassSurfaces();
-    if (this._glass) { try { this._glass.destroy?.(); } catch (e) {} this._glass = null; }
-    this._glassReady = false; this._glassKind = null;
+    if (this._glassTop) { try { this._glassTop.destroy?.(); } catch (e) {} this._glassTop = null; }
+    this._glassLg = null; this._glassReady = false;
+    if (this._ro2) { try { this._ro2.disconnect(); } catch (e) {} this._ro2 = null; }
+    if (this._scrollBound && this._pageScrollHandler && this._lay) {
+      try { this._lay.removeEventListener('scroll', this._pageScrollHandler, { capture: true }); } catch (e) {}
+    }
+    this._scrollBound = false; this._pageScrollHandler = null;
     if (this._ro) { this._ro.disconnect(); this._ro = null; }
     if (this._vis) { document.removeEventListener('visibilitychange', this._vis); this._vis = null; }
     if (this._dT) { clearTimeout(this._dT); this._dT = null; }
@@ -523,7 +554,7 @@ export const SettingsMenu = {
     this._track = null; this._pagesEl = null;
   },
 
-  // ---------- музыка (следует audioMode живьём, без modeOverride) ----------
+  // ---------- музыка ----------
   _ensureBuf(e) { if (e.loadedBuffers[MUSIC_ID] || this._mload) return;
     this._mload = (async () => { try {
       const r = await fetch(new URL(MUSIC_PATH, document.baseURI).href, { cache: 'force-cache' });
@@ -560,7 +591,7 @@ export const SettingsMenu = {
       this._again(0); this._fade('music', this._mT(), 700);
       if (this._mwatch) clearInterval(this._mwatch);
       this._mwatch = setInterval(() => this._ensureLoop(), 1200);
-      L('music-start', 'музыка: следует audioMode, бесконечный цикл', ['_forceLoop()', 'без modeOverride']);
+      L('music-start', 'музыка: следует audioMode', ['_forceLoop()']);
     } catch (x) { L('music-start', 'ошибка музыки', ['_startMusic()'], x, 'error'); } },
   _retryMusic() { if (this._mretry && this._on && !this._mus) { this._mretry = false; this._again(0); } },
   _stopDemo() { if (this._demo && window.SoundsEngine) { try { window.SoundsEngine.stop(this._demo); } catch (x) {} } this._demo = null; },
@@ -613,12 +644,28 @@ export const SettingsMenu = {
       this._retryMusic();
       const el = e.target.closest('.g-btn'); if (!el) return;
       const r = el.getBoundingClientRect();
-      el.style.setProperty('--gx', (((e.clientX - r.left) / r.width) * 100).toFixed(1) + '%');
-      el.style.setProperty('--gy', (((e.clientY - r.top) / r.height) * 100).toFixed(1) + '%');
+      const cx = (e.clientX - r.left) / r.width;
+      const cy = (e.clientY - r.top) / r.height;
+      const force = this._force(e, null);
+      el.style.setProperty('--gx', (cx * 100).toFixed(1) + '%');
+      el.style.setProperty('--gy', (cy * 100).toFixed(1) + '%');
+      el.style.setProperty('--px', ((cx - 0.5) * 2).toFixed(3));
+      el.style.setProperty('--py', ((cy - 0.5) * 2).toFixed(3));
+      el.style.setProperty('--force', force.toFixed(3));
       el.classList.add('pressed');
       el.classList.remove('rip'); void el.offsetWidth; el.classList.add('rip');
-      this._buzz(6, el);
+      this._buzz(6 + Math.round(force * 8), el);
     }, true);
+    host.addEventListener('pointermove', e => {
+      const el = e.target?.closest?.('.g-btn.pressed'); if (!el) return;
+      const r = el.getBoundingClientRect();
+      const cx = (e.clientX - r.left) / r.width;
+      const cy = (e.clientY - r.top) / r.height;
+      const force = this._force(e, null);
+      el.style.setProperty('--px', ((cx - 0.5) * 2).toFixed(3));
+      el.style.setProperty('--py', ((cy - 0.5) * 2).toFixed(3));
+      el.style.setProperty('--force', force.toFixed(3));
+    }, { passive: true });
     const up = e => { const el = e.target?.closest?.('.g-btn'); if (el) el.classList.remove('pressed'); };
     host.addEventListener('pointerup', up, true);
     host.addEventListener('pointercancel', up, true);
@@ -645,12 +692,6 @@ export const SettingsMenu = {
           </div>
         </nav>
         <style>${this._css()}</style>
-        <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-          <filter id="liquid-refract" x="-20%" y="-20%" width="140%" height="140%">
-            <feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves="2" seed="7" result="noise"/>
-            <feDisplacementMap in="SourceGraphic" in2="noise" scale="6" xChannelSelector="R" yChannelSelector="G"/>
-          </filter>
-        </svg>
       </div>`;
 
     box.querySelectorAll('.ico-w').forEach(w => {
@@ -674,10 +715,6 @@ export const SettingsMenu = {
     const saveBtn = box.querySelector('#btn-save');
     this._backBtn = backBtn; this._saveBtn = saveBtn;
     this._pressFX(box);
-
-    // ★ стекло на кнопки шапки (в очередь — регистрация когда init готов) ★
-    this._addGlassSurface(backBtn, { radius: 999, material: 'regular' });
-    this._addGlassSurface(saveBtn, { radius: 999, material: 'regular' });
 
     backBtn.onclick = async () => {
       if (this._dlg || this._leaving) return;
@@ -713,7 +750,7 @@ export const SettingsMenu = {
         TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
         this.applyEngineVolumes(160); this._audioMode();
         this._lv.brightness = Settings.current.brightness; this._lv.minBrightness = Settings.current.minBrightness;
-        this._bright(); }
+        this._bright(); requestAnimationFrame(() => this._remeasureAll()); }
     };
 
     const bar = box.querySelector('#tabbar');
@@ -758,7 +795,7 @@ export const SettingsMenu = {
     el.addEventListener('touchmove', rd, { passive: true });
     el.addEventListener('touchend', () => { c.touchF = 0; }, { passive: true }); },
 
-  // ---------- МОРФ-МЕНЮ (стекло на модалке) ----------
+  // ---------- МОРФ-МЕНЮ ----------
   _menu({ title = '', text = '', items = [], anchor = null }) {
     if (this._dlg) return Promise.resolve(null);
     this._dlg = true; this._buzz(10);
@@ -773,9 +810,6 @@ export const SettingsMenu = {
           `<button class="g-btn ${esc(b.cls || 'ghost')} mn-b" data-i="${i}"><span class="g-face">${esc(b.label)}</span><span class="b-rip"></span></button>`).join('')}</div>
       </div>`;
       ov.appendChild(pn); lay.appendChild(ov);
-
-      // ★ стекло на модалку ★
-      this._addGlassSurface(pn, { radius: 30, material: 'regular' });
 
       let anchorHidden = false;
       if (anchor) { anchor.style.visibility = 'hidden'; anchorHidden = true; }
@@ -827,7 +861,6 @@ export const SettingsMenu = {
         pn.style.transition = 'transform .34s cubic-bezier(.32,.72,0,1),opacity .34s ease,border-radius .34s';
         pn.style.transform = T0; pn.style.opacity = '0'; pn.style.borderRadius = '999px';
         this._dlg = false;
-        this._removeGlassSurface(pn);
         setTimeout(() => { ov.remove(); res(id); }, this._rm ? 110 : 350);
       };
       const onKey = e => {
@@ -846,7 +879,7 @@ export const SettingsMenu = {
     });
   },
 
-  // ---------- ОКНО (?) — стекло на тултипе ----------
+  // ---------- ОКНО (?) ----------
   _tipOpen(icon) {
     const text = icon.closest('[data-tooltip]')?.dataset.tooltip;
     if (!text) return;
@@ -858,9 +891,6 @@ export const SettingsMenu = {
     const pn = document.createElement('div'); pn.className = 'tip-pn';
     pn.innerHTML = `<div class="tip-in">${esc(text)}</div>`;
     lay.appendChild(catch_); lay.appendChild(pn);
-
-    // ★ стекло на тултип ★
-    this._addGlassSurface(pn, { radius: 20, material: 'regular' });
 
     const ir = icon.getBoundingClientRect();
     const lr = lay.getBoundingClientRect();
@@ -928,7 +958,6 @@ export const SettingsMenu = {
     pn.style.transition = 'transform .3s cubic-bezier(.4,0,.7,1),opacity .3s ease,border-radius .3s';
     pn.style.transform = st.T0; pn.style.opacity = '0'; pn.style.borderRadius = '50%';
     st.catch.remove();
-    this._removeGlassSurface(pn);
     setTimeout(() => pn.remove(), instant ? 70 : 310);
   },
 
@@ -952,7 +981,7 @@ export const SettingsMenu = {
     st._z = true;
   },
 
-  // ---------- ОЧИСТКА ЛОГОВ ----------
+  // ---------- ЛОГИ ----------
   async _clearLogs(filter) {
     try {
       if (window.WLogs?.clearAsync) {
@@ -1012,8 +1041,10 @@ export const SettingsMenu = {
     this._lay?.querySelectorAll('.tab').forEach(b => { const on = b.dataset.cat === cat;
       b.classList.toggle('on', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }); },
   _rebuild(i) { const p = this._pages[i]; if (!p) return;
+    p.querySelectorAll('.g-btn').forEach(el => el.classList.remove('glass-active'));
     p.innerHTML = ''; this._fill(p, TABS[i].id);
-    this._ctl.forEach((c, el) => { if (!el.isConnected) this._ctl.delete(el); }); },
+    this._ctl.forEach((c, el) => { if (!el.isConnected) this._ctl.delete(el); });
+    requestAnimationFrame(() => requestAnimationFrame(() => this._remeasureAll())); },
   _fill(p, cat) { p.setAttribute('role', 'tabpanel');
     if (cat === 'audio') this._pAudio(p);
     else if (cat === 'brightness') this._pBright(p);
@@ -1063,15 +1094,12 @@ export const SettingsMenu = {
       kw: KN_W, segW: 0,
       kwCur: 0, _kwW: 0, optKW: null,
       _oscAmp: 0, _oscT: 0,
-      pathAcc: 0, lastVib: 0, touchF: 0, touched: false,
+      touchF: 0, touched: false,
       startV: null, changed: false, lastV: null, _set: false,
       min: 0, max: 0, pos: [], rectL: 0, measured: false,
       _css: '', _fw: -1, _f: -1, _c: -1, _w: -1, _t: -99,
       onLive: o.onLive, onRelease: o.onRelease };
     this._ctl.set(el, c);
-
-    // ★ стекло на шайбу (material: clear — текст под ней читаем) ★
-    if (c.knob) this._addGlassSurface(c.knob, { radius: 999, material: 'clear', floating: true });
 
     c.valAt = x => Math.round(c.cMin + (clamp(x, c.min, c.max) - c.min) / ((c.max - c.min) || 1) * (c.cMax - c.cMin));
     c.measureLb = () => { const r = el.getBoundingClientRect();
@@ -1123,7 +1151,7 @@ export const SettingsMenu = {
       c.mode = 'drag';
       if (c.knob) { c.knob.style.setProperty('--rx', clamp(x - c.x + c.kw / 2, 0, c.kw) + 'px');
         c.knob.classList.remove('rip'); void c.knob.offsetWidth; c.knob.classList.add('rip'); }
-      this._buzz(this._vib ? Math.round(4 + c.f * 8) : 5, c.knob);
+      this._buzz(this._vib ? Math.round(4 + c.f * 10) : 5, c.knob);
       if (!c.grab) {
         if (isCap) { const i = clamp(Math.round((x - CAP_PAD) / c.segW - .5), 0, n - 1);
           go(c, c.pos[i]); this._setOpt(c, i); }
@@ -1199,7 +1227,6 @@ export const SettingsMenu = {
     c.changed = false;
   },
 
-  // ---------- тик ----------
   _tick(dt, now) {
     if (!this._on) { Ticker.stop(); return; }
     this._tipTick(dt);
@@ -1220,7 +1247,8 @@ export const SettingsMenu = {
       const p = fp(c.over);
       c.comp = sm(c.comp, fc(p), dt, C_SM);
       c.fS = sm(c.fS, c.f, dt, F_SM);
-      c.hold = sm(c.hold, c.downT ? 1 : 0, dt, 13);
+      const holdTarget = c.downT ? (0.4 + c.f * 0.6) : 0;
+      c.hold = sm(c.hold, holdTarget, dt, 13);
       c.x = clamp(c.x, c.min - W_PUSH, c.max + W_PUSH);
 
       this._draw(c);
@@ -1251,7 +1279,8 @@ export const SettingsMenu = {
       else tb.v = 0;
       tb.vS = sm(tb.vS, tb.v, dt, VSM);
       tb.fS = sm(tb.fS, tb.f, dt, F_SM);
-      tb.hold = sm(tb.hold, tb.downT ? 1 : 0, dt, 13);
+      const holdTarget = tb.downT ? (0.4 + tb.f * 0.6) : 0;
+      tb.hold = sm(tb.hold, holdTarget, dt, 13);
       tb.x = clamp(tb.x, tb.centers[0] - W_PUSH, tb.centers[TABS.length - 1] + W_PUSH);
       this._drawTab();
       if (tb.mode === 'idle' && !tb.downT) {
@@ -1269,11 +1298,8 @@ export const SettingsMenu = {
         }
       } else tb._idleT = 0;
     }
-
-    this._glassTick();
   },
 
-  // ★ _draw БЕЗ jY, с нелинейным растяжением ★
   _draw(c, force) {
     const k = c.knob; if (!k) return;
     const sp = Math.abs(c.vS);
@@ -1293,9 +1319,11 @@ export const SettingsMenu = {
 
     const st = this._rm ? 0 : Math.min(Math.pow(sp / ST_DIV, 1.2), ST_MAX);
     const press = 1 + PRESS_GROW * c.hold;
+    const forceY = 1 - c.fS * FORCE_PRESS_MAX;
+    const forceX = 1 + c.fS * 0.06;
     const d = c.fS * DEP;
-    let sx = (1 + st) * press * (1 - c.comp * .75) * (1 - d * .2);
-    let sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * press * (1 + c.comp * .55) * (1 - d * .7);
+    let sx = (1 + st) * press * forceX * (1 - c.comp * .75) * (1 - d * .2);
+    let sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * press * forceY * (1 + c.comp * .55) * (1 - d * .7);
     const sk = this._rm ? 0 : clamp(-c.vS / 1000, -SKEW, SKEW);
 
     const nowS = performance.now() / 1000;
@@ -1304,7 +1332,6 @@ export const SettingsMenu = {
     const vibY = vibAmp > 0.05 ? Math.cos(nowS * 63) * vibAmp : 0;
     const jAmp = this._rm ? 0 : Math.min(sp * VIB_JIT_X_K, VIB_JIT_X_MAX);
     const jX = jAmp > 0.05 ? Math.sin(nowS * 71) * jAmp : 0;
-    // ★ jY УБРАН — никакого вертикального дрожания ★
 
     const css = `translate3d(${(c.x + jX).toFixed(2)}px,${c.cy.toFixed(2)}px,0) ` +
       `translate(-50%,-50%) ` +
@@ -1316,6 +1343,7 @@ export const SettingsMenu = {
     if (force || Math.abs(c._f - c.fS) > .02) {
       k.style.setProperty('--depth', c.fS.toFixed(3));
       k.style.setProperty('--lift', ((1 - c.fS) * LIFT).toFixed(2) + 'px');
+      k.style.setProperty('--force', c.fS.toFixed(3));
       c._f = c.fS;
     }
     if (force || Math.abs(c._c - c.comp) > .015) {
@@ -1352,14 +1380,14 @@ export const SettingsMenu = {
   _initTab() { const bar = document.getElementById('tabbar'); if (!bar) return;
     this._measureTab();
     const i = TABS.findIndex(t => t.id === this.currentTab);
-    this._tab.x = this._tab.target = this._tab.centers[i];
+    this._tab.x = this._tab.target = this._tab.centers[i] || 0;
     this._tab.mode = 'idle';
     this._px = i;
     this._drawTab(true);
     const onR = () => { this._tab.rect = null;
       this._measureTab();
       const j = TABS.findIndex(t => t.id === this.currentTab);
-      this._tab.x = this._tab.target = this._tab.centers[j];
+      this._tab.x = this._tab.target = this._tab.centers[j] || 0;
       this._tab.v = 0; this._tab._css = ''; this._tab._set = false; this._tab.mode = 'idle';
       this._tab._oscAmp = 0; this._tab._oscT = 0;
       this._px = j;
@@ -1393,7 +1421,7 @@ export const SettingsMenu = {
     tb.downIdx = clamp(Math.floor((x - tb.pad) / tb.segW), 0, TABS.length - 1);
     tb.f = this._force(e, tb);
     tb.mode = 'drag'; tb.target = tb.x;
-    this._buzz(this._vib ? Math.round(4 + tb.f * 7) : 5); },
+    this._buzz(this._vib ? Math.round(4 + tb.f * 9) : 5); },
   _tMove(e) { const tb = this._tab; if (!tb.downT || !tb.rect) return;
     const x = e.clientX - tb.rect.left;
     tb.f = this._force(e, tb);
@@ -1416,14 +1444,15 @@ export const SettingsMenu = {
   _tCancel() { const tb = this._tab; tb.downT = 0; tb.drag = false; tb.f = 0; tb._lastX = null; tb.over = 0; tb._set = false;
     go(tb, tb.centers[TABS.findIndex(t => t.id === this.currentTab)]); },
 
-  // ★ _drawTab БЕЗ jY ★
   _drawTab(force) {
     const pill = document.getElementById('tabpill'); if (!pill) return;
     const tb = this._tab, sp = Math.abs(tb.vS);
 
     const st = this._rm ? 0 : Math.min(Math.pow(sp / ST_DIV, 1.2), ST_MAX * .85);
     const press = 1 + PRESS_GROW * tb.hold;
-    let sx = (1 + st) * press, sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * press;
+    const forceY = 1 - tb.fS * FORCE_PRESS_MAX * 0.7;
+    const forceX = 1 + tb.fS * 0.04;
+    let sx = (1 + st) * press * forceX, sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * press * forceY;
     sx *= (1 - tb.fS * DEP * .2); sy *= (1 - tb.fS * DEP * .7);
     const sk = this._rm ? 0 : clamp(-tb.vS / 1200, -SKEW * .6, SKEW * .6);
 
@@ -1440,7 +1469,11 @@ export const SettingsMenu = {
       `skewX(${sk.toFixed(2)}deg) ` +
       `scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
     if (force || css !== tb._css) { pill.style.transform = css; tb._css = css; }
-    if (force || Math.abs(tb._f - tb.fS) > .02) { pill.style.setProperty('--depth', tb.fS.toFixed(3)); tb._f = tb.fS; }
+    if (force || Math.abs(tb._f - tb.fS) > .02) {
+      pill.style.setProperty('--depth', tb.fS.toFixed(3));
+      pill.style.setProperty('--force', tb.fS.toFixed(3));
+      tb._f = tb.fS;
+    }
     const tilt = this._rm ? 0 : clamp(-tb.vS * .05, -5, 5);
     if (force || Math.abs(tb._t - tilt) > .1) { pill.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); tb._t = tilt; }
 
@@ -1476,7 +1509,6 @@ export const SettingsMenu = {
     }
   },
 
-  // ---------- страницы ----------
   _pAudio(p) { const c = Settings.current;
     p.insertAdjacentHTML('beforeend', `<div class="hint">Режим и громкость</div>
       ${this._capHTML('audioMode', 'Режим звука', [['mono', 'Моно'], ['stereo', 'Стерео'], ['dolby', 'Dolby']], c.audioMode, 'audioMode')}
@@ -1487,6 +1519,7 @@ export const SettingsMenu = {
     this._bind(p, 'masterVol', 'masterVolume', { onLive: v => this._fade('music', BASE * this._lin(v), 40) });
     this._bind(p, 'effectsVol', 'effectsVolume', { onLive: v => this._fade('effects', BASE * this._lin(v), 40) });
     this._rec(p, 'audio', 'Сброс звука', 'Вернуть рекомендуемые настройки звука?'); },
+
   _pBright(p) { const c = Settings.current;
     this._lv.brightness = c.brightness; this._lv.minBrightness = c.minBrightness;
     p.insertAdjacentHTML('beforeend', `<div class="hint">Экран и видимость</div>
@@ -1496,6 +1529,7 @@ export const SettingsMenu = {
     this._bind(p, 'brightness', 'brightness', { onLive: v => { this._lv.brightness = v; this._bright(); } });
     this._bind(p, 'minBrightness', 'minBrightness', { onLive: v => { this._lv.minBrightness = v; this._bright(); } });
     this._rec(p, 'brightness', 'Сброс яркости', 'Вернуть рекомендуемые настройки яркости?'); },
+
   _pGraph(p) { const c = Settings.current;
     p.insertAdjacentHTML('beforeend', `<div class="hint">Качество картинки</div>
       ${this._capHTML('shadows', 'Тени', [['ultra', 'Ультра'], ['high', 'Высокие'], ['medium', 'Средние'], ['low', 'Низкие'], ['simple', 'Простые'], ['off', 'Выкл']], c.shadows, 'shadows')}
@@ -1510,6 +1544,7 @@ export const SettingsMenu = {
     this._bind(p, 'textureQuality', 'textureQuality');
     this._bind(p, 'drawDistance', 'drawDistance');
     this._rec(p, 'graphics', 'Сброс графики', 'Вернуть рекомендуемые настройки графики?'); },
+
   _rec(p, cat, title, text) { const b = p.querySelector('#btn-rec'); if (!b) return;
     b.onclick = async () => { if (this._dlg) return;
       this._snd('click');
@@ -1522,6 +1557,7 @@ export const SettingsMenu = {
       if (cat === 'brightness') { this._lv.brightness = Settings.current.brightness;
         this._lv.minBrightness = Settings.current.minBrightness; this._bright(); }
       TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
+      requestAnimationFrame(() => this._remeasureAll());
       L('reset-category', 'категория: ' + cat, ['Settings.resetCategory()']); }; },
 
   _pSys(p) {
@@ -1566,6 +1602,7 @@ export const SettingsMenu = {
       this._lv.brightness = Settings.current.brightness; this._lv.minBrightness = Settings.current.minBrightness;
       this._bright(); this.applyEngineVolumes(160); this._audioMode();
       TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
+      requestAnimationFrame(() => this._remeasureAll());
       L('recommended-all', 'применены рекомендуемые настройки', ['Settings.reset()']); };
 
     p.querySelector('#s-logs').onclick = async e => { if (this._dlg) return;
@@ -1600,9 +1637,6 @@ export const SettingsMenu = {
   markChanged() { this._dirty(); },
   async saveSettings() { Settings.save(); this._snap = Object.assign({}, Settings.current); this._dirtyNow(); },
 
-  // ============================================================================
-  // ★ CSS (жидкое стекло: fallback + .glass-active для library) ★
-  // ============================================================================
   _css() { return `
 .settings-layout{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;
   background:#06050b;color:#fff;
@@ -1612,10 +1646,8 @@ export const SettingsMenu = {
 .veil{position:absolute;inset:0;z-index:1;pointer-events:none;
   background:radial-gradient(ellipse 130% 85% at 50% -5%,rgba(0,0,0,0) 42%,rgba(4,3,10,.5) 100%),
              linear-gradient(180deg,rgba(6,5,14,.42),rgba(6,5,14,0) 20%,rgba(6,5,14,0) 70%,rgba(6,5,14,.55));}
-.glass-content{position:absolute;inset:0;z-index:0;pointer-events:none;}
-.settings-layout>*:not(.fog-gl):not(.veil):not(.glass-content):not(.m-ov):not(.tip-pn):not(.tip-catch):not(#settings-exit-veil){position:relative;z-index:2;}
+.settings-layout>*:not(.fog-gl):not(.veil):not(.m-ov):not(.tip-pn):not(.tip-catch):not(#settings-exit-veil){position:relative;z-index:2;}
 
-/* ★ .glass-active: элементы, к которым применена библиотека — прозрачный фон ★ */
 .glass-active{background:transparent !important;border-color:transparent !important;
   box-shadow:none !important;-webkit-backdrop-filter:none !important;backdrop-filter:none !important;}
 .glass-active::before,.glass-active::after{display:none !important;}
@@ -1626,14 +1658,19 @@ export const SettingsMenu = {
 
 .g-btn{position:relative;padding:0;height:40px;min-width:96px;border:none;cursor:pointer;
   font-family:inherit;color:#fff;border-radius:999px;overflow:hidden;--gx:50%;--gy:50%;
+  --px:0;--py:0;--force:.5;
   background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.30);
-  -webkit-backdrop-filter:blur(14px) saturate(1.6);backdrop-filter:blur(14px) saturate(1.6);
+  -webkit-backdrop-filter:blur(16px) saturate(180%) brightness(1.08);
+  backdrop-filter:blur(16px) saturate(180%) brightness(1.08);
   box-shadow:
-    inset 0 1.5px 1px rgba(255,255,255,.62),
+    inset 0 1.5px 1px rgba(255,255,255,.68),
     inset 0 -1px 2px rgba(255,255,255,.16),
+    inset 1px 0 1px rgba(255,200,140,.18),
+    inset -1px 0 1px rgba(140,200,255,.18),
     0 6px 24px rgba(0,0,0,.48),
     0 0 0 1px rgba(255,255,255,.06);
-  transition:transform .3s cubic-bezier(.22,.9,.24,1),filter .2s ease,opacity .32s ease,box-shadow .24s ease,border-color .24s ease;}
+  transition:transform .3s cubic-bezier(.22,.9,.24,1),filter .2s ease,opacity .32s ease,box-shadow .24s ease,border-color .24s ease;
+  transform-style:preserve-3d;perspective:600px;}
 .g-btn:not(.glass-active)::before{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:1;
   background:linear-gradient(158deg,rgba(255,255,255,.50),rgba(255,255,255,.08) 34%,rgba(255,255,255,0) 58%,rgba(255,255,255,.24));
   -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 62%,#000 94%);
@@ -1650,8 +1687,17 @@ export const SettingsMenu = {
 .g-face{position:relative;z-index:3;display:flex;align-items:center;justify-content:center;
   height:100%;padding:0 22px;font-size:15px;font-weight:620;letter-spacing:-.1px;white-space:nowrap;
   text-shadow:0 1px 4px rgba(0,0,0,.55);}
-.g-btn.pressed,.g-btn:active{transform:scale(.93);filter:brightness(1.24);
-  box-shadow:inset 0 1px 1px rgba(255,255,255,.7),0 3px 12px rgba(0,0,0,.5);}
+
+.g-btn.pressed,.g-btn:active{
+  transform:scale(calc(.94 - var(--force,.5) * .05))
+            rotateX(calc(var(--py,0) * -6deg))
+            rotateY(calc(var(--px,0) * 6deg));
+  filter:brightness(calc(1.15 + var(--force,.5) * .15));
+  box-shadow:
+    inset 0 1px 1px rgba(255,255,255,.7),
+    inset 0 -3px 8px rgba(0,0,0,calc(var(--force,.5) * .35)),
+    0 3px 12px rgba(0,0,0,.5);}
+
 .g-btn.primary{background:rgba(255,52,52,.24);border-color:rgba(255,130,130,.6);}
 .g-btn.danger{background:rgba(158,16,16,.38);border-color:rgba(255,80,80,.55);}
 .g-btn.wide{width:100%;height:48px;}
@@ -1667,7 +1713,8 @@ export const SettingsMenu = {
 .track{display:flex;height:100%;width:100%;will-change:transform;}
 .page{flex:0 0 100%;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;
   padding:2px 0 18px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:11px;
-  scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.20) transparent;touch-action:pan-y;}
+  scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.20) transparent;touch-action:pan-y;
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}
 .page::-webkit-scrollbar{width:5px;}
 .page::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:3px;}
 .page>*{flex:0 0 auto;animation:rise .44s cubic-bezier(.22,.9,.24,1) backwards;}
@@ -1724,34 +1771,38 @@ export const SettingsMenu = {
 
 .knob{position:absolute;top:0;left:0;width:${KN_W}px;border-radius:999px;z-index:3;pointer-events:none;
   will-change:transform;
-  background:rgba(255,255,255,.04);
-  border:1px solid rgba(255,255,255,.55);
+  background:rgba(255,255,255,.05);
+  border:1px solid rgba(255,255,255,.58);
   box-shadow:
-    inset 0 1.5px 2px rgba(255,255,255,.85),
-    inset 0 -1px 2px rgba(255,255,255,.22),
+    inset 0 1.5px 2px rgba(255,255,255,.92),
+    inset 0 -1.5px 2px rgba(255,120,220,.24),
+    inset 1px 0 2px rgba(120,220,255,.22),
+    inset -1px 0 2px rgba(255,180,120,.20),
+    inset 0 0 18px rgba(255,255,255,.10),
     inset 0 0 14px rgba(255,255,255,calc(var(--comp,0)*.36)),
-    0 var(--lift,8px) 18px rgba(0,0,0,.45),
-    0 0 0 1px rgba(255,255,255,.08);}
+    0 var(--lift,8px) 22px rgba(0,0,0,.50),
+    0 0 0 1px rgba(255,255,255,.10);
+  transform-style:preserve-3d;}
 .knob.kl{height:${KN_HL}px;}
 .knob.kc{height:${KN_HC}px;}
 
-/* CSS-фолбэк жидкого стекла (только если библиотека НЕ применилась) */
+/* CSS-стекло на шайбе: blur + чистый центр (82% прозрачен) + яркий rim */
 .knob:not(.glass-active)::before{content:'';position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;z-index:0;
-  -webkit-backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
-  backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
-  -webkit-mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);
-  mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);
-  filter:url(#liquid-refract);}
+  -webkit-backdrop-filter:blur(14px) saturate(190%) brightness(1.10);
+  backdrop-filter:blur(14px) saturate(190%) brightness(1.10);
+  -webkit-mask-image:radial-gradient(ellipse 100% 100% at 50% 50%,transparent 82%,rgba(0,0,0,.45) 92%,#000 100%);
+  mask-image:radial-gradient(ellipse 100% 100% at 50% 50%,transparent 82%,rgba(0,0,0,.45) 92%,#000 100%);}
 
 .knob:not(.glass-active) .rim{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;
-  background:linear-gradient(156deg,rgba(255,255,255,.92),rgba(255,255,255,.18) 30%,rgba(255,255,255,0) 56%,rgba(255,255,255,.52));
-  -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 58%,#000 92%);
-  mask-image:radial-gradient(ellipse at 50% 50%,transparent 58%,#000 92%);}
+  background:linear-gradient(156deg,rgba(255,255,255,.96),rgba(255,255,255,.20) 30%,rgba(255,255,255,0) 56%,rgba(255,255,255,.55));
+  -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 70%,#000 96%);
+  mask-image:radial-gradient(ellipse at 50% 50%,transparent 70%,#000 96%);}
 .knob:not(.glass-active) .spec{position:absolute;left:10%;right:10%;top:8%;height:34%;border-radius:999px;pointer-events:none;z-index:3;
-  background:linear-gradient(180deg,rgba(255,255,255,.72),rgba(255,255,255,.05) 75%,rgba(255,255,255,0));
-  filter:blur(1.5px);opacity:.85;
+  background:linear-gradient(180deg,rgba(255,255,255,.78),rgba(255,255,255,.05) 75%,rgba(255,255,255,0));
+  filter:blur(1.5px);opacity:.88;
   transform:translateX(var(--tilt,0px));
   mix-blend-mode:screen;}
+
 .ripple{position:absolute;top:50%;left:var(--rx,50%);width:8px;height:8px;z-index:5;pointer-events:none;
   transform:translate(-50%,-50%);border-radius:50%;border:1.5px solid rgba(255,255,255,.6);opacity:0;}
 .knob.rip .ripple{animation:rip .58s cubic-bezier(.22,.9,.24,1);}
@@ -1789,36 +1840,43 @@ export const SettingsMenu = {
 .tab-lbl{font-size:10.5px;font-weight:640;letter-spacing:-.05px;}
 .tabpill{position:absolute;left:0;top:50%;z-index:2;border-radius:999px;pointer-events:none;
   will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.44);
-  box-shadow:inset 0 1px 1px rgba(255,255,255,.62),inset 0 -1px 2px rgba(255,255,255,.2),0 6px 20px rgba(0,0,0,.42);}
+  box-shadow:
+    inset 0 1.5px 2px rgba(255,255,255,.85),
+    inset 0 -1px 2px rgba(255,255,255,.22),
+    inset 1px 0 1px rgba(255,200,140,.18),
+    inset -1px 0 1px rgba(140,200,255,.18),
+    0 6px 20px rgba(0,0,0,.42);
+  transform-style:preserve-3d;}
 .tabpill:not(.glass-active)::before{content:'';position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;z-index:0;
-  -webkit-backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
-  backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
-  -webkit-mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);
-  mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);}
+  -webkit-backdrop-filter:blur(14px) saturate(190%) brightness(1.10);
+  backdrop-filter:blur(14px) saturate(190%) brightness(1.10);
+  -webkit-mask-image:radial-gradient(ellipse 100% 100% at 50% 50%,transparent 82%,rgba(0,0,0,.45) 92%,#000 100%);
+  mask-image:radial-gradient(ellipse 100% 100% at 50% 50%,transparent 82%,rgba(0,0,0,.45) 92%,#000 100%);}
 .tabpill .rim{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;
-  background:linear-gradient(156deg,rgba(255,255,255,.92),rgba(255,255,255,.18) 30%,rgba(255,255,255,0) 56%,rgba(255,255,255,.52));
-  -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 58%,#000 92%);
-  mask-image:radial-gradient(ellipse at 50% 50%,transparent 58%,#000 92%);}
+  background:linear-gradient(156deg,rgba(255,255,255,.96),rgba(255,255,255,.20) 30%,rgba(255,255,255,0) 56%,rgba(255,255,255,.55));
+  -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 70%,#000 96%);
+  mask-image:radial-gradient(ellipse at 50% 50%,transparent 70%,#000 96%);}
 .tabpill .spec{position:absolute;left:10%;right:10%;top:8%;height:34%;border-radius:999px;pointer-events:none;z-index:3;
-  background:linear-gradient(180deg,rgba(255,255,255,.72),rgba(255,255,255,.05) 75%,rgba(255,255,255,0));
-  filter:blur(1.5px);opacity:.85;transform:translateX(var(--tilt,0px));mix-blend-mode:screen;}
+  background:linear-gradient(180deg,rgba(255,255,255,.78),rgba(255,255,255,.05) 75%,rgba(255,255,255,0));
+  filter:blur(1.5px);opacity:.88;transform:translateX(var(--tilt,0px));mix-blend-mode:screen;}
 
 .m-ov{position:absolute;inset:0;z-index:80;background:rgba(0,0,0,0);transition:background .3s ease;}
-.m-ov.show{background:rgba(3,2,8,.5);}
+.m-ov.show{background:rgba(3,2,8,.18);}
 .m-pn{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:81;
   width:min(90%,362px);box-sizing:border-box;padding:20px;border-radius:30px;
-  background:rgba(30,26,46,.62);
-  -webkit-backdrop-filter:blur(34px) saturate(1.9) brightness(1.06);
-  backdrop-filter:blur(34px) saturate(1.9) brightness(1.06);
-  border:1px solid rgba(255,255,255,.22);
+  background:rgba(30,26,46,.42);
+  -webkit-backdrop-filter:blur(34px) saturate(1.9) brightness(1.10);
+  backdrop-filter:blur(34px) saturate(1.9) brightness(1.10);
+  border:1px solid rgba(255,255,255,.28);
   box-shadow:
-    inset 0 1px 0 rgba(255,255,255,.45),
+    inset 0 1px 0 rgba(255,255,255,.50),
     inset 0 -1px 0 rgba(255,255,255,.05),
+    inset 1px 0 2px rgba(255,200,140,.14),
+    inset -1px 0 2px rgba(140,200,255,.14),
     0 30px 72px rgba(0,0,0,.62),
     0 0 0 1px rgba(255,255,255,.05);
-  overflow:hidden;transform-origin:center;}
-.m-pn:not(.glass-active)::before{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
-  filter:url(#liquid-refract);}
+  overflow:hidden;transform-origin:center;
+  transform-style:preserve-3d;}
 .m-in{display:flex;flex-direction:column;position:relative;z-index:1;}
 .mn-title{font-size:18px;font-weight:680;letter-spacing:-.3px;margin-bottom:6px;text-align:center;
   text-shadow:0 2px 12px rgba(0,0,0,.6);}
@@ -1831,16 +1889,19 @@ export const SettingsMenu = {
 .tip-catch{position:absolute;inset:0;z-index:88;background:transparent;}
 .tip-pn{position:absolute;z-index:89;box-sizing:border-box;padding:14px 16px;border-radius:20px;
   max-width:260px;touch-action:none;cursor:grab;will-change:transform;
-  background:rgba(28,24,44,.66);
-  -webkit-backdrop-filter:blur(26px) saturate(1.8) brightness(1.05);
-  backdrop-filter:blur(26px) saturate(1.8) brightness(1.05);
-  border:1px solid rgba(255,255,255,.24);
+  background:rgba(28,24,44,.45);
+  -webkit-backdrop-filter:blur(26px) saturate(1.8) brightness(1.08);
+  backdrop-filter:blur(26px) saturate(1.8) brightness(1.08);
+  border:1px solid rgba(255,255,255,.28);
   box-shadow:
-    inset 0 1px 0 rgba(255,255,255,.42),
+    inset 0 1px 0 rgba(255,255,255,.45),
     inset 0 -1px 0 rgba(255,255,255,.05),
+    inset 1px 0 2px rgba(255,200,140,.14),
+    inset -1px 0 2px rgba(140,200,255,.14),
     0 18px 46px rgba(0,0,0,.58),
     0 0 0 1px rgba(255,255,255,.05);
-  transform-origin:center;}
+  transform-origin:center;
+  transform-style:preserve-3d;}
 .tip-pn.grab{cursor:grabbing;}
 .tip-in{font-size:12.5px;line-height:1.5;color:rgba(255,255,255,.92);
   text-shadow:0 1px 3px rgba(0,0,0,.5);}

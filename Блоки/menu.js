@@ -2,13 +2,15 @@
 // ============================================================================
 // Woland's Mansion — Главное меню. ПОЛНАЯ ВЕРСИЯ.
 // ----------------------------------------------------------------------------
+// ★ FIX: start('title') и start('menu') теперь ведут себя ИДЕНТИЧНО —
+//   при возврате из любого блока меню запускается заново: анимация логотипа,
+//   фона, надписи «Нажмите на экран!», двойная вибрация [45, 90, 45] →
+//   пользователь тапает → пункты меню (как при index → menu).
 // • Титул НЕЛЬЗЯ прервать до «Нажмите на экран» (pointer-events:none + флаг
 //   _titleReady). В момент готовности — ДВОЙНАЯ вибрация [45, 90, 45].
 // • Вибрация 3D-кнопок: 8 мс нажатие, 10 мс выбор.
 // • НЕСУЩЕСТВУЮЩИЙ блок → WError.blockLoad (экран Error.js), меню НЕ
 //   восстанавливается и не перезапускается без звука.
-// • Возврат из модулей: Menu.start('menu') — плавное появление (fade layout,
-//   кнопки сразу, «Титульный экран» через 600 мс).
 // • МУЗЫКА: источник хранится в this._musicSource + штамп режима
 //   this._musicMode. Если режим звука сменился (mono/stereo/dolby) или
 //   источник умер (stopAll/выход из настроек) — музыка ПЕРЕЗАПУСКАЕТСЯ в
@@ -106,11 +108,13 @@ export const Menu = {
 
   start(mode = 'title') {
     if (mode !== 'title' && mode !== 'menu') mode = 'title';
-    this.currentState = mode;
+    // ★ FIX: 'title' и 'menu' теперь ведут себя идентично — полная анимация титула.
+    //   Параметр mode сохранён для API-совместимости (логирование).
+    this.currentState = 'title';
     this.isTransitioning = false;
     this.currentScreen = 'main';
     this.duck = 1;
-    this._titleReady = (mode === 'menu');
+    this._titleReady = false;
 
     const container = document.getElementById('game-container');
     if (!container) throw new Error('game-container was not found');
@@ -185,42 +189,29 @@ export const Menu = {
     const footerEl = container.querySelector('.woland-menu__footer');
     const titleScreen = container.querySelector('.woland-menu__title-screen');
 
-    if (window.WLogs) window.WLogs.info('menu', 'start', 'меню отрисовано, mode=' + mode, ['container.innerHTML = ...', 'this.isMounted = true']);
+    if (window.WLogs) window.WLogs.info('menu', 'start',
+      'меню отрисовано, mode=' + mode + ' (титул всегда)',
+      ['container.innerHTML = ...', 'this.isMounted = true']);
 
     if (window.SoundsEngine) {
       window.SoundsEngine.init();
-      // ★ музыка на 900мс — во время белого перехода; сама следит за режимом ★
+      // ★ музыка на 900мс — во время белой вспышки/анимации; сама следит за режимом ★
       this._ensureMusic(900);
     }
 
-    if (mode === 'title') {
-      // ---------- РЕЖИМ ТИТУЛА ----------
-      menuEl.classList.add('active');
-      footerEl.style.opacity = '1';
-      setTimeout(() => { logoEl.classList.add('animate-in'); }, 1300);
-      setTimeout(() => {
-        pressText.style.opacity = '1';
-        pressText.classList.add('show');
-        titleScreen.style.pointerEvents = 'auto';
-        this._titleReady = true;
-        this._vibrate([45, 90, 45]);   // ★ двойная вибрация разблокировки сенсора ★
-        if (window.WLogs) window.WLogs.info('menu', 'title-ready', 'титульный экран готов к клику',
-          ["pressText.classList.add('show')", 'titleScreen.style.pointerEvents = auto', 'vibrate [45,90,45]']);
-      }, 3500);
-    } else {
-      // ---------- РЕЖИМ MENU: плавный возврат из блока ----------
-      menuEl.classList.add('active', 'menu-mode');
-      logoEl.classList.add('animate-in');
-      footerEl.style.opacity = '1';
-      this.renderScreen('main', container, false);
-      setTimeout(() => {
-        backBtn.style.transition = 'opacity 1s ease';
-        backBtn.style.opacity = '1';
-        backBtn.style.pointerEvents = 'auto';
-      }, 600);
-      if (window.WLogs) window.WLogs.info('menu', 'menu-return', 'плавный возврат из блока в меню',
-        ["menuEl.classList.add('menu-mode')", 'renderScreen(main, animateIn=false)']);
-    }
+    // ---------- РЕЖИМ ТИТУЛА (единый для 'title' и 'menu') ----------
+    menuEl.classList.add('active');
+    footerEl.style.opacity = '1';
+    setTimeout(() => { logoEl.classList.add('animate-in'); }, 1300);
+    setTimeout(() => {
+      pressText.style.opacity = '1';
+      pressText.classList.add('show');
+      titleScreen.style.pointerEvents = 'auto';
+      this._titleReady = true;
+      this._vibrate([45, 90, 45]);   // ★ двойная вибрация разблокировки сенсора ★
+      if (window.WLogs) window.WLogs.info('menu', 'title-ready', 'титульный экран готов к клику',
+        ["pressText.classList.add('show')", 'titleScreen.style.pointerEvents = auto', 'vibrate [45,90,45]']);
+    }, 3500);
 
     const playThunder = () => {
       if (!window.SoundsEngine) return;
@@ -395,6 +386,7 @@ export const Menu = {
       if (!this._titleReady) return;                 // ★ титул нельзя прервать до готовности ★
       if (this.isTransitioning || this.currentState === 'menu') return;
       this.isTransitioning = true;
+      this.currentState = 'menu';                    // ★ FIX: корректно переключаем состояние
       this.duck = 0.5;
       menuEl.classList.add('menu-mode', 'dark-shade');
       if (window.SoundsEngine) window.SoundsEngine.play('transition', {
@@ -420,7 +412,7 @@ export const Menu = {
         backBtn.style.opacity = '1';
         backBtn.style.pointerEvents = 'auto';
         this.isTransitioning = false;
-        if (window.WLogs) window.WLogs.info('menu', 'go-to-menu', 'переход в главное меню, duck=0.5', ['goToMenu()', 'this.duck = 0.5']);
+        if (window.WLogs) window.WLogs.info('menu', 'go-to-menu', 'переход в главное меню, duck=0.5', ['goToMenu()', 'this.currentState = menu', 'this.duck = 0.5']);
       }, 1500);
     };
     container.querySelector('.woland-menu__title-screen').onclick = () => goToMenu();
@@ -429,6 +421,7 @@ export const Menu = {
       backBtn.onclick = () => {
         if (this.isTransitioning) return;
         this.isTransitioning = true;
+        this.currentState = 'title';                 // ★ возврат к титулу — снова title
         this.duck = 1;
         this._vibrate(8);
         if (window.SoundsEngine) window.SoundsEngine.play('btn_back', {
@@ -441,7 +434,6 @@ export const Menu = {
         btnContainer.innerHTML = '';
         menuEl.classList.remove('menu-mode', 'dark-shade');
         this._titleReady = false;
-        this.currentState = 'title';
         titleScreen.style.pointerEvents = 'none';
         pressText.classList.remove('show');
         pressText.style.opacity = '0';

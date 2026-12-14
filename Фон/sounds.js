@@ -15,9 +15,6 @@ class SoundEngine {
         this.audioMode = 'stereo';
         this.volumes = { music: 0.32, effects: 0.8 };
         this.dolbyIntensity = 100;
-        this.convolver = null;
-        this.reverbGain = null;
-        this._verticalImpulse = null;
         this._dolbyGraphs = new Set();
         this._chains = new WeakMap();
 
@@ -57,19 +54,6 @@ class SoundEngine {
         this.masterEffects = this.ctx.createGain();
         this.masterMusic.connect(this.ctx.destination);
         this.masterEffects.connect(this.ctx.destination);
-        this.convolver = this.ctx.createConvolver();
-        this.reverbGain = this.ctx.createGain();
-        const rate = this.ctx.sampleRate;
-        const length = rate * 2.5;
-        const impulse = this.ctx.createBuffer(2, length, rate);
-        for (let i = 0; i < 2; i++) {
-            const channel = impulse.getChannelData(i);
-            for (let j = 0; j < length; j++) channel[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / length, 2.5);
-        }
-        this.convolver.buffer = impulse;
-        this.convolver.connect(this.reverbGain);
-        this.reverbGain.connect(this.masterEffects);
-        this.reverbGain.gain.value = 0.3;
         this.setMasterVolume('music', this.volumes.music);
         this.setMasterVolume('effects', this.volumes.effects);
         return this.ctx;
@@ -205,72 +189,16 @@ class SoundEngine {
     }
     getNormInfo(id, normalize) { return this.normMeta[id + '|' + (normalize ? '1' : '0')] || null; }
 
-    _dolbyParams(intensity) {
-        const i = intensity / 100;
-        return {
-            sideGain: 0.2 + i * 0.7, midGain: 0.8 - i * 0.35,
-            topShelf: 2 + i * 10, bottomShelf: 1 + i * 7,
-            surround: i * 0.4, topDelay: 0.0001 + i * 0.0006,
-            bottomDelay: 0.0001, phaseQ: 0.3 + i * 1.2
-        };
-    }
-
-    _getVerticalImpulse() {
-        if (this._verticalImpulse) return this._verticalImpulse;
-        const sr = this.ctx.sampleRate;
-        const len = Math.floor(sr * 1.2);
-        const imp = this.ctx.createBuffer(2, len, sr);
-        for (let c = 0; c < 2; c++) {
-            const d = imp.getChannelData(c);
-            for (let j = 0; j < len; j++) d[j] = (Math.random() * 2 - 1) * Math.exp(-j / (sr * 0.2));
-        }
-        this._verticalImpulse = imp;
-        return imp;
-    }
-
     _buildVerticalDolby(input, output) {
-        const ctx = this.ctx;
-        const p = this._dolbyParams(this.dolbyIntensity);
-        const splitter = ctx.createChannelSplitter(2);
-        const merger = ctx.createChannelMerger(2);
-        const midGain = ctx.createGain(); midGain.gain.value = p.midGain;
-        const sideGain = ctx.createGain(); sideGain.gain.value = p.sideGain;
-        const inv = ctx.createGain(); inv.gain.value = -1;
-        const topShelf = ctx.createBiquadFilter(); topShelf.type='highshelf'; topShelf.frequency.value=4000; topShelf.gain.value=p.topShelf;
-        const bottomShelf = ctx.createBiquadFilter(); bottomShelf.type='lowshelf'; bottomShelf.frequency.value=250; bottomShelf.gain.value=p.bottomShelf;
-        const topDelay = ctx.createDelay(0.01); topDelay.delayTime.value=p.topDelay;
-        const bottomDelay = ctx.createDelay(0.01); bottomDelay.delayTime.value=p.bottomDelay;
-        const topGain = ctx.createGain();
-        const bottomGain = ctx.createGain();
-        const surroundSend = ctx.createGain(); surroundSend.gain.value=p.surround;
-        const convolver = ctx.createConvolver(); convolver.buffer=this._getVerticalImpulse(); convolver.normalize=true;
-        const apTop = ctx.createBiquadFilter(); apTop.type='allpass'; apTop.frequency.value=1200; apTop.Q.value=p.phaseQ;
-        const apBot = ctx.createBiquadFilter(); apBot.type='allpass'; apBot.frequency.value=1200; apBot.Q.value=p.phaseQ;
-        input.connect(splitter);
-        splitter.connect(midGain, 0); splitter.connect(midGain, 1);
-        splitter.connect(sideGain, 0); splitter.connect(inv, 1); inv.connect(sideGain);
-        sideGain.connect(topShelf); topShelf.connect(topDelay); topDelay.connect(topGain);
-        midGain.connect(bottomShelf); bottomShelf.connect(bottomDelay); bottomDelay.connect(bottomGain);
-        sideGain.connect(surroundSend); surroundSend.connect(convolver); convolver.connect(topGain);
-        topGain.connect(apTop); apTop.connect(merger, 0, 0);
-        bottomGain.connect(apBot); apBot.connect(merger, 0, 1);
-        merger.connect(output);
-        const nodes = [splitter, merger, midGain, sideGain, inv, topShelf, bottomShelf,
-                       topDelay, bottomDelay, topGain, bottomGain, surroundSend, convolver, apTop, apBot];
+        // Keep legacy Dolby requests compatible without adding the noisy, colorizing DSP.
+        input.connect(output);
+        const engine = this;
         const graph = {
-            apply: (intensity) => {
-                const q = this._dolbyParams(intensity);
-                const t = ctx.currentTime, tau = 0.03;
-                sideGain.gain.setTargetAtTime(q.sideGain, t, tau);
-                midGain.gain.setTargetAtTime(q.midGain, t, tau);
-                topShelf.gain.setTargetAtTime(q.topShelf, t, tau);
-                bottomShelf.gain.setTargetAtTime(q.bottomShelf, t, tau);
-                surroundSend.gain.setTargetAtTime(q.surround, t, tau);
-                topDelay.delayTime.setTargetAtTime(q.topDelay, t, tau);
-                apTop.Q.setTargetAtTime(q.phaseQ, t, tau);
-                apBot.Q.setTargetAtTime(q.phaseQ, t, tau);
-            },
-            destroy: () => { nodes.forEach(n => { try { n.disconnect(); } catch (e) {} }); this._dolbyGraphs.delete(graph); }
+            apply() {},
+            destroy: () => {
+                try { input.disconnect(output); } catch (e) {}
+                engine._dolbyGraphs.delete(graph);
+            }
         };
         this._dolbyGraphs.add(graph);
         return graph;

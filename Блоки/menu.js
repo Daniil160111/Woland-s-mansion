@@ -1,19 +1,21 @@
 // Блоки/menu.js
 // ============================================================================
-// Woland's Mansion — Главное меню. iOS-стекло БЕЗ преломления и отражений.
+// Woland's Mansion — Главное меню. ПОЛНАЯ ВЕРСИЯ.
 // ----------------------------------------------------------------------------
-// • Титул НЕЛЬЗЯ прервать до появления «Нажмите на экран» (pointer-events:
-//   none + флаг _titleReady). В момент появления — ДВОЙНАЯ вибрация
-//   [45, 90, 45] (разблокировка сенсора).
-// • Переход в НЕСУЩЕСТВУЮЩИЙ блок → WError.blockLoad (экран Error.js),
-//   меню НЕ восстанавливается (не перезапускается без звука).
-// • Возврат из модулей (Настройки/Игра/Об игре): Menu.start('menu') —
-//   плавное появление: layout fade-in + каскад кнопок.
-// • Вибрация 3D-кнопок: 8 мс (нажатие), 10 мс (выбор).
-// ----------------------------------------------------------------------------
-// • Преломление/отражения УДАЛЕНЫ. Стекло = матовый blur + кромка.
-// • Молнии + гром (основной + случайное эхо).
-// • WebGL-туман 24 к/с.
+// • Титул НЕЛЬЗЯ прервать до «Нажмите на экран» (pointer-events:none + флаг
+//   _titleReady). В момент готовности — ДВОЙНАЯ вибрация [45, 90, 45].
+// • Вибрация 3D-кнопок: 8 мс нажатие, 10 мс выбор.
+// • НЕСУЩЕСТВУЮЩИЙ блок → WError.blockLoad (экран Error.js), меню НЕ
+//   восстанавливается и не перезапускается без звука.
+// • Возврат из модулей: Menu.start('menu') — плавное появление (fade layout,
+//   кнопки сразу, «Титульный экран» через 600 мс).
+// • МУЗЫКА: источник хранится в this._musicSource + штамп режима
+//   this._musicMode. Если режим звука сменился (mono/stereo/dolby) или
+//   источник умер (stopAll/выход из настроек) — музыка ПЕРЕЗАПУСКАЕТСЯ в
+//   новом режиме. Больше нет «всегда dolby» и «меню без звука».
+// • Громкость меню считает кривую settings-manager (volumeToLinear),
+//   поэтому 101–150% совпадают с настройками.
+// • Молнии + гром (основной + эхо), лого-анимация, duck 0.5 — как раньше.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -34,7 +36,9 @@ export const Menu = {
   currentScreen: 'main',
   gameMode: null,
   duck: 1,
-  _titleReady: false,                  // ★ флаг готовности титула ★
+  _titleReady: false,
+  _musicSource: null,
+  _musicMode: null,
 
   buttonsConfig: {
     main: [
@@ -54,28 +58,59 @@ export const Menu = {
     ]
   },
 
-  // ★ БАЗА 1.0 — множитель ползунка живёт ТОЛЬКО в шине (settings-manager) ★
-  getMusicVolume(base = 1.0) {
-    const mult = (Settings.current.masterVolume || 100) / 100;
-    return base * mult;
+  // ★ кривая громкости КАК в settings-manager (0..150, выше 100 — усиление) ★
+  _lin(pct) {
+    if (Settings.volumeToLinear) return Settings.volumeToLinear(pct);
+    const p = Math.max(0, Math.min(150, Number(pct) || 0));
+    return p <= 100 ? p / 100 : Math.pow(10, 0.12 * (p - 100) / 20);
   },
-  getEffectsVolume(base = 1.0) {
-    const mult = (Settings.current.effectsVolume || 100) / 100;
-    return base * mult;
-  },
+  getMusicVolume(base = 1.0) { return base * this._lin(Settings.current.masterVolume ?? 100); },
+  getEffectsVolume(base = 1.0) { return base * this._lin(Settings.current.effectsVolume ?? 100); },
 
   _vibrate(ms) {
     try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {}
   },
 
+  // ---------- музыка меню: перезапуск при смене режима и после стопов ----------
+  _ensureMusic(delayMs = 0) {
+    const run = () => {
+      const e = window.SoundsEngine; if (!e) { setTimeout(run, 120); return; }
+      if (!e.loadedBuffers || !e.loadedBuffers['menu_theme']) { setTimeout(run, 100); return; }
+      const mode = Settings.current.audioMode;
+      // уже играет в актуальном режиме — ничего не делаем
+      if (this._musicSource && this._musicMode === mode) return;
+      // старый источник (другой режим / остаток после stopAll) — гасим
+      if (this._musicSource) { try { e.stop(this._musicSource); } catch (x) {} this._musicSource = null; }
+      const finalVol = this.getMusicVolume(1.0);
+      try { e.setMasterVolume('music', 0); } catch (x) {}
+      const src = e.play('menu_theme', {
+        loop: true, type: 'music', dolby: false, loopEndOffset: 0.41, volume: finalVol
+      });
+      if (!src) { setTimeout(run, 150); return; }
+      this._musicSource = src;
+      this._musicMode = mode;
+      e.currentMusicTrack = 'menu_theme';
+      try { src.addEventListener('ended', () => { if (this._musicSource === src) this._musicSource = null; }); } catch (x) {}
+      let vol = 0; const step = finalVol / 20;
+      const fadeIn = setInterval(() => {
+        vol += step;
+        if (vol >= finalVol) { vol = finalVol; clearInterval(fadeIn); }
+        try { e.setMasterVolume('music', vol); } catch (x) {}
+      }, 50);
+      if (window.WLogs) window.WLogs.info('menu', 'music-start',
+        'музыка меню запущена, vol=' + finalVol.toFixed(3) + ', режим=' + mode,
+        ["SoundsEngine.play('menu_theme', ...)", 'fadeIn setInterval']);
+    };
+    if (delayMs > 0) setTimeout(run, delayMs); else run();
+  },
+
   start(mode = 'title') {
-    // ★ поддерживаем 'title' и 'menu' (возврат из модуля) ★
     if (mode !== 'title' && mode !== 'menu') mode = 'title';
     this.currentState = mode;
     this.isTransitioning = false;
     this.currentScreen = 'main';
     this.duck = 1;
-    this._titleReady = (mode === 'menu');          // ★ menu сразу готов к вводу ★
+    this._titleReady = (mode === 'menu');
 
     const container = document.getElementById('game-container');
     if (!container) throw new Error('game-container was not found');
@@ -154,30 +189,8 @@ export const Menu = {
 
     if (window.SoundsEngine) {
       window.SoundsEngine.init();
-
-      const playMenuMusic = () => {
-        if (window.SoundsEngine.loadedBuffers && window.SoundsEngine.loadedBuffers['menu_theme']) {
-          if (window.SoundsEngine.currentMusicTrack !== 'menu_theme') {
-            window.SoundsEngine.setMasterVolume('music', 0);
-            const finalVol = this.getMusicVolume(1.0);
-            const isDolby = Settings.current.audioMode === 'dolby';
-            window.SoundsEngine.play('menu_theme', {
-              loop: true, type: 'music', dolby: isDolby, loopEndOffset: 0.41, volume: finalVol
-            });
-            window.SoundsEngine.currentMusicTrack = 'menu_theme';
-            let vol = 0; const step = finalVol / 20;
-            const fadeIn = setInterval(() => {
-              vol += step;
-              if (vol >= finalVol) { vol = finalVol; clearInterval(fadeIn); }
-              window.SoundsEngine.setMasterVolume('music', vol);
-            }, 50);
-            if (window.WLogs) window.WLogs.info('menu', 'music-start', 'музыка меню запущена, vol=' + finalVol.toFixed(3), ["SoundsEngine.play('menu_theme', ...)", 'fadeIn setInterval']);
-          }
-        } else setTimeout(playMenuMusic, 100);
-      };
-
-      // ★ музыка на 900мс — во время белого перехода ★
-      setTimeout(playMenuMusic, 900);
+      // ★ музыка на 900мс — во время белого перехода; сама следит за режимом ★
+      this._ensureMusic(900);
     }
 
     if (mode === 'title') {
@@ -185,31 +198,28 @@ export const Menu = {
       menuEl.classList.add('active');
       footerEl.style.opacity = '1';
       setTimeout(() => { logoEl.classList.add('animate-in'); }, 1300);
-
       setTimeout(() => {
         pressText.style.opacity = '1';
         pressText.classList.add('show');
         titleScreen.style.pointerEvents = 'auto';
         this._titleReady = true;
-        // ★ ДВОЙНАЯ вибрация «разблокировки сенсора» ★
-        this._vibrate([45, 90, 45]);
-        if (window.WLogs) window.WLogs.info('menu', 'title-ready', 'титульный экран готов к клику', ["pressText.classList.add('show')", 'titleScreen.style.pointerEvents = auto', 'vibrate [45,90,45]']);
+        this._vibrate([45, 90, 45]);   // ★ двойная вибрация разблокировки сенсора ★
+        if (window.WLogs) window.WLogs.info('menu', 'title-ready', 'титульный экран готов к клику',
+          ["pressText.classList.add('show')", 'titleScreen.style.pointerEvents = auto', 'vibrate [45,90,45]']);
       }, 3500);
     } else {
-      // ---------- РЕЖИМ MENU (возврат из блока, ПЛАВНОЕ появление) ----------
-      // фон/тени/логотип сразу в финальной позиции, layout проявляется
+      // ---------- РЕЖИМ MENU: плавный возврат из блока ----------
       menuEl.classList.add('active', 'menu-mode');
       logoEl.classList.add('animate-in');
       footerEl.style.opacity = '1';
-      // кнопки рендерим БЕЗ анимации (они появятся вместе с fade-in layout)
       this.renderScreen('main', container, false);
-      // кнопка «Титульный экран» появляется с задержкой
       setTimeout(() => {
         backBtn.style.transition = 'opacity 1s ease';
         backBtn.style.opacity = '1';
         backBtn.style.pointerEvents = 'auto';
       }, 600);
-      if (window.WLogs) window.WLogs.info('menu', 'menu-return', 'плавный возврат из блока в меню', ['menuEl.classList.add(menu-mode)', 'renderScreen(main, animateIn=false)']);
+      if (window.WLogs) window.WLogs.info('menu', 'menu-return', 'плавный возврат из блока в меню',
+        ["menuEl.classList.add('menu-mode')", 'renderScreen(main, animateIn=false)']);
     }
 
     const playThunder = () => {
@@ -319,32 +329,36 @@ export const Menu = {
       else if (btnInfo.action === 'back-main') { this.renderScreen('main', containerEl); this.isTransitioning = false; }
       else if (btnInfo.action === 'back-mode') { this.renderScreen('mode', containerEl); this.isTransitioning = false; }
       else {
-        let transitionSource = null;
         if (window.SoundsEngine && isModuleAction) {
-          transitionSource = window.SoundsEngine.play('transition', {
+          window.SoundsEngine.play('transition', {
             type: 'effects', dolby: false, volume: this.getEffectsVolume(1.0) * (this.duck ?? 1), tailFade: 1.5
           });
         }
         if (window.SoundsEngine) {
           const mFrom = window.SoundsEngine.volumes.music || this.getMusicVolume(1.0);
-          const mTo = 0;
           const eFrom = window.SoundsEngine.volumes.effects || this.getEffectsVolume(1.0);
-          const eTo = 0;
           let k = 0;
           const fadeOut = setInterval(() => {
             k = Math.min(1, k + 1 / 14);
             const e = 1 - Math.pow(1 - k, 3);
-            window.SoundsEngine.setMasterVolume('music', mFrom + (mTo - mFrom) * e);
-            window.SoundsEngine.setMasterVolume('effects', eFrom + (eTo - eFrom) * e);
+            window.SoundsEngine.setMasterVolume('music', mFrom + (0 - mFrom) * e);
+            window.SoundsEngine.setMasterVolume('effects', eFrom + (0 - eFrom) * e);
             if (k >= 1) clearInterval(fadeOut);
           }, 50);
         }
-        const menuEl = containerEl.querySelector('.woland-menu');
-        menuEl.style.transition = 'opacity 1.5s ease';
-        menuEl.style.opacity = '0';
+        const mEl = containerEl.querySelector('.woland-menu');
+        mEl.style.transition = 'opacity 1.5s ease';
+        mEl.style.opacity = '0';
         setTimeout(async () => {
           if (window.SoundsEngine) window.SoundsEngine.stopAll();
+          this._musicSource = null;   // ★ следующий вход в меню перезапустит музыку ★
+          this._musicMode = null;
           let mod = null;
+          const modFile = (btnInfo.action === 'start-story' ? 'select.js'
+            : btnInfo.action === 'start-endless' ? 'endless.js'
+            : btnInfo.action === 'module-settings' ? 'settings.js'
+            : btnInfo.action === 'module-about' ? 'about.js'
+            : btnInfo.action + '.js');
           try {
             if (btnInfo.action === 'start-story') {
               mod = await import('./select.js');
@@ -364,16 +378,11 @@ export const Menu = {
               mod = await import('./about.js');
               if (mod && mod.About) mod.About.start();
             }
-            if (window.WLogs) window.WLogs.info('menu', 'module-transition', 'переход в модуль: ' + btnInfo.action, ["import('./" + btnInfo.action + ".js')", 'mod.Start(...)']);
+            if (window.WLogs) window.WLogs.info('menu', 'module-transition', 'переход в модуль: ' + btnInfo.action, ["import('./" + modFile + "')", 'mod.Start(...)']);
           } catch (e) {
             // ★ НЕСУЩЕСТВУЮЩИЙ БЛОК: экран Error.js, меню НЕ восстанавливаем ★
-            if (window.WLogs) window.WLogs.error('menu', 'module-missing', 'блок не найден: ' + btnInfo.action, ["import('./" + btnInfo.action + ".js')"], e);
+            if (window.WLogs) window.WLogs.error('menu', 'module-missing', 'блок не найден: ' + modFile, ["import('./" + modFile + "')"], e);
             this.isTransitioning = false;
-            const modFile = (btnInfo.action === 'start-story' ? 'select.js'
-              : btnInfo.action === 'start-endless' ? 'endless.js'
-              : btnInfo.action === 'module-settings' ? 'settings.js'
-              : btnInfo.action === 'module-about' ? 'about.js'
-              : btnInfo.action + '.js');
             if (window.WError?.blockLoad) WError.blockLoad(modFile, e);
             else if (window.WError?.runtime) WError.runtime('missing module: ' + modFile, e);
             else console.error('missing module:', modFile, e);
@@ -383,8 +392,7 @@ export const Menu = {
     };
 
     const goToMenu = () => {
-      // ★ защита: титул нельзя прервать до готовности ★
-      if (!this._titleReady) return;
+      if (!this._titleReady) return;                 // ★ титул нельзя прервать до готовности ★
       if (this.isTransitioning || this.currentState === 'menu') return;
       this.isTransitioning = true;
       this.duck = 0.5;
@@ -432,7 +440,6 @@ export const Menu = {
         const btnContainer = container.querySelector('#menu-buttons-container');
         btnContainer.innerHTML = '';
         menuEl.classList.remove('menu-mode', 'dark-shade');
-        // ★ сбрасываем флаг титула и перезапускаем анимацию ★
         this._titleReady = false;
         this.currentState = 'title';
         titleScreen.style.pointerEvents = 'none';
@@ -453,7 +460,6 @@ export const Menu = {
             if (k >= 1) clearInterval(fadeIn);
           }, 50);
         }
-        // перезапускаем анимацию появления титула
         setTimeout(() => { logoEl.classList.add('animate-in'); }, 400);
         setTimeout(() => {
           pressText.style.opacity = '1';

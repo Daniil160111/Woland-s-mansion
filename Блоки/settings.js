@@ -1,17 +1,14 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ (без анимации остановки).
+// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ (автосохранение).
 // ----------------------------------------------------------------------------
-// • КОЛЬЦА/ПОКАЧИВАНИЯ НЕТ ВОВСЕ: cruise() монотонно приближается к цели:
-//   разгон → крейсер → торможение √(2·a·d) → экспоненциальный доводчик
-//   (≤26 px, v = 12·d) → шаг кадра ограничен остатком (перелёт невозможен)
-//   → точная фиксация (|d| < 0.25 px) → idle → freeze через 0.35 c простоя
-//   (transform больше не пишется вообще).
-// • CAP-сегменты как нижняя панель (шайба = сегмент, зелёный текст 1:1),
-//   LINE с белой заливкой (громкость/яркость), иконки вкладок зеленеют частично.
+// • АВТОСОХРАНЕНИЕ: каждое изменение сразу сохраняется в localStorage
+//   (Settings.save() вызывается автоматически после Settings.set()).
+//   При выходе настройки НЕ откатываются — они уже сохранены.
+// • Остановка БЕЗ дрожания: монотонный крейсер с экспоненциальным доводчиком,
+//   жёсткая фиксация в цели, freeze через 0.35 c простоя.
 // • Музыка настроек — чистое стерео (modeOverride:'stereo', dolby:false).
-// • Система: Стереть все данные / Рекомендуемые / Логи / Очистить логи.
-// • Окна (?) держатся до тапа вне или смахивания; морф-меню из кнопки и обратно.
+// • CAP/LINE/зелёный текст/иконки/системные кнопки — без изменений.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -44,13 +41,9 @@ const KN_W = 56, KN_HL = 30, KN_HC = 40;
 const PRESS_SHRINK = 0.10;
 const GREEN = '#5BE584';
 
-// ---------- движение: ТОЛЬКО монотонный крейсер, без колебаний ----------
 const GO_ACC = 5200, GO_VMIN = 480, GO_VMAX = 2100;
-const GO_PROP = 26;      // px — зона экспоненциального доводчика
-const GO_PROP_K = 12;    // 1/s — жёсткость доводчика
-const GO_SET_D = 0.25;   // px — порог точной фиксации
-const GO_VSM = 26;       // 1/s — сглаживание скорости
-const IDLE_FREEZE = 0.35;// c простоя в idle → _set (transform не пишется)
+const GO_PROP = 26, GO_PROP_K = 12, GO_SET_D = 0.25, GO_VSM = 26;
+const IDLE_FREEZE = 0.35;
 const DRAG_K = 520, DRAG_C = 46.4;
 const ST_DIV = 1800, ST_MAX = .15, VOL_P = .46, SKEW = 2.0, VSM = 30, DEAD = .2;
 const P_SOFT = 52, C_MAX = .22, W_PUSH = 5, C_SM = 22;
@@ -63,9 +56,6 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('settings', a, m, c, e); } catch (x) {} };
 
-// ============================================================================
-// ★ ТУМАН ★
-// ============================================================================
 const Fog = {
   _cv: null, _gl: null, _u: null, _raf: null, _t0: 0, _last: 0, _on: false, _onR: null,
   VS: 'attribute vec2 p;varying vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}',
@@ -173,23 +163,16 @@ const fp = o => { const x = Math.min(.95, Math.max(0, o) / P_SOFT); return x / (
 const fc = p => C_MAX * (1 - Math.exp(-p * .9));
 const fwp = p => W_PUSH * (1 - Math.exp(-p * .55));
 
-// ============================================================================
-// ★ КРЕЙСЕР БЕЗ КОЛЕБАНИЙ: монотонное приближение, перелёт невозможен ★
-// ============================================================================
 function cruise(c, dt) {
-  const d = c.target - c.x;
-  const ad = Math.abs(d);
+  const d = c.target - c.x, ad = Math.abs(d);
   if (ad < GO_SET_D) { c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0; return; }
   let vDes;
-  if (ad < GO_PROP) vDes = d * GO_PROP_K;                       // экспоненциальный доводчик
-  else vDes = Math.sign(d) * Math.min(c.goV, Math.sqrt(2 * GO_ACC * (ad - GO_PROP * 0.5)));
+  if (ad < GO_PROP) vDes = d * GO_PROP_K;
+  else vDes = Math.sign(d) * Math.min(c.goV, Math.sqrt(2 * GO_ACC * Math.max(0, ad - GO_PROP * 0.5)));
   const alpha = 1 - Math.exp(-dt * GO_VSM);
   c.v += (vDes - c.v) * alpha;
   const step = c.v * dt;
-  if (Math.abs(step) >= ad) {                                    // ★ шаг не больше остатка ★
-    c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0;
-    return;
-  }
+  if (Math.abs(step) >= ad) { c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0; return; }
   c.x += step;
 }
 function go(c, target) {
@@ -287,7 +270,6 @@ export const SettingsMenu = {
     }
   },
 
-  // ---------- вход / выход ----------
   start() {
     try { this._stopOtherMusic(); } catch (e) {}
     try { this._startImpl(); }
@@ -333,15 +315,14 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: монотонная остановка без колебаний', ['start()']);
+    L('open', 'настройки: автосохранение, остановка без дрожания', ['start()']);
   },
 
   async leave() {
     if (this._leaving) return;
     this._leaving = true; this._on = false; this._mt++;
     this._stopDemo(); this._tipClose(true); Ticker.stop();
-    const clean = this._eq();
-    if (!clean && this._snap) { Settings.current = Object.assign({}, this._snap); Settings.apply(); }
+    // ★ НЕТ отката: настройки уже сохранены автосохранением ★
     const F = this._rm ? 200 : 1500;
     this._stopMusic(F);
     let v = document.getElementById('settings-exit-veil');
@@ -361,7 +342,6 @@ export const SettingsMenu = {
     if (this._mwatch) { clearInterval(this._mwatch); this._mwatch = null; }
     this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null; this._track = null; this._pagesEl = null; },
 
-  // ---------- музыка: чистое стерео ----------
   _ensureBuf(e) { if (e.loadedBuffers[MUSIC_ID] || this._mload) return;
     this._mload = (async () => { try {
       const r = await fetch(new URL(MUSIC_PATH, document.baseURI).href, { cache: 'force-cache' });
@@ -507,38 +487,17 @@ export const SettingsMenu = {
     backBtn.onclick = async () => {
       if (this._dlg || this._leaving) return;
       this._tipClose(true);
-      this._dirtyNow();
-      if (!this.hasUnsavedChanges) { this._snd('back'); await this._exit(); return; }
-      this._snd('click');
-      const r = await this._menu({ title: 'Несохранённые изменения', text: 'Что сделать с изменениями?',
-        anchor: backBtn, items: [
-          { id: 'save', label: 'Выйти сохраняя', cls: 'primary', snd: 'back' },
-          { id: 'discard', label: 'Выйти не сохраняя', cls: 'ghost', snd: 'back' },
-          { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
-      if (r === 'stay' || r == null) return;
-      if (r === 'save') { Settings.save(); this._snap = Object.assign({}, Settings.current); this._dirtyNow(); }
+      // ★ НЕТ диалога о несохранённых изменениях: всё уже сохранено ★
+      this._snd('back');
       await this._exit();
     };
 
     saveBtn.onclick = async () => {
       if (this._dlg || this._leaving) return;
       this._tipClose(true);
-      this._dirtyNow();
-      if (!this.hasUnsavedChanges) { this._snd('save'); Settings.save();
-        this._snap = Object.assign({}, Settings.current); this._dirtyNow(); return; }
-      this._snd('click');
-      const r = await this._menu({ title: 'Сохранить изменения?', text: 'Настройки будут применены.',
-        anchor: saveBtn, items: [
-          { id: 'save', label: 'Сохранить', cls: 'primary', snd: 'save' },
-          { id: 'reset', label: 'Сбросить', cls: 'danger', snd: 'wipe' },
-          { id: 'stay', label: 'Отмена', cls: 'ghost', snd: 'back' }] });
-      if (r === 'save') { Settings.save(); this._snap = Object.assign({}, Settings.current); this._dirtyNow();
-        L('save', 'настройки сохранены', ['Settings.save()']); }
-      else if (r === 'reset') { Settings.reset(); this._snap = Object.assign({}, Settings.current);
-        TABS.forEach((t, i) => this._rebuild(i)); this._dirtyNow();
-        this.applyEngineVolumes(160); this._audioMode();
-        this._lv.brightness = Settings.current.brightness; this._lv.minBrightness = Settings.current.minBrightness;
-        this._bright(); }
+      this._snd('save');
+      // ★ кнопка "Сохранить" теперь просто закрывает настройки (всё уже сохранено) ★
+      await this._exit();
     };
 
     const bar = box.querySelector('#tabbar');
@@ -580,7 +539,6 @@ export const SettingsMenu = {
     el.addEventListener('touchmove', rd, { passive: true });
     el.addEventListener('touchend', () => { c.touchF = 0; }, { passive: true }); },
 
-  // ---------- МОРФ-МЕНЮ ----------
   _menu({ title = '', text = '', items = [], anchor = null }) {
     if (this._dlg) return Promise.resolve(null);
     this._dlg = true; this._buzz(10);
@@ -664,7 +622,6 @@ export const SettingsMenu = {
     });
   },
 
-  // ---------- ОКНО (?) ----------
   _tipOpen(icon) {
     const text = icon.closest('[data-tooltip]')?.dataset.tooltip;
     if (!text) return;
@@ -764,7 +721,6 @@ export const SettingsMenu = {
     st._z = true;
   },
 
-  // ---------- ОЧИСТКА ЛОГОВ ----------
   async _clearLogs(filter) {
     try {
       if (window.WLogs?.clearAsync) {
@@ -983,21 +939,32 @@ export const SettingsMenu = {
   _release(c) {
     if (c.key === 'audioMode') { const val = c.opts[c.idx]?.dataset.val; if (!val) return;
       this._demoMode(val); this._buzz(this._vib ? [10, 26, 12] : 10, c.knob);
-      if (Settings.current[c.key] !== val) { Settings.set(c.key, val); this._audioMode(); this._dirtyNow(); }
+      if (Settings.current[c.key] !== val) {
+        Settings.set(c.key, val);
+        Settings.save();  // ★ АВТОСОХРАНЕНИЕ ★
+        this._audioMode();
+        this._dirtyNow();
+      }
       c.changed = false; return; }
     if (!c.changed) { this._dirty(); return; }
     if (c.isCap) { const val = c.opts[c.idx]?.dataset.val;
-      if (val && Settings.current[c.key] !== val) { Settings.set(c.key, val); c.onRelease?.(val); } }
+      if (val && Settings.current[c.key] !== val) {
+        Settings.set(c.key, val);
+        Settings.save();  // ★ АВТОСОХРАНЕНИЕ ★
+        c.onRelease?.(val);
+      } }
     else { const v = c.valAt(c.target); c.lastV = v;
-      if (Settings.current[c.key] !== v) Settings.set(c.key, v); }
+      if (Settings.current[c.key] !== v) {
+        Settings.set(c.key, v);
+        Settings.save();  // ★ АВТОСОХРАНЕНИЕ ★
+      } }
     this._dirtyNow();
     this._snd('select');
     this._buzz(this._vib ? [7, 20, 9] : 7, c.knob);
-    L('value-change', c.key + ' = ' + Settings.current[c.key], ['Settings.set на release']);
+    L('value-change', c.key + ' = ' + Settings.current[c.key] + ' (автосохранение)', ['Settings.set + Settings.save']);
     c.changed = false;
   },
 
-  // ---------- тик ----------
   _tick(dt, now) {
     if (!this._on) { Ticker.stop(); return; }
     this._tipTick(dt);
@@ -1191,7 +1158,6 @@ export const SettingsMenu = {
     }
   },
 
-  // ---------- страницы ----------
   _pAudio(p) { const c = Settings.current;
     p.insertAdjacentHTML('beforeend', `<div class="hint">Режим и громкость</div>
       ${this._capHTML('audioMode', 'Режим звука', [['mono', 'Моно'], ['stereo', 'Стерео'], ['dolby', 'Dolby']], c.audioMode, 'audioMode')}

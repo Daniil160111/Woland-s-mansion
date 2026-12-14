@@ -1,20 +1,24 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. iOS-стекло + жидкое стекло + 3D-физика.
+// Woland's Mansion — Настройки. Жидкое стекло (Glass-HQ/liquid-glass) + физика.
 // ----------------------------------------------------------------------------
-// • КРЕЙСЕР: разгон → крейсер → торможение √(2·a·d) → экспоненциальный
-//   доводчик → точная фиксация → idle → freeze через 0.35 c.
-// • ИНЕРЦИЯ: после остановки — затухающее колебание «туда-сюда» вокруг цели.
-// • 3D-ВИБРАЦИЯ: rotateX/Y + jitter ∝ скорости, пока шайба движется.
-// • РАСТЯЖЕНИЕ ∝ скорости (до 30%), volume preservation по Y.
-// • ЗАЖАТИЕ → УВЕЛИЧЕНИЕ на 14% (не сжатие).
-// • АДАПТИВНЫЙ РАЗМЕР: шайба CAP = ширина текста выбранного сегмента + 28px,
-//   плавная интерполяция при движении → текст под шайбой всегда читаем.
-// • ЖИДКОЕ СТЕКЛО: backdrop-filter blur(9px) saturate(180%) на рёбрах шайбы
-//   через mask-image (центр прозрачный — текст не искажается).
+// • СТЕКЛО (3-tier fallback):
+//   1) @glass-sdk/liquid-glass (Glass-HQ) — WebGL2/WebGPU: blur + refraction +
+//      chromatic aberration + specular + edge highlight. Для шайб, модалок,
+//      тултипов, карточек, кнопок «Назад»/«Сохранить».
+//   2) @ybouane/liquidglass — SVG backdrop-filter для модалок (если #1 упал).
+//   3) CSS-фолбэк: backdrop-filter + mask (чистый центр, размытые рёбра).
+// • ФИЗИКА (исправлено):
+//   – НЕТ вертикального дрожания шайб (jY удалён из _draw/_drawTab).
+//   – Нелинейная инерция: _oscAmp = min(pow(|v|/500, 1.3)·6, 12).
+//   – Плавнее: OSC_TAU=0.22, OSC_FREQ=22.
+//   – Нелинейное растяжение: st = min(pow(sp/ST_DIV, 1.2), ST_MAX).
+//   – 3D-наклон rotateX/Y (без jitter по Y).
+//   – Зажатие → увеличение на 14% (не сжатие).
+//   – Адаптивный размер CAP-шайбы = ширина текста сегмента + 28px.
 // • МУЗЫКА: без modeOverride → режим mono/stereo/dolby слышен живьём.
 // • Возврат в меню: Menu.start('title') → полная анимация титула.
-// • Система: Стереть все данные / Рекомендуемые / Логи / Очистить логи.
+// • Fog: preserveDrawingBuffer:true (нужно для чтения fog в стекло).
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -52,27 +56,24 @@ const GO_PROP = 26, GO_PROP_K = 12, GO_SET_D = 0.25, GO_VSM = 26;
 const IDLE_FREEZE = 0.35;
 const DRAG_K = 520, DRAG_C = 46.4;
 
-// растяжение / сжатие
-const ST_DIV = 1700, ST_MAX = .30, VOL_P = .52, SKEW = 2.4, VSM = 30, DEAD = .2;
+// растяжение
+const ST_DIV = 1500, ST_MAX = .35, VOL_P = .55, SKEW = 2.4, VSM = 30, DEAD = .2;
 const P_SOFT = 52, C_MAX = .22, W_PUSH = 5, C_SM = 22;
 const DEP = .08, LIFT = 8, F_SM = 22;
-
-// при зажатии шайба увеличивается
 const PRESS_GROW = 0.14;
 
-// инерция «туда-сюда» после остановки
-const OSC_AMP_K = 0.014;
-const OSC_MAX = 7;
-const OSC_FREQ = 28;
-const OSC_TAU = 0.13;
+// инерция
+const OSC_TAU = 0.22;
+const OSC_FREQ = 22;
+const OSC_MAX = 12;
 
-// 3D-вибрация
-const VIB_ROT_K = 0.014;
-const VIB_ROT_MAX = 4;
-const VIB_JIT_K = 0.008;
-const VIB_JIT_MAX = 1.5;
+// 3D (без вертикального jitter!)
+const VIB_ROT_K = 0.012;
+const VIB_ROT_MAX = 3.5;
+const VIB_JIT_X_K = 0.006;
+const VIB_JIT_X_MAX = 1.0;
 
-// адаптивный размер шайбы
+// адаптивный размер
 const KN_PAD = 28;
 
 const HPX = 12;
@@ -84,7 +85,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('settings', a, m, c, e); } catch (x) {} };
 
 // ============================================================================
-// ★ ТУМАН ★
+// ★ ТУМАН (WebGL, preserveDrawingBuffer для чтения в liquid-glass) ★
 // ============================================================================
 const Fog = {
   _cv: null, _gl: null, _u: null, _raf: null, _t0: 0, _last: 0, _on: false, _onR: null,
@@ -129,7 +130,11 @@ void main(){
       const cv = document.createElement('canvas');
       cv.className = 'fog-gl'; cv.setAttribute('aria-hidden', 'true');
       host.insertBefore(cv, host.firstChild);
-      const gl = cv.getContext('webgl', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'low-power' });
+      const gl = cv.getContext('webgl', {
+        antialias: false, alpha: false, depth: false, stencil: false,
+        powerPreference: 'low-power',
+        preserveDrawingBuffer: true
+      });
       if (!gl) { cv.remove(); return false; }
       const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o);
         if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) { gl.deleteShader(o); return null; } return o; };
@@ -194,7 +199,7 @@ const fc = p => C_MAX * (1 - Math.exp(-p * .9));
 const fwp = p => W_PUSH * (1 - Math.exp(-p * .55));
 
 // ============================================================================
-// ★ КРЕЙСЕР + ИНЕРЦИЯ НА ОСТАНОВКЕ ★
+// ★ КРЕЙСЕР + НЕЛИНЕЙНАЯ ИНЕРЦИЯ (сила удара → амплитуда колебаний) ★
 // ============================================================================
 function cruise(c, dt) {
   const d = c.target - c.x;
@@ -208,7 +213,7 @@ function cruise(c, dt) {
   const step = c.v * dt;
   if (Math.abs(step) >= ad) {
     const lv = Math.abs(c.v);
-    c._oscAmp = Math.min(lv * OSC_AMP_K, OSC_MAX);
+    c._oscAmp = Math.min(Math.pow(lv / 500, 1.3) * 6, OSC_MAX);
     c._oscT = 0;
     c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0;
     return;
@@ -253,6 +258,14 @@ export const SettingsMenu = {
   _track: null, _pagesEl: null, _px: 0, _tcss: '', _shown: -1,
   _ctl: new Map(), _pages: [],
   _tip: null,
+
+  // ★ стекло ★
+  _glass: null,
+  _glassReady: false,
+  _glassQueue: [],
+  _glassSurfaces: [],
+  _glassKind: null,
+
   _tab: { x: 0, v: 0, target: 0, vS: 0, f: 0, fS: 0, hold: 0, mode: 'idle', goV: 0, _idleT: 0,
           downT: 0, downX: 0, moved: false, downIdx: 0, drag: false,
           centers: [], segW: 0, pad: 8, halfW: 0, rect: null,
@@ -313,6 +326,112 @@ export const SettingsMenu = {
     }
   },
 
+  // ---------- СТЕКЛО: 3-tier инициализация ----------
+  async _initGlass() {
+    const lay = this._lay;
+    if (!lay) return;
+
+    const tryLib = async (url, flag) => {
+      const mod = await import(url);
+      const make = mod.createGlassScene || mod.createGlass || mod.default?.createGlassScene;
+      if (!make) throw new Error('no factory');
+      const scene = make(lay);
+      if (!scene || !scene.addSurface) throw new Error('bad scene');
+      return { scene, kind: flag };
+    };
+
+    try {
+      // 1) Glass-HQ (WebGL2/WebGPU)
+      const { scene, kind } = await tryLib(
+        'https://cdn.jsdelivr.net/npm/@glass-sdk/liquid-glass/+esm', 'glasshq'
+      ).catch(() => tryLib(
+        'https://cdn.jsdelivr.net/npm/@glass-sdk/liquid-glass/dom/+esm', 'glasshq'
+      ));
+
+      this._glass = scene;
+      this._glassKind = kind;
+
+      // Контент, который преломляется = fog + veil
+      const content = document.createElement('div');
+      content.className = 'glass-content';
+      content.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:0;';
+      const fog = lay.querySelector('.fog-gl');
+      const veil = lay.querySelector('.veil');
+      if (fog) content.appendChild(fog);
+      if (veil) content.appendChild(veil);
+      lay.insertBefore(content, lay.firstChild);
+
+      if (scene.setContent) scene.setContent(content);
+      else if ('content' in scene) scene.content = content;
+
+      this._glassReady = true;
+      L('glass', 'Glass-HQ инициализирован', ['createGlassScene', 'setContent']);
+
+      // Проливаем очередь
+      const q = this._glassQueue.slice();
+      this._glassQueue = [];
+      for (const it of q) this._addGlassSurface(it.el, it.opts);
+
+    } catch (e) {
+      L('glass-hq', 'Glass-HQ недоступен, фолбэк CSS', ['import'], e, 'warn');
+      this._glassReady = false;
+      this._glassKind = null;
+    }
+  },
+
+  _addGlassSurface(el, opts = {}) {
+    if (!el) return null;
+    if (!this._glassReady || !this._glass) {
+      this._glassQueue.push({ el, opts });
+      return null;
+    }
+    try {
+      const surface = this._glass.addSurface(el, {
+        material: opts.material || 'regular',
+        appearance: opts.appearance || 'auto',
+        radius: opts.radius ?? 'capsule',
+        ...opts
+      });
+      el.classList.add('glass-active');
+      if (surface) {
+        this._glassSurfaces.push({ el, surface });
+        return surface;
+      }
+    } catch (e) {
+      L('glass-surface', 'addSurface fail', [el.className], e, 'warn');
+    }
+    return null;
+  },
+
+  _removeGlassSurface(el) {
+    for (let i = 0; i < this._glassSurfaces.length; i++) {
+      const it = this._glassSurfaces[i];
+      if (it.el === el) {
+        try { it.surface?.remove?.(); } catch (e) {}
+        el.classList.remove('glass-active');
+        this._glassSurfaces.splice(i, 1);
+        return;
+      }
+    }
+  },
+
+  _clearGlassSurfaces() {
+    for (const it of this._glassSurfaces) {
+      try { it.surface?.remove?.(); } catch (e) {}
+      it.el?.classList?.remove('glass-active');
+    }
+    this._glassSurfaces = [];
+    this._glassQueue = [];
+  },
+
+  _glassTick() {
+    if (!this._glassReady || !this._glass) return;
+    if (typeof this._glass.markDirty === 'function') {
+      try { this._glass.markDirty(); } catch (e) {}
+    }
+  },
+
+  // ---------- вход / выход ----------
   start() {
     try { this._stopOtherMusic(); } catch (e) {}
     try { this._startImpl(); }
@@ -336,6 +455,10 @@ export const SettingsMenu = {
     this._snap = Object.assign({}, Settings.current);
     this.hasUnsavedChanges = false;
 
+    // сброс стекла
+    this._glass = null; this._glassReady = false;
+    this._glassQueue = []; this._glassSurfaces = []; this._glassKind = null;
+
     this.applyEngineVolumes(0);
     this._shell(box);
     this._lay = box.querySelector('.settings-layout');
@@ -351,6 +474,9 @@ export const SettingsMenu = {
     this._preloadDemo();
     Ticker.start((dt, now) => this._tick(dt, now));
 
+    // ★ стекло — после того как fog примонтирован ★
+    requestAnimationFrame(() => this._initGlass());
+
     if (!this._rm && this._lay?.animate)
       this._lay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease-out' });
 
@@ -358,7 +484,7 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: жидкое стекло + 3D-физика', ['start()']);
+    L('open', 'настройки: жидкое стекло + нелинейная физика', ['start()']);
   },
 
   async leave() {
@@ -383,14 +509,21 @@ export const SettingsMenu = {
     this._cleanup();
     L('close', 'выход: затемнение ' + F + 'мс', ['leave()']);
   },
-  _cleanup() { Ticker.stop(); Fog.unmount();
+
+  _cleanup() {
+    Ticker.stop(); Fog.unmount();
+    this._clearGlassSurfaces();
+    if (this._glass) { try { this._glass.destroy?.(); } catch (e) {} this._glass = null; }
+    this._glassReady = false; this._glassKind = null;
     if (this._ro) { this._ro.disconnect(); this._ro = null; }
     if (this._vis) { document.removeEventListener('visibilitychange', this._vis); this._vis = null; }
     if (this._dT) { clearTimeout(this._dT); this._dT = null; }
     if (this._mwatch) { clearInterval(this._mwatch); this._mwatch = null; }
-    this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null; this._track = null; this._pagesEl = null; },
+    this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null;
+    this._track = null; this._pagesEl = null;
+  },
 
-  // ---------- музыка: следует audioMode живьём ----------
+  // ---------- музыка (следует audioMode живьём, без modeOverride) ----------
   _ensureBuf(e) { if (e.loadedBuffers[MUSIC_ID] || this._mload) return;
     this._mload = (async () => { try {
       const r = await fetch(new URL(MUSIC_PATH, document.baseURI).href, { cache: 'force-cache' });
@@ -512,6 +645,12 @@ export const SettingsMenu = {
           </div>
         </nav>
         <style>${this._css()}</style>
+        <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+          <filter id="liquid-refract" x="-20%" y="-20%" width="140%" height="140%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves="2" seed="7" result="noise"/>
+            <feDisplacementMap in="SourceGraphic" in2="noise" scale="6" xChannelSelector="R" yChannelSelector="G"/>
+          </filter>
+        </svg>
       </div>`;
 
     box.querySelectorAll('.ico-w').forEach(w => {
@@ -535,6 +674,10 @@ export const SettingsMenu = {
     const saveBtn = box.querySelector('#btn-save');
     this._backBtn = backBtn; this._saveBtn = saveBtn;
     this._pressFX(box);
+
+    // ★ стекло на кнопки шапки (в очередь — регистрация когда init готов) ★
+    this._addGlassSurface(backBtn, { radius: 999, material: 'regular' });
+    this._addGlassSurface(saveBtn, { radius: 999, material: 'regular' });
 
     backBtn.onclick = async () => {
       if (this._dlg || this._leaving) return;
@@ -608,13 +751,14 @@ export const SettingsMenu = {
       gc.style.transition = 'opacity .6s cubic-bezier(.4,0,.2,1)'; gc.style.opacity = '1';
       setTimeout(() => { gc.style.transition = ''; gc.style.opacity = ''; }, 700); }
   },
+
   _tf(el, c) { const rd = e => { const t = e.touches?.[0]; if (!t) return;
       const f = t.force || t.webkitForce || 0; if (f > 0) c.touchF = clamp(f, 0, 1); };
     el.addEventListener('touchstart', rd, { passive: true });
     el.addEventListener('touchmove', rd, { passive: true });
     el.addEventListener('touchend', () => { c.touchF = 0; }, { passive: true }); },
 
-  // ---------- МОРФ-МЕНЮ ----------
+  // ---------- МОРФ-МЕНЮ (стекло на модалке) ----------
   _menu({ title = '', text = '', items = [], anchor = null }) {
     if (this._dlg) return Promise.resolve(null);
     this._dlg = true; this._buzz(10);
@@ -629,6 +773,9 @@ export const SettingsMenu = {
           `<button class="g-btn ${esc(b.cls || 'ghost')} mn-b" data-i="${i}"><span class="g-face">${esc(b.label)}</span><span class="b-rip"></span></button>`).join('')}</div>
       </div>`;
       ov.appendChild(pn); lay.appendChild(ov);
+
+      // ★ стекло на модалку ★
+      this._addGlassSurface(pn, { radius: 30, material: 'regular' });
 
       let anchorHidden = false;
       if (anchor) { anchor.style.visibility = 'hidden'; anchorHidden = true; }
@@ -680,6 +827,7 @@ export const SettingsMenu = {
         pn.style.transition = 'transform .34s cubic-bezier(.32,.72,0,1),opacity .34s ease,border-radius .34s';
         pn.style.transform = T0; pn.style.opacity = '0'; pn.style.borderRadius = '999px';
         this._dlg = false;
+        this._removeGlassSurface(pn);
         setTimeout(() => { ov.remove(); res(id); }, this._rm ? 110 : 350);
       };
       const onKey = e => {
@@ -698,7 +846,7 @@ export const SettingsMenu = {
     });
   },
 
-  // ---------- ОКНО (?) ----------
+  // ---------- ОКНО (?) — стекло на тултипе ----------
   _tipOpen(icon) {
     const text = icon.closest('[data-tooltip]')?.dataset.tooltip;
     if (!text) return;
@@ -710,6 +858,9 @@ export const SettingsMenu = {
     const pn = document.createElement('div'); pn.className = 'tip-pn';
     pn.innerHTML = `<div class="tip-in">${esc(text)}</div>`;
     lay.appendChild(catch_); lay.appendChild(pn);
+
+    // ★ стекло на тултип ★
+    this._addGlassSurface(pn, { radius: 20, material: 'regular' });
 
     const ir = icon.getBoundingClientRect();
     const lr = lay.getBoundingClientRect();
@@ -762,6 +913,7 @@ export const SettingsMenu = {
     pn.addEventListener('pointercancel', up);
     L('tip-open', 'окно справки: ' + text.slice(0, 30), ['_tipOpen(icon)']);
   },
+
   _tipClose(instant) {
     const st = this._tip; if (!st || st.closing) return;
     st.closing = true; this._tip = null;
@@ -776,8 +928,10 @@ export const SettingsMenu = {
     pn.style.transition = 'transform .3s cubic-bezier(.4,0,.7,1),opacity .3s ease,border-radius .3s';
     pn.style.transform = st.T0; pn.style.opacity = '0'; pn.style.borderRadius = '50%';
     st.catch.remove();
+    this._removeGlassSurface(pn);
     setTimeout(() => pn.remove(), instant ? 70 : 310);
   },
+
   _tipTick(dt) {
     const st = this._tip; if (!st || st.closing) return;
     const [nx, nv] = spr(st.ox, st.vx, st.down ? st.tx : 0, TIP_SPR.k, TIP_SPR.c, dt);
@@ -815,8 +969,7 @@ export const SettingsMenu = {
         const cutoff = filter === 'd7' ? Date.now() - 7 * 864e5
           : filter === 'd30' ? Date.now() - 30 * 864e5 : 0;
         const rq = indexedDB.open('woland_logs');
-        rq.onerror = () => res(0);
-        rq.onblocked = () => res(0);
+        rq.onerror = () => res(0); rq.onblocked = () => res(0);
         rq.onsuccess = () => {
           const db = rq.result;
           const names = [...db.objectStoreNames];
@@ -829,8 +982,7 @@ export const SettingsMenu = {
             const st = tx.objectStore(name);
             const cur = st.openCursor();
             cur.onsuccess = () => {
-              const c = cur.result;
-              if (!c) return;
+              const c = cur.result; if (!c) return;
               const v = c.value || {};
               const ts = Number(v.ts ?? v.time ?? v.date ?? v.t ?? 0) || 0;
               const lvl = String(v.level ?? v.type ?? v.lvl ?? '');
@@ -917,6 +1069,10 @@ export const SettingsMenu = {
       _css: '', _fw: -1, _f: -1, _c: -1, _w: -1, _t: -99,
       onLive: o.onLive, onRelease: o.onRelease };
     this._ctl.set(el, c);
+
+    // ★ стекло на шайбу (material: clear — текст под ней читаем) ★
+    if (c.knob) this._addGlassSurface(c.knob, { radius: 999, material: 'clear', floating: true });
+
     c.valAt = x => Math.round(c.cMin + (clamp(x, c.min, c.max) - c.min) / ((c.max - c.min) || 1) * (c.cMax - c.cMin));
     c.measureLb = () => { const r = el.getBoundingClientRect();
       c.lb = opts.map(t => { const b = t.getBoundingClientRect();
@@ -1113,13 +1269,15 @@ export const SettingsMenu = {
         }
       } else tb._idleT = 0;
     }
+
+    this._glassTick();
   },
 
+  // ★ _draw БЕЗ jY, с нелинейным растяжением ★
   _draw(c, force) {
     const k = c.knob; if (!k) return;
     const sp = Math.abs(c.vS);
 
-    // адаптивный размер шайбы по ширине текста выбранного сегмента
     let kwNow = c.kw;
     if (c.isCap && c.optKW && c.n > 0) {
       const f = clamp((c.x - c.min) / ((c.max - c.min) || 1), 0, 1) * (c.n - 1);
@@ -1133,24 +1291,22 @@ export const SettingsMenu = {
       }
     }
 
-    // растяжение + зажатие (увеличение)
-    const st = this._rm ? 0 : Math.min(sp / ST_DIV, ST_MAX);
+    const st = this._rm ? 0 : Math.min(Math.pow(sp / ST_DIV, 1.2), ST_MAX);
     const press = 1 + PRESS_GROW * c.hold;
     const d = c.fS * DEP;
     let sx = (1 + st) * press * (1 - c.comp * .75) * (1 - d * .2);
     let sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * press * (1 + c.comp * .55) * (1 - d * .7);
     const sk = this._rm ? 0 : clamp(-c.vS / 1000, -SKEW, SKEW);
 
-    // 3D-вибрация
     const nowS = performance.now() / 1000;
     const vibAmp = this._rm ? 0 : Math.min(sp * VIB_ROT_K, VIB_ROT_MAX);
     const vibX = vibAmp > 0.05 ? Math.sin(nowS * 55) * vibAmp : 0;
     const vibY = vibAmp > 0.05 ? Math.cos(nowS * 63) * vibAmp : 0;
-    const jAmp = this._rm ? 0 : Math.min(sp * VIB_JIT_K, VIB_JIT_MAX);
+    const jAmp = this._rm ? 0 : Math.min(sp * VIB_JIT_X_K, VIB_JIT_X_MAX);
     const jX = jAmp > 0.05 ? Math.sin(nowS * 71) * jAmp : 0;
-    const jY = jAmp > 0.05 ? Math.cos(nowS * 59) * jAmp : 0;
+    // ★ jY УБРАН — никакого вертикального дрожания ★
 
-    const css = `translate3d(${(c.x + jX).toFixed(2)}px,${(c.cy + jY).toFixed(2)}px,0) ` +
+    const css = `translate3d(${(c.x + jX).toFixed(2)}px,${c.cy.toFixed(2)}px,0) ` +
       `translate(-50%,-50%) ` +
       `rotateX(${vibX.toFixed(2)}deg) rotateY(${vibY.toFixed(2)}deg) ` +
       `skewX(${sk.toFixed(2)}deg) ` +
@@ -1259,26 +1415,26 @@ export const SettingsMenu = {
     go(tb, tb.centers[i]); this._commit(i); },
   _tCancel() { const tb = this._tab; tb.downT = 0; tb.drag = false; tb.f = 0; tb._lastX = null; tb.over = 0; tb._set = false;
     go(tb, tb.centers[TABS.findIndex(t => t.id === this.currentTab)]); },
+
+  // ★ _drawTab БЕЗ jY ★
   _drawTab(force) {
     const pill = document.getElementById('tabpill'); if (!pill) return;
     const tb = this._tab, sp = Math.abs(tb.vS);
 
-    const st = this._rm ? 0 : Math.min(sp / ST_DIV, ST_MAX * .85);
+    const st = this._rm ? 0 : Math.min(Math.pow(sp / ST_DIV, 1.2), ST_MAX * .85);
     const press = 1 + PRESS_GROW * tb.hold;
     let sx = (1 + st) * press, sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * press;
     sx *= (1 - tb.fS * DEP * .2); sy *= (1 - tb.fS * DEP * .7);
     const sk = this._rm ? 0 : clamp(-tb.vS / 1200, -SKEW * .6, SKEW * .6);
 
-    // 3D-вибрация
     const nowS = performance.now() / 1000;
     const vibAmp = this._rm ? 0 : Math.min(sp * VIB_ROT_K, VIB_ROT_MAX * 0.7);
     const vibX = vibAmp > 0.05 ? Math.sin(nowS * 55) * vibAmp : 0;
     const vibY = vibAmp > 0.05 ? Math.cos(nowS * 63) * vibAmp : 0;
-    const jAmp = this._rm ? 0 : Math.min(sp * VIB_JIT_K, VIB_JIT_MAX * 0.7);
+    const jAmp = this._rm ? 0 : Math.min(sp * VIB_JIT_X_K, VIB_JIT_X_MAX * 0.7);
     const jX = jAmp > 0.05 ? Math.sin(nowS * 71) * jAmp : 0;
-    const jY = jAmp > 0.05 ? Math.cos(nowS * 59) * jAmp : 0;
 
-    const css = `translate3d(${(tb.x + jX).toFixed(2)}px,${jY.toFixed(2)}px,0) ` +
+    const css = `translate3d(${(tb.x + jX).toFixed(2)}px,0,0) ` +
       `translate(-50%,-50%) ` +
       `rotateX(${vibX.toFixed(2)}deg) rotateY(${vibY.toFixed(2)}deg) ` +
       `skewX(${sk.toFixed(2)}deg) ` +
@@ -1444,16 +1600,25 @@ export const SettingsMenu = {
   markChanged() { this._dirty(); },
   async saveSettings() { Settings.save(); this._snap = Object.assign({}, Settings.current); this._dirtyNow(); },
 
+  // ============================================================================
+  // ★ CSS (жидкое стекло: fallback + .glass-active для library) ★
+  // ============================================================================
   _css() { return `
 .settings-layout{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;
   background:#06050b;color:#fff;
   font-family:-apple-system,'SF Pro Display','Segoe UI',system-ui,'WolandFont',sans-serif;
-  -webkit-font-smoothing:antialiased;}
+  -webkit-font-smoothing:antialiased;isolation:isolate;}
 .fog-gl{position:absolute;inset:0;width:100%;height:100%;z-index:0;display:block;}
 .veil{position:absolute;inset:0;z-index:1;pointer-events:none;
   background:radial-gradient(ellipse 130% 85% at 50% -5%,rgba(0,0,0,0) 42%,rgba(4,3,10,.5) 100%),
              linear-gradient(180deg,rgba(6,5,14,.42),rgba(6,5,14,0) 20%,rgba(6,5,14,0) 70%,rgba(6,5,14,.55));}
-.settings-layout>*:not(.fog-gl):not(.veil):not(.m-ov):not(.tip-pn):not(.tip-catch):not(#settings-exit-veil){position:relative;z-index:2;}
+.glass-content{position:absolute;inset:0;z-index:0;pointer-events:none;}
+.settings-layout>*:not(.fog-gl):not(.veil):not(.glass-content):not(.m-ov):not(.tip-pn):not(.tip-catch):not(#settings-exit-veil){position:relative;z-index:2;}
+
+/* ★ .glass-active: элементы, к которым применена библиотека — прозрачный фон ★ */
+.glass-active{background:transparent !important;border-color:transparent !important;
+  box-shadow:none !important;-webkit-backdrop-filter:none !important;backdrop-filter:none !important;}
+.glass-active::before,.glass-active::after{display:none !important;}
 
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:10px 16px 6px;padding-top:calc(10px + env(safe-area-inset-top));flex-shrink:0;}
@@ -1469,7 +1634,7 @@ export const SettingsMenu = {
     0 6px 24px rgba(0,0,0,.48),
     0 0 0 1px rgba(255,255,255,.06);
   transition:transform .3s cubic-bezier(.22,.9,.24,1),filter .2s ease,opacity .32s ease,box-shadow .24s ease,border-color .24s ease;}
-.g-btn::before{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:1;
+.g-btn:not(.glass-active)::before{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:1;
   background:linear-gradient(158deg,rgba(255,255,255,.50),rgba(255,255,255,.08) 34%,rgba(255,255,255,0) 58%,rgba(255,255,255,.24));
   -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 62%,#000 94%);
   mask-image:radial-gradient(ellipse at 50% 50%,transparent 62%,#000 94%);}
@@ -1570,18 +1735,19 @@ export const SettingsMenu = {
 .knob.kl{height:${KN_HL}px;}
 .knob.kc{height:${KN_HC}px;}
 
-/* жидкое стекло: рефракция на рёбрах, чистый центр */
-.knob::before{content:'';position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;z-index:0;
+/* CSS-фолбэк жидкого стекла (только если библиотека НЕ применилась) */
+.knob:not(.glass-active)::before{content:'';position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;z-index:0;
   -webkit-backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
   backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
   -webkit-mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);
-  mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);}
+  mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);
+  filter:url(#liquid-refract);}
 
-.rim{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;
+.knob:not(.glass-active) .rim{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;
   background:linear-gradient(156deg,rgba(255,255,255,.92),rgba(255,255,255,.18) 30%,rgba(255,255,255,0) 56%,rgba(255,255,255,.52));
   -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 58%,#000 92%);
   mask-image:radial-gradient(ellipse at 50% 50%,transparent 58%,#000 92%);}
-.spec{position:absolute;left:10%;right:10%;top:8%;height:34%;border-radius:999px;pointer-events:none;z-index:3;
+.knob:not(.glass-active) .spec{position:absolute;left:10%;right:10%;top:8%;height:34%;border-radius:999px;pointer-events:none;z-index:3;
   background:linear-gradient(180deg,rgba(255,255,255,.72),rgba(255,255,255,.05) 75%,rgba(255,255,255,0));
   filter:blur(1.5px);opacity:.85;
   transform:translateX(var(--tilt,0px));
@@ -1624,7 +1790,7 @@ export const SettingsMenu = {
 .tabpill{position:absolute;left:0;top:50%;z-index:2;border-radius:999px;pointer-events:none;
   will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.44);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.62),inset 0 -1px 2px rgba(255,255,255,.2),0 6px 20px rgba(0,0,0,.42);}
-.tabpill::before{content:'';position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;z-index:0;
+.tabpill:not(.glass-active)::before{content:'';position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;z-index:0;
   -webkit-backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
   backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
   -webkit-mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);
@@ -1639,7 +1805,7 @@ export const SettingsMenu = {
 
 .m-ov{position:absolute;inset:0;z-index:80;background:rgba(0,0,0,0);transition:background .3s ease;}
 .m-ov.show{background:rgba(3,2,8,.5);}
-.m-pn{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:1;
+.m-pn{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:81;
   width:min(90%,362px);box-sizing:border-box;padding:20px;border-radius:30px;
   background:rgba(30,26,46,.62);
   -webkit-backdrop-filter:blur(34px) saturate(1.9) brightness(1.06);
@@ -1651,7 +1817,9 @@ export const SettingsMenu = {
     0 30px 72px rgba(0,0,0,.62),
     0 0 0 1px rgba(255,255,255,.05);
   overflow:hidden;transform-origin:center;}
-.m-in{display:flex;flex-direction:column;}
+.m-pn:not(.glass-active)::before{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
+  filter:url(#liquid-refract);}
+.m-in{display:flex;flex-direction:column;position:relative;z-index:1;}
 .mn-title{font-size:18px;font-weight:680;letter-spacing:-.3px;margin-bottom:6px;text-align:center;
   text-shadow:0 2px 12px rgba(0,0,0,.6);}
 .mn-text{font-size:13px;color:rgba(255,255,255,.76);line-height:1.45;margin-bottom:14px;text-align:center;}

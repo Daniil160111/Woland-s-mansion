@@ -1,11 +1,20 @@
 // Блоки/settings.js
 // ============================================================================
-// Woland's Mansion — Настройки. iOS-стекло. ФИНАЛ.
+// Woland's Mansion — Настройки. iOS-стекло + жидкое стекло + 3D-физика.
 // ----------------------------------------------------------------------------
-// ★ FIX 1: убран modeOverride:'stereo' у музыки → режим слышен живьём
-// ★ FIX 2: _exit() → Menu.start('title') — полная анимация титула при возврате
-// ★ FIX 3: leave() → явный _audioMode() после отката Settings.current
-// ★ FIX 4: TIPS.audioMode — актуальный текст (музыка тоже следует режиму)
+// • КРЕЙСЕР: разгон → крейсер → торможение √(2·a·d) → экспоненциальный
+//   доводчик → точная фиксация → idle → freeze через 0.35 c.
+// • ИНЕРЦИЯ: после остановки — затухающее колебание «туда-сюда» вокруг цели.
+// • 3D-ВИБРАЦИЯ: rotateX/Y + jitter ∝ скорости, пока шайба движется.
+// • РАСТЯЖЕНИЕ ∝ скорости (до 30%), volume preservation по Y.
+// • ЗАЖАТИЕ → УВЕЛИЧЕНИЕ на 14% (не сжатие).
+// • АДАПТИВНЫЙ РАЗМЕР: шайба CAP = ширина текста выбранного сегмента + 28px,
+//   плавная интерполяция при движении → текст под шайбой всегда читаем.
+// • ЖИДКОЕ СТЕКЛО: backdrop-filter blur(9px) saturate(180%) на рёбрах шайбы
+//   через mask-image (центр прозрачный — текст не искажается).
+// • МУЗЫКА: без modeOverride → режим mono/stereo/dolby слышен живьём.
+// • Возврат в меню: Menu.start('title') → полная анимация титула.
+// • Система: Стереть все данные / Рекомендуемые / Логи / Очистить логи.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -35,16 +44,37 @@ const WIPE_CUT = 1.3;
 const LINE_H = 44, LINE_CY = 22, LINE_PAD = 30;
 const CAP_H = 48, CAP_CY = 24, CAP_PAD = 4;
 const KN_W = 56, KN_HL = 30, KN_HC = 40;
-const PRESS_SHRINK = 0.10;
 const GREEN = '#5BE584';
 
+// движение
 const GO_ACC = 5200, GO_VMIN = 480, GO_VMAX = 2100;
 const GO_PROP = 26, GO_PROP_K = 12, GO_SET_D = 0.25, GO_VSM = 26;
 const IDLE_FREEZE = 0.35;
 const DRAG_K = 520, DRAG_C = 46.4;
-const ST_DIV = 1800, ST_MAX = .15, VOL_P = .46, SKEW = 2.0, VSM = 30, DEAD = .2;
+
+// растяжение / сжатие
+const ST_DIV = 1700, ST_MAX = .30, VOL_P = .52, SKEW = 2.4, VSM = 30, DEAD = .2;
 const P_SOFT = 52, C_MAX = .22, W_PUSH = 5, C_SM = 22;
 const DEP = .08, LIFT = 8, F_SM = 22;
+
+// при зажатии шайба увеличивается
+const PRESS_GROW = 0.14;
+
+// инерция «туда-сюда» после остановки
+const OSC_AMP_K = 0.014;
+const OSC_MAX = 7;
+const OSC_FREQ = 28;
+const OSC_TAU = 0.13;
+
+// 3D-вибрация
+const VIB_ROT_K = 0.014;
+const VIB_ROT_MAX = 4;
+const VIB_JIT_K = 0.008;
+const VIB_JIT_MAX = 1.5;
+
+// адаптивный размер шайбы
+const KN_PAD = 28;
+
 const HPX = 12;
 const TIP_SPR = { k: 170, c: 24 };
 const TIP_MEMB = 0.9;
@@ -53,8 +83,9 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const L = (a, m, c, e, lv) => { try { if (!window.WLogs) return; (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('settings', a, m, c, e); } catch (x) {} };
 
-// Fog, Ticker, spr, sm, fp, fc, fwp, cruise, go — БЕЗ ИЗМЕНЕНИЙ (см. ниже полный код)
-
+// ============================================================================
+// ★ ТУМАН ★
+// ============================================================================
 const Fog = {
   _cv: null, _gl: null, _u: null, _raf: null, _t0: 0, _last: 0, _on: false, _onR: null,
   VS: 'attribute vec2 p;varying vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}',
@@ -162,6 +193,9 @@ const fp = o => { const x = Math.min(.95, Math.max(0, o) / P_SOFT); return x / (
 const fc = p => C_MAX * (1 - Math.exp(-p * .9));
 const fwp = p => W_PUSH * (1 - Math.exp(-p * .55));
 
+// ============================================================================
+// ★ КРЕЙСЕР + ИНЕРЦИЯ НА ОСТАНОВКЕ ★
+// ============================================================================
 function cruise(c, dt) {
   const d = c.target - c.x;
   const ad = Math.abs(d);
@@ -172,7 +206,13 @@ function cruise(c, dt) {
   const alpha = 1 - Math.exp(-dt * GO_VSM);
   c.v += (vDes - c.v) * alpha;
   const step = c.v * dt;
-  if (Math.abs(step) >= ad) { c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0; return; }
+  if (Math.abs(step) >= ad) {
+    const lv = Math.abs(c.v);
+    c._oscAmp = Math.min(lv * OSC_AMP_K, OSC_MAX);
+    c._oscT = 0;
+    c.x = c.target; c.v = 0; c.mode = 'idle'; c._idleT = 0;
+    return;
+  }
   c.x += step;
 }
 function go(c, target) {
@@ -182,12 +222,13 @@ function go(c, target) {
   c.mode = d0 < .5 ? 'idle' : 'go';
   c._set = false;
   c._idleT = 0;
+  c._oscAmp = 0;
+  c._oscT = 0;
 }
 
 const TIPS = {
   masterVol: 'Громкость музыки и всего, кроме эффектов. 100% = уровень устройства, 101–150% — усиление (+0.12 дБ/%).',
   effectsVol: 'Громкость игровых эффектов: шаги, двери, предметы, демо-звук.',
-  // ★ FIX 4: актуальный текст — музыка теперь тоже следует режиму ★
   audioMode: 'Режим звука: моно, стерео или Dolby. Применяется и к музыке, и к эффектам.',
   brightness: 'Общая яркость: 0–150. Нижняя граница задаётся порогом ниже.',
   minBrightness: 'Нижний порог яркости: при 0% основной видно именно его.',
@@ -217,6 +258,7 @@ export const SettingsMenu = {
           centers: [], segW: 0, pad: 8, halfW: 0, rect: null,
           lb: [], ib: [], tabs: [],
           touchF: 0, _lastX: null,
+          _oscAmp: 0, _oscT: 0,
           _css: '', _f: -1, _c: -1, _t: -99, _set: false },
 
   _snd(kind) { const id = SND[kind]; if (!id) return;
@@ -316,7 +358,7 @@ export const SettingsMenu = {
       if (document.hidden) { try { e.ctx.suspend(); } catch (x) {} }
       else { try { e.ctx.resume(); } catch (x) {} this._retryMusic(); this._ensureLoop(); } };
     document.addEventListener('visibilitychange', this._vis);
-    L('open', 'настройки: монотонная остановка без колебаний', ['start()']);
+    L('open', 'настройки: жидкое стекло + 3D-физика', ['start()']);
   },
 
   async leave() {
@@ -327,7 +369,6 @@ export const SettingsMenu = {
     if (!clean && this._snap) {
       Settings.current = Object.assign({}, this._snap);
       Settings.apply();
-      // ★ FIX 3: явно вернуть режим звука в движке после отката настроек ★
       try { this._audioMode(); } catch (x) {}
     }
     const F = this._rm ? 200 : 1500;
@@ -349,6 +390,7 @@ export const SettingsMenu = {
     if (this._mwatch) { clearInterval(this._mwatch); this._mwatch = null; }
     this._mus = null; this._saveBtn = null; this._backBtn = null; this._lay = null; this._track = null; this._pagesEl = null; },
 
+  // ---------- музыка: следует audioMode живьём ----------
   _ensureBuf(e) { if (e.loadedBuffers[MUSIC_ID] || this._mload) return;
     this._mload = (async () => { try {
       const r = await fetch(new URL(MUSIC_PATH, document.baseURI).href, { cache: 'force-cache' });
@@ -362,13 +404,11 @@ export const SettingsMenu = {
     try { s.loop = true; s.loopStart = 0; s.loopEnd = b.duration; } catch (x) {}
     try { s.addEventListener('ended', () => { if (!this._on || this._leaving) return;
       if (this._mus === s) { this._mus = null; this._again(0); } }); } catch (x) {} },
-
-  // ★ FIX 1: убран modeOverride:'stereo' — музыка идёт через общую шину ★
   _again(off) { const e = window.SoundsEngine; if (!e || !this._on || this._leaving) return;
     if (!e.loadedBuffers[MUSIC_ID]) { this._mretry = true; return; }
     try {
       const s = e.play(MUSIC_ID, { type: 'music', loop: true, loopEndOffset: 0, volume: 1,
-        offset: off || 0, dolby: false });   // ← БЕЗ modeOverride
+        offset: off || 0, dolby: false });
       if (!s) { this._mretry = true; return; }
       this._mus = s; this._forceLoop(s); this._mretry = false;
     } catch (x) { this._mretry = true; } },
@@ -387,7 +427,7 @@ export const SettingsMenu = {
       this._again(0); this._fade('music', this._mT(), 700);
       if (this._mwatch) clearInterval(this._mwatch);
       this._mwatch = setInterval(() => this._ensureLoop(), 1200);
-      L('music-start', 'музыка настроек: следует audioMode, бесконечный цикл', ['_forceLoop()', 'без modeOverride']);
+      L('music-start', 'музыка: следует audioMode, бесконечный цикл', ['_forceLoop()', 'без modeOverride']);
     } catch (x) { L('music-start', 'ошибка музыки', ['_startMusic()'], x, 'error'); } },
   _retryMusic() { if (this._mretry && this._on && !this._mus) { this._mretry = false; this._again(0); } },
   _stopDemo() { if (this._demo && window.SoundsEngine) { try { window.SoundsEngine.stop(this._demo); } catch (x) {} } this._demo = null; },
@@ -428,7 +468,6 @@ export const SettingsMenu = {
     return new Promise(r => setTimeout(() => { try { s.loop = false; e.stop(s); } catch (x) {}
       try { e.setMasterVolume('music', this._mT()); } catch (x) {} r(); }, f + 20)); },
 
-  // ★ FIX (FIX 4b): передаём режим в движок напрямую — он сам нормализует ★
   _audioMode() { const e = window.SoundsEngine; if (!e) return;
     const m = Settings.current.audioMode;
     try { e.setAudioMode(m); } catch (x) {} },
@@ -557,13 +596,12 @@ export const SettingsMenu = {
     }, true);
   },
 
-  // ★ FIX 2: возврат в меню через 'title' — полная анимация титула ★
   async _exit() {
     const mp = import('./menu.js').catch(e => { L('back', 'menu.js не загружен', ["import('./menu.js')"], e, 'error');
       if (window.WError) WError.blockLoad('menu.js', e); return null; });
     await this.leave();
     const mod = await mp;
-    if (mod?.Menu) await mod.Menu.start('title');   // ← было 'menu'
+    if (mod?.Menu) await mod.Menu.start('title');
     const gc = document.getElementById('game-container');
     if (gc && !this._rm) { gc.style.transition = 'none'; gc.style.opacity = '0';
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -576,7 +614,7 @@ export const SettingsMenu = {
     el.addEventListener('touchmove', rd, { passive: true });
     el.addEventListener('touchend', () => { c.touchF = 0; }, { passive: true }); },
 
-  // ---------- МОРФ-МЕНЮ (БЕЗ ИЗМЕНЕНИЙ) ----------
+  // ---------- МОРФ-МЕНЮ ----------
   _menu({ title = '', text = '', items = [], anchor = null }) {
     if (this._dlg) return Promise.resolve(null);
     this._dlg = true; this._buzz(10);
@@ -660,16 +698,19 @@ export const SettingsMenu = {
     });
   },
 
+  // ---------- ОКНО (?) ----------
   _tipOpen(icon) {
     const text = icon.closest('[data-tooltip]')?.dataset.tooltip;
     if (!text) return;
     if (this._tip && this._tip.icon === icon) { this._tipClose(); return; }
     this._tipClose(true);
+
     const lay = this._lay || document.body;
     const catch_ = document.createElement('div'); catch_.className = 'tip-catch';
     const pn = document.createElement('div'); pn.className = 'tip-pn';
     pn.innerHTML = `<div class="tip-in">${esc(text)}</div>`;
     lay.appendChild(catch_); lay.appendChild(pn);
+
     const ir = icon.getBoundingClientRect();
     const lr = lay.getBoundingClientRect();
     pn.style.width = Math.min(260, lr.width - 24) + 'px';
@@ -678,13 +719,16 @@ export const SettingsMenu = {
     const left = clamp(ir.right - lr.left + 8, 8, lr.width - pr0.width - 8);
     const top = clamp(ir.top - lr.top - 4, 8, lr.height - pr0.height - 8);
     pn.style.left = left + 'px'; pn.style.top = top + 'px';
+
     const dx = (ir.left - lr.left + ir.width / 2) - (left + pr0.width / 2);
     const dy = (ir.top - lr.top + ir.height / 2) - (top + pr0.height / 2);
     const sx = clamp(ir.width / pr0.width, .1, 1), sy = clamp(ir.height / pr0.height, .1, 1);
     const T0 = `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
+
     const st = { icon, pn, catch: catch_, ox: 0, oy: 0, vx: 0, vy: 0, tx: 0, ty: 0,
                  down: false, px: 0, py: 0, moved: false, T0, closing: false, anims: [], _z: false };
     this._tip = st;
+
     pn.style.transform = T0; pn.style.opacity = '.7'; pn.style.borderRadius = '50%';
     requestAnimationFrame(() => {
       st.anims.push(pn.animate(
@@ -693,6 +737,7 @@ export const SettingsMenu = {
       pn.querySelector('.tip-in').animate([{ opacity: 0 }, { opacity: 0, offset: .4 }, { opacity: 1 }],
         { duration: this._rm ? 100 : 340, easing: 'ease-out', fill: 'forwards' });
     });
+
     catch_.addEventListener('pointerdown', () => this._tipClose());
     pn.addEventListener('pointerdown', e => {
       if (st.closing) return;
@@ -753,6 +798,7 @@ export const SettingsMenu = {
     st._z = true;
   },
 
+  // ---------- ОЧИСТКА ЛОГОВ ----------
   async _clearLogs(filter) {
     try {
       if (window.WLogs?.clearAsync) {
@@ -769,7 +815,8 @@ export const SettingsMenu = {
         const cutoff = filter === 'd7' ? Date.now() - 7 * 864e5
           : filter === 'd30' ? Date.now() - 30 * 864e5 : 0;
         const rq = indexedDB.open('woland_logs');
-        rq.onerror = () => res(0); rq.onblocked = () => res(0);
+        rq.onerror = () => res(0);
+        rq.onblocked = () => res(0);
         rq.onsuccess = () => {
           const db = rq.result;
           const names = [...db.objectStoreNames];
@@ -782,7 +829,8 @@ export const SettingsMenu = {
             const st = tx.objectStore(name);
             const cur = st.openCursor();
             cur.onsuccess = () => {
-              const c = cur.result; if (!c) return;
+              const c = cur.result;
+              if (!c) return;
               const v = c.value || {};
               const ts = Number(v.ts ?? v.time ?? v.date ?? v.t ?? 0) || 0;
               const lvl = String(v.level ?? v.type ?? v.lvl ?? '');
@@ -861,6 +909,8 @@ export const SettingsMenu = {
       f: 0, fS: 0, hold: 0, over: 0, comp: 0, side: 0,
       drag: false, grab: false, moved: false, downT: 0, downX: 0, lastOpt: -1,
       kw: KN_W, segW: 0,
+      kwCur: 0, _kwW: 0, optKW: null,
+      _oscAmp: 0, _oscT: 0,
       pathAcc: 0, lastVib: 0, touchF: 0, touched: false,
       startV: null, changed: false, lastV: null, _set: false,
       min: 0, max: 0, pos: [], rectL: 0, measured: false,
@@ -877,9 +927,18 @@ export const SettingsMenu = {
         c.segW = (r.width - CAP_PAD * 2) / n;
         c.pos = opts.map((_, i) => CAP_PAD + c.segW * (i + .5));
         c.min = c.pos[0]; c.max = c.pos[n - 1];
-        c.kw = Math.max(40, c.segW - 6);
-        if (c.knob) c.knob.style.width = c.kw + 'px';
+        opts.forEach(t => { t.style.maxWidth = 'none'; });
+        c.optKW = opts.map(t => {
+          const range = document.createRange();
+          range.selectNodeContents(t);
+          const tr = range.getBoundingClientRect();
+          return Math.max(56, Math.min(c.segW - 6, Math.ceil(tr.width) + KN_PAD));
+        });
         opts.forEach(t => { t.style.maxWidth = Math.floor(c.segW - 10) + 'px'; });
+        c.kw = c.optKW[c.idx] || Math.max(40, c.segW - 6);
+        c.kwCur = c.kw;
+        c._kwW = c.kw;
+        if (c.knob) c.knob.style.width = c.kw + 'px';
       } else {
         c.min = LINE_PAD; c.max = Math.max(c.min + 10, r.width - LINE_PAD);
         c.kw = KN_W;
@@ -902,6 +961,7 @@ export const SettingsMenu = {
       c.measure();
       const x = e.clientX - c.rectL;
       c.touched = true; c._set = false; c._idleT = 0; c.downT = performance.now(); c.downX = x; c.moved = false; c.changed = false;
+      c._oscAmp = 0; c._oscT = 0;
       c.f = this._force(e, c); c.startV = isCap ? c.idx : c.lastV;
       c.grab = Math.abs(x - c.x) < c.kw / 2 + 10;
       c.mode = 'drag';
@@ -983,6 +1043,7 @@ export const SettingsMenu = {
     c.changed = false;
   },
 
+  // ---------- тик ----------
   _tick(dt, now) {
     if (!this._on) { Ticker.stop(); return; }
     this._tipTick(dt);
@@ -992,24 +1053,36 @@ export const SettingsMenu = {
       if (!c.el.isConnected || c.pageIdx !== act) return;
       if (!c.measured) c.measure();
       if (c._set) return;
+
       if (c.mode === 'drag') {
         const [nx, nv] = spr(c.x, c.v, c.target, DRAG_K, DRAG_C, dt);
         c.x = nx; c.v = nv;
       } else if (c.mode === 'go') cruise(c, dt);
       else c.v = 0;
+
       c.vS = sm(c.vS, c.v, dt, VSM);
       const p = fp(c.over);
       c.comp = sm(c.comp, fc(p), dt, C_SM);
       c.fS = sm(c.fS, c.f, dt, F_SM);
       c.hold = sm(c.hold, c.downT ? 1 : 0, dt, 13);
       c.x = clamp(c.x, c.min - W_PUSH, c.max + W_PUSH);
+
       this._draw(c);
+
       if (c.mode === 'idle' && !c.downT) {
-        c._idleT = (c._idleT || 0) + dt;
-        if ((Math.abs(c.v) < .02 && c.comp < .002 && c.fS < .002) || c._idleT > IDLE_FREEZE) {
-          c.x = c.target; c.v = 0; c.vS = 0;
-          c.comp = 0; c.fS = 0; c.hold = 0;
-          this._draw(c, true); c._set = true; }
+        if (c._oscAmp > 0.05) {
+          c._oscT += dt;
+          const decay = Math.exp(-c._oscT / OSC_TAU);
+          if (decay < 0.03) { c._oscAmp = 0; c._oscT = 0; c.x = c.target; }
+          else c.x = c.target + Math.sin(c._oscT * OSC_FREQ) * c._oscAmp * decay;
+          c._idleT = 0;
+        } else {
+          c._idleT = (c._idleT || 0) + dt;
+          if ((Math.abs(c.v) < .02 && c.comp < .002 && c.fS < .002) || c._idleT > IDLE_FREEZE) {
+            c.x = c.target; c.v = 0; c.vS = 0;
+            c.comp = 0; c.fS = 0; c.hold = 0;
+            this._draw(c, true); c._set = true; }
+        }
       } else c._idleT = 0;
     });
 
@@ -1026,40 +1099,98 @@ export const SettingsMenu = {
       tb.x = clamp(tb.x, tb.centers[0] - W_PUSH, tb.centers[TABS.length - 1] + W_PUSH);
       this._drawTab();
       if (tb.mode === 'idle' && !tb.downT) {
-        tb._idleT = (tb._idleT || 0) + dt;
-        if ((Math.abs(tb.v) < .02 && tb.fS < .002 && tb.hold < .002) || tb._idleT > IDLE_FREEZE) {
-          tb.x = tb.target; tb.v = 0; tb.vS = 0; tb.fS = 0; tb.hold = 0;
-          this._drawTab(true); tb._set = true; }
+        if (tb._oscAmp > 0.05) {
+          tb._oscT += dt;
+          const decay = Math.exp(-tb._oscT / OSC_TAU);
+          if (decay < 0.03) { tb._oscAmp = 0; tb._oscT = 0; tb.x = tb.target; }
+          else tb.x = tb.target + Math.sin(tb._oscT * OSC_FREQ) * tb._oscAmp * decay;
+          tb._idleT = 0;
+        } else {
+          tb._idleT = (tb._idleT || 0) + dt;
+          if ((Math.abs(tb.v) < .02 && tb.fS < .002 && tb.hold < .002) || tb._idleT > IDLE_FREEZE) {
+            tb.x = tb.target; tb.v = 0; tb.vS = 0; tb.fS = 0; tb.hold = 0;
+            this._drawTab(true); tb._set = true; }
+        }
       } else tb._idleT = 0;
     }
   },
 
   _draw(c, force) {
     const k = c.knob; if (!k) return;
-    const sp = Math.abs(c.vS), st = this._rm ? 0 : Math.min(sp / ST_DIV, ST_MAX);
-    const press = 1 - PRESS_SHRINK * c.hold;
-    let sx = (1 + st) * (1 - c.comp) * press;
-    let sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * (1 + c.comp * .7) * (1 - PRESS_SHRINK * .5 * c.hold);
-    const d = c.fS * DEP; sx *= (1 - d * .2); sy *= (1 - d * .7);
-    const sk = this._rm ? 0 : clamp(-c.vS / 1100, -SKEW, SKEW);
-    const css = `translate3d(${c.x.toFixed(2)}px,${c.cy}px,0) translate(-50%,-50%) skewX(${sk.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
+    const sp = Math.abs(c.vS);
+
+    // адаптивный размер шайбы по ширине текста выбранного сегмента
+    let kwNow = c.kw;
+    if (c.isCap && c.optKW && c.n > 0) {
+      const f = clamp((c.x - c.min) / ((c.max - c.min) || 1), 0, 1) * (c.n - 1);
+      const i0 = Math.floor(f), i1 = Math.min(c.n - 1, Math.ceil(f)), t = f - i0;
+      const kwT = c.optKW[i0] * (1 - t) + c.optKW[i1] * t;
+      c.kwCur = c.kwCur == null ? kwT : c.kwCur + (kwT - c.kwCur) * 0.25;
+      kwNow = c.kwCur;
+      if (Math.abs(kwNow - (c._kwW || 0)) > 0.6) {
+        k.style.width = kwNow.toFixed(1) + 'px';
+        c._kwW = kwNow;
+      }
+    }
+
+    // растяжение + зажатие (увеличение)
+    const st = this._rm ? 0 : Math.min(sp / ST_DIV, ST_MAX);
+    const press = 1 + PRESS_GROW * c.hold;
+    const d = c.fS * DEP;
+    let sx = (1 + st) * press * (1 - c.comp * .75) * (1 - d * .2);
+    let sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * press * (1 + c.comp * .55) * (1 - d * .7);
+    const sk = this._rm ? 0 : clamp(-c.vS / 1000, -SKEW, SKEW);
+
+    // 3D-вибрация
+    const nowS = performance.now() / 1000;
+    const vibAmp = this._rm ? 0 : Math.min(sp * VIB_ROT_K, VIB_ROT_MAX);
+    const vibX = vibAmp > 0.05 ? Math.sin(nowS * 55) * vibAmp : 0;
+    const vibY = vibAmp > 0.05 ? Math.cos(nowS * 63) * vibAmp : 0;
+    const jAmp = this._rm ? 0 : Math.min(sp * VIB_JIT_K, VIB_JIT_MAX);
+    const jX = jAmp > 0.05 ? Math.sin(nowS * 71) * jAmp : 0;
+    const jY = jAmp > 0.05 ? Math.cos(nowS * 59) * jAmp : 0;
+
+    const css = `translate3d(${(c.x + jX).toFixed(2)}px,${(c.cy + jY).toFixed(2)}px,0) ` +
+      `translate(-50%,-50%) ` +
+      `rotateX(${vibX.toFixed(2)}deg) rotateY(${vibY.toFixed(2)}deg) ` +
+      `skewX(${sk.toFixed(2)}deg) ` +
+      `scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
     if (force || css !== c._css) { k.style.transform = css; c._css = css; }
+
     if (force || Math.abs(c._f - c.fS) > .02) {
       k.style.setProperty('--depth', c.fS.toFixed(3));
-      k.style.setProperty('--lift', ((1 - c.fS) * LIFT).toFixed(2) + 'px'); c._f = c.fS; }
+      k.style.setProperty('--lift', ((1 - c.fS) * LIFT).toFixed(2) + 'px');
+      c._f = c.fS;
+    }
     if (force || Math.abs(c._c - c.comp) > .015) {
       k.style.setProperty('--comp', c.comp.toFixed(3));
-      k.style.setProperty('--compdir', c.side || 1); c._c = c.comp; }
+      k.style.setProperty('--compdir', c.side || 1);
+      c._c = c.comp;
+    }
     const tilt = this._rm ? 0 : clamp(-c.vS * .05, -5, 5);
-    if (force || Math.abs(c._t - tilt) > .1) { k.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); c._t = tilt; }
+    if (force || Math.abs(c._t - tilt) > .1) {
+      k.style.setProperty('--tilt', tilt.toFixed(2) + 'px');
+      c._t = tilt;
+    }
+
     if (!c.isCap && c.fill) {
       const w = Math.max(0, clamp(c.x, c.min, c.max) - c.min);
       if (force || Math.abs(w - c._fw) > .6) { c.fill.style.width = w.toFixed(1) + 'px'; c._fw = w; }
     }
-    if (c.isCap) this._hlAll(c, c.x, (c.kw * sx) / 2);
-    if (!c.isCap && c.mode === 'drag') { const v = c.valAt(c.x);
-      if (v !== c.lastV) { c.lastV = v; if (c.lab) c.lab.textContent = v;
-        if (c.touched) { if (v !== c.startV) c.changed = true; c.onLive?.(v); } } }
+
+    if (c.isCap) this._hlAll(c, c.x, (kwNow * sx) / 2);
+
+    if (!c.isCap && c.mode === 'drag') {
+      const v = c.valAt(c.x);
+      if (v !== c.lastV) {
+        c.lastV = v;
+        if (c.lab) c.lab.textContent = v;
+        if (c.touched) {
+          if (v !== c.startV) c.changed = true;
+          c.onLive?.(v);
+        }
+      }
+    }
   },
 
   _initTab() { const bar = document.getElementById('tabbar'); if (!bar) return;
@@ -1074,13 +1205,14 @@ export const SettingsMenu = {
       const j = TABS.findIndex(t => t.id === this.currentTab);
       this._tab.x = this._tab.target = this._tab.centers[j];
       this._tab.v = 0; this._tab._css = ''; this._tab._set = false; this._tab.mode = 'idle';
+      this._tab._oscAmp = 0; this._tab._oscT = 0;
       this._px = j;
       this._drawTab(true);
       this._ctl.forEach(c => { if (!c.el.isConnected) return;
         c.measured = false; c.measure();
-        if (c.isCap) c.x = c.target = c.pos[c.idx];
+        if (c.isCap) { c.x = c.target = c.pos[c.idx]; c.kwCur = c.optKW[c.idx] || c.kw; }
         else c.x = c.target = c.min + (c.max - c.min) * (((c.lastV ?? c.cMin) - c.cMin) / ((c.cMax - c.cMin) || 1));
-        c.mode = 'idle'; c._css = ''; c._fw = -1; this._draw(c, true); }); };
+        c.mode = 'idle'; c._css = ''; c._fw = -1; c._oscAmp = 0; c._oscT = 0; this._draw(c, true); }); };
     if ('ResizeObserver' in window) { this._ro = new ResizeObserver(onR); this._ro.observe(bar); }
     else window.addEventListener('resize', onR); },
   _measureTab() { const bar = document.getElementById('tabbar'), pill = document.getElementById('tabpill');
@@ -1101,6 +1233,7 @@ export const SettingsMenu = {
     this._tab.rect = null; this._measureTab();
     const x = e.clientX - this._tab.rect.left, tb = this._tab;
     tb.drag = false; tb.moved = false; tb.downX = x; tb.downT = performance.now(); tb._set = false; tb._idleT = 0;
+    tb._oscAmp = 0; tb._oscT = 0;
     tb.downIdx = clamp(Math.floor((x - tb.pad) / tb.segW), 0, TABS.length - 1);
     tb.f = this._force(e, tb);
     tb.mode = 'drag'; tb.target = tb.x;
@@ -1129,16 +1262,32 @@ export const SettingsMenu = {
   _drawTab(force) {
     const pill = document.getElementById('tabpill'); if (!pill) return;
     const tb = this._tab, sp = Math.abs(tb.vS);
+
     const st = this._rm ? 0 : Math.min(sp / ST_DIV, ST_MAX * .85);
-    const press = 1 - PRESS_SHRINK * tb.hold;
-    let sx = (1 + st) * press, sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * (1 - PRESS_SHRINK * .5 * tb.hold);
+    const press = 1 + PRESS_GROW * tb.hold;
+    let sx = (1 + st) * press, sy = (1 / Math.pow(Math.max(.5, 1 + st), VOL_P)) * press;
     sx *= (1 - tb.fS * DEP * .2); sy *= (1 - tb.fS * DEP * .7);
-    const sk = this._rm ? 0 : clamp(-tb.vS / 1300, -SKEW * .6, SKEW * .6);
-    const css = `translate3d(${tb.x.toFixed(2)}px,0,0) translate(-50%,-50%) skewX(${sk.toFixed(2)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
+    const sk = this._rm ? 0 : clamp(-tb.vS / 1200, -SKEW * .6, SKEW * .6);
+
+    // 3D-вибрация
+    const nowS = performance.now() / 1000;
+    const vibAmp = this._rm ? 0 : Math.min(sp * VIB_ROT_K, VIB_ROT_MAX * 0.7);
+    const vibX = vibAmp > 0.05 ? Math.sin(nowS * 55) * vibAmp : 0;
+    const vibY = vibAmp > 0.05 ? Math.cos(nowS * 63) * vibAmp : 0;
+    const jAmp = this._rm ? 0 : Math.min(sp * VIB_JIT_K, VIB_JIT_MAX * 0.7);
+    const jX = jAmp > 0.05 ? Math.sin(nowS * 71) * jAmp : 0;
+    const jY = jAmp > 0.05 ? Math.cos(nowS * 59) * jAmp : 0;
+
+    const css = `translate3d(${(tb.x + jX).toFixed(2)}px,${jY.toFixed(2)}px,0) ` +
+      `translate(-50%,-50%) ` +
+      `rotateX(${vibX.toFixed(2)}deg) rotateY(${vibY.toFixed(2)}deg) ` +
+      `skewX(${sk.toFixed(2)}deg) ` +
+      `scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
     if (force || css !== tb._css) { pill.style.transform = css; tb._css = css; }
     if (force || Math.abs(tb._f - tb.fS) > .02) { pill.style.setProperty('--depth', tb.fS.toFixed(3)); tb._f = tb.fS; }
     const tilt = this._rm ? 0 : clamp(-tb.vS * .05, -5, 5);
     if (force || Math.abs(tb._t - tilt) > .1) { pill.style.setProperty('--tilt', tilt.toFixed(2) + 'px'); tb._t = tilt; }
+
     const half = tb.halfW * sx;
     this._hlAll(tb, tb.x, half);
     if (tb.ib) for (let i = 0; i < tb.ib.length; i++) {
@@ -1152,6 +1301,7 @@ export const SettingsMenu = {
         b.el.style.setProperty('--kr', R.toFixed(1) + 'px');
         b._kl = K; b._kr = R; }
     }
+
     if (this._track && this._pagesEl) {
       const vw = this._pagesEl.clientWidth || innerWidth;
       const off = clamp((tb.x - tb.centers[0]) / tb.segW, 0, TABS.length - 1);
@@ -1170,6 +1320,7 @@ export const SettingsMenu = {
     }
   },
 
+  // ---------- страницы ----------
   _pAudio(p) { const c = Settings.current;
     p.insertAdjacentHTML('beforeend', `<div class="hint">Режим и громкость</div>
       ${this._capHTML('audioMode', 'Режим звука', [['mono', 'Моно'], ['stereo', 'Стерео'], ['dolby', 'Dolby']], c.audioMode, 'audioMode')}
@@ -1303,14 +1454,20 @@ export const SettingsMenu = {
   background:radial-gradient(ellipse 130% 85% at 50% -5%,rgba(0,0,0,0) 42%,rgba(4,3,10,.5) 100%),
              linear-gradient(180deg,rgba(6,5,14,.42),rgba(6,5,14,0) 20%,rgba(6,5,14,0) 70%,rgba(6,5,14,.55));}
 .settings-layout>*:not(.fog-gl):not(.veil):not(.m-ov):not(.tip-pn):not(.tip-catch):not(#settings-exit-veil){position:relative;z-index:2;}
+
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:10px 16px 6px;padding-top:calc(10px + env(safe-area-inset-top));flex-shrink:0;}
 .top-title{font-size:19px;font-weight:680;letter-spacing:-.4px;text-shadow:0 2px 16px rgba(0,0,0,.7);}
+
 .g-btn{position:relative;padding:0;height:40px;min-width:96px;border:none;cursor:pointer;
   font-family:inherit;color:#fff;border-radius:999px;overflow:hidden;--gx:50%;--gy:50%;
   background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.30);
   -webkit-backdrop-filter:blur(14px) saturate(1.6);backdrop-filter:blur(14px) saturate(1.6);
-  box-shadow:inset 0 1px 1px rgba(255,255,255,.55),inset 0 -1px 2px rgba(255,255,255,.14),0 6px 22px rgba(0,0,0,.45);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255,255,255,.62),
+    inset 0 -1px 2px rgba(255,255,255,.16),
+    0 6px 24px rgba(0,0,0,.48),
+    0 0 0 1px rgba(255,255,255,.06);
   transition:transform .3s cubic-bezier(.22,.9,.24,1),filter .2s ease,opacity .32s ease,box-shadow .24s ease,border-color .24s ease;}
 .g-btn::before{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:1;
   background:linear-gradient(158deg,rgba(255,255,255,.50),rgba(255,255,255,.08) 34%,rgba(255,255,255,0) 58%,rgba(255,255,255,.24));
@@ -1340,6 +1497,7 @@ export const SettingsMenu = {
 .save.show{opacity:1;transform:none;pointer-events:auto;}
 .hapt{animation:hapt .13s ease;}
 @keyframes hapt{35%{transform:scale(1.03)}70%{transform:scale(.99)}100%{transform:scale(1)}}
+
 .pages{position:relative;flex:1;overflow:hidden;}
 .track{display:flex;height:100%;width:100%;will-change:transform;}
 .page{flex:0 0 100%;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;
@@ -1354,11 +1512,17 @@ export const SettingsMenu = {
 @keyframes rise{from{opacity:0;transform:translateY(14px) scale(.975)}to{opacity:1;transform:none}}
 .hint{width:90%;max-width:660px;font-size:11.5px;font-weight:640;letter-spacing:.10em;
   text-transform:uppercase;color:rgba(255,255,255,.38);padding:0 6px;}
+
 .card{width:90%;max-width:660px;padding:10px 16px 9px;border-radius:24px;box-sizing:border-box;
   overflow:visible;position:relative;
-  background:linear-gradient(165deg,rgba(255,255,255,.075),rgba(255,255,255,.028) 55%,rgba(255,255,255,.05));
-  border:1px solid rgba(255,255,255,.14);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.32),inset 0 -1px 0 rgba(255,255,255,.05),0 12px 34px rgba(0,0,0,.45);}
+  background:linear-gradient(165deg,rgba(255,255,255,.095),rgba(255,255,255,.03) 55%,rgba(255,255,255,.06));
+  border:1px solid rgba(255,255,255,.17);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.45),
+    inset 0 -1px 0 rgba(255,255,255,.05),
+    inset 0 0 40px rgba(255,255,255,.015),
+    0 12px 36px rgba(0,0,0,.48),
+    0 0 0 1px rgba(255,255,255,.04);}
 .card.sys{display:flex;flex-direction:column;gap:10px;padding:12px;}
 .row-head{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:20px;margin-bottom:2px;}
 .row-title{font-size:14px;font-weight:600;color:rgba(255,255,255,.95);letter-spacing:-.1px;}
@@ -1370,14 +1534,18 @@ export const SettingsMenu = {
   color:rgba(255,255,255,.8);cursor:pointer;flex-shrink:0;transition:background .2s,transform .2s;}
 .tip-icon:active{transform:scale(.9);background:rgba(255,255,255,.22);}
 .tip-icon.btn-tip{position:absolute;right:14px;top:50%;transform:translateY(-50%);z-index:4;}
-.line{position:relative;height:${LINE_H}px;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;overflow:visible;}
+
+.line{position:relative;height:${LINE_H}px;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;overflow:visible;
+  perspective:600px;}
 .rail{position:absolute;left:${LINE_PAD}px;right:${LINE_PAD}px;top:${LINE_CY - 3}px;height:6px;border-radius:999px;z-index:0;
   background:rgba(255,255,255,.18);box-shadow:inset 0 1px 3px rgba(0,0,0,.55);}
 .fill{position:absolute;left:${LINE_PAD}px;top:${LINE_CY - 3}px;height:6px;border-radius:999px;z-index:0;
   background:linear-gradient(90deg,rgba(255,255,255,.85),#fff);
   box-shadow:0 0 16px rgba(255,255,255,.45);pointer-events:none;}
+
 .cap{position:relative;height:${CAP_H}px;border-radius:999px;touch-action:none;
   user-select:none;-webkit-user-select:none;outline:none;overflow:visible;
+  perspective:600px;
   background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.12);
   box-shadow:inset 0 2px 7px rgba(0,0,0,.5);}
 .opt{position:absolute;top:50%;left:calc(${CAP_PAD}px + (100% - ${CAP_PAD * 2}px)*var(--t));
@@ -1388,19 +1556,36 @@ export const SettingsMenu = {
   color:rgba(255,255,255,.55);
   transition:transform .2s cubic-bezier(.22,.9,.24,1);}
 .opt:active{transform:translate(-50%,-50%) scale(.92);}
+
 .knob{position:absolute;top:0;left:0;width:${KN_W}px;border-radius:999px;z-index:3;pointer-events:none;
-  will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.46);
-  box-shadow:inset 0 1px 1px rgba(255,255,255,.68),inset 0 -1px 2px rgba(255,255,255,.22),
-    inset 0 0 12px rgba(255,255,255,calc(var(--comp,0)*.34)),0 var(--lift,8px) 18px rgba(0,0,0,.45);}
+  will-change:transform;
+  background:rgba(255,255,255,.04);
+  border:1px solid rgba(255,255,255,.55);
+  box-shadow:
+    inset 0 1.5px 2px rgba(255,255,255,.85),
+    inset 0 -1px 2px rgba(255,255,255,.22),
+    inset 0 0 14px rgba(255,255,255,calc(var(--comp,0)*.36)),
+    0 var(--lift,8px) 18px rgba(0,0,0,.45),
+    0 0 0 1px rgba(255,255,255,.08);}
 .knob.kl{height:${KN_HL}px;}
 .knob.kc{height:${KN_HC}px;}
+
+/* жидкое стекло: рефракция на рёбрах, чистый центр */
+.knob::before{content:'';position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;z-index:0;
+  -webkit-backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
+  backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
+  -webkit-mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);
+  mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);}
+
 .rim{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;
-  background:linear-gradient(156deg,rgba(255,255,255,.85),rgba(255,255,255,.16) 32%,rgba(255,255,255,0) 56%,rgba(255,255,255,.48));
-  -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 60%,#000 92%);
-  mask-image:radial-gradient(ellipse at 50% 50%,transparent 60%,#000 92%);}
-.spec{position:absolute;left:11%;right:11%;top:9%;height:32%;border-radius:999px;pointer-events:none;z-index:3;
-  background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,0));filter:blur(1px);opacity:.75;
-  transform:translateX(var(--tilt,0px));}
+  background:linear-gradient(156deg,rgba(255,255,255,.92),rgba(255,255,255,.18) 30%,rgba(255,255,255,0) 56%,rgba(255,255,255,.52));
+  -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 58%,#000 92%);
+  mask-image:radial-gradient(ellipse at 50% 50%,transparent 58%,#000 92%);}
+.spec{position:absolute;left:10%;right:10%;top:8%;height:34%;border-radius:999px;pointer-events:none;z-index:3;
+  background:linear-gradient(180deg,rgba(255,255,255,.72),rgba(255,255,255,.05) 75%,rgba(255,255,255,0));
+  filter:blur(1.5px);opacity:.85;
+  transform:translateX(var(--tilt,0px));
+  mix-blend-mode:screen;}
 .ripple{position:absolute;top:50%;left:var(--rx,50%);width:8px;height:8px;z-index:5;pointer-events:none;
   transform:translate(-50%,-50%);border-radius:50%;border:1.5px solid rgba(255,255,255,.6);opacity:0;}
 .knob.rip .ripple{animation:rip .58s cubic-bezier(.22,.9,.24,1);}
@@ -1410,12 +1595,18 @@ export const SettingsMenu = {
   left:calc(50% + var(--compdir,1)*(-22px - var(--comp,0)*5px));
   transform:translateX(-50%);border-radius:50%;
   background:radial-gradient(closest-side,rgba(255,255,255,.5),transparent 76%);opacity:var(--comp,0);}
+
 .tabbar-wrap{padding:8px 14px;padding-bottom:calc(8px + env(safe-area-inset-bottom));flex-shrink:0;}
 .tabbar{position:relative;display:flex;height:64px;border-radius:999px;max-width:600px;margin:0 auto;
   touch-action:none;user-select:none;-webkit-user-select:none;
+  perspective:600px;
   background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.14);
   -webkit-backdrop-filter:blur(26px) saturate(1.9);backdrop-filter:blur(26px) saturate(1.9);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 14px 40px rgba(0,0,0,.55);}
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.30),
+    inset 0 -1px 0 rgba(255,255,255,.06),
+    0 14px 44px rgba(0,0,0,.58),
+    0 0 0 1px rgba(255,255,255,.05);}
 .tab{flex:1;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
   background-color:transparent;border:0;cursor:pointer;font-family:inherit;border-radius:999px;
   transition:transform .24s cubic-bezier(.22,.9,.24,1);}
@@ -1433,6 +1624,19 @@ export const SettingsMenu = {
 .tabpill{position:absolute;left:0;top:50%;z-index:2;border-radius:999px;pointer-events:none;
   will-change:transform;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.44);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.62),inset 0 -1px 2px rgba(255,255,255,.2),0 6px 20px rgba(0,0,0,.42);}
+.tabpill::before{content:'';position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;z-index:0;
+  -webkit-backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
+  backdrop-filter:blur(9px) saturate(180%) brightness(1.08);
+  -webkit-mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);
+  mask-image:radial-gradient(ellipse 72% 58% at 50% 50%,transparent 62%,#000 94%);}
+.tabpill .rim{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;
+  background:linear-gradient(156deg,rgba(255,255,255,.92),rgba(255,255,255,.18) 30%,rgba(255,255,255,0) 56%,rgba(255,255,255,.52));
+  -webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 58%,#000 92%);
+  mask-image:radial-gradient(ellipse at 50% 50%,transparent 58%,#000 92%);}
+.tabpill .spec{position:absolute;left:10%;right:10%;top:8%;height:34%;border-radius:999px;pointer-events:none;z-index:3;
+  background:linear-gradient(180deg,rgba(255,255,255,.72),rgba(255,255,255,.05) 75%,rgba(255,255,255,0));
+  filter:blur(1.5px);opacity:.85;transform:translateX(var(--tilt,0px));mix-blend-mode:screen;}
+
 .m-ov{position:absolute;inset:0;z-index:80;background:rgba(0,0,0,0);transition:background .3s ease;}
 .m-ov.show{background:rgba(3,2,8,.5);}
 .m-pn{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:1;
@@ -1441,7 +1645,11 @@ export const SettingsMenu = {
   -webkit-backdrop-filter:blur(34px) saturate(1.9) brightness(1.06);
   backdrop-filter:blur(34px) saturate(1.9) brightness(1.06);
   border:1px solid rgba(255,255,255,.22);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 30px 70px rgba(0,0,0,.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.45),
+    inset 0 -1px 0 rgba(255,255,255,.05),
+    0 30px 72px rgba(0,0,0,.62),
+    0 0 0 1px rgba(255,255,255,.05);
   overflow:hidden;transform-origin:center;}
 .m-in{display:flex;flex-direction:column;}
 .mn-title{font-size:18px;font-weight:680;letter-spacing:-.3px;margin-bottom:6px;text-align:center;
@@ -1451,6 +1659,7 @@ export const SettingsMenu = {
 .mn-b{width:100%;height:46px;pointer-events:none;}
 .m-pn.ready .mn-b{pointer-events:auto;}
 .m-ov.out .mn-b{opacity:0;}
+
 .tip-catch{position:absolute;inset:0;z-index:88;background:transparent;}
 .tip-pn{position:absolute;z-index:89;box-sizing:border-box;padding:14px 16px;border-radius:20px;
   max-width:260px;touch-action:none;cursor:grab;will-change:transform;
@@ -1458,14 +1667,20 @@ export const SettingsMenu = {
   -webkit-backdrop-filter:blur(26px) saturate(1.8) brightness(1.05);
   backdrop-filter:blur(26px) saturate(1.8) brightness(1.05);
   border:1px solid rgba(255,255,255,.24);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.38),0 18px 44px rgba(0,0,0,.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.42),
+    inset 0 -1px 0 rgba(255,255,255,.05),
+    0 18px 46px rgba(0,0,0,.58),
+    0 0 0 1px rgba(255,255,255,.05);
   transform-origin:center;}
 .tip-pn.grab{cursor:grabbing;}
 .tip-in{font-size:12.5px;line-height:1.5;color:rgba(255,255,255,.92);
   text-shadow:0 1px 3px rgba(0,0,0,.5);}
+
 .hl-t{--kl:0px;--kr:0px;color:transparent;
   -webkit-background-clip:text;background-clip:text;
   background-image:linear-gradient(90deg,#fff 0 var(--kl),${GREEN} var(--kl) var(--kr),#fff var(--kr) 100%);}
+
 @media (prefers-reduced-motion:reduce){
   .page>*{animation:none;}
   .g-btn,.tab,.opt,.m-pn,.mn-b,.tip-pn,.hapt,.ripple,.b-rip,.tab-ico{transition:none;animation:none;}}

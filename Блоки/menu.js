@@ -154,11 +154,18 @@ export const Menu = {
         .woland-menu__lightning { opacity: 0; pointer-events: none; mix-blend-mode: screen; }
         .woland-menu__shade { position: absolute; inset: 0; z-index: 1; background: rgba(0,0,0,0.3); transition: background 1.5s ease; }
         .woland-menu.menu-mode .woland-menu__shade { background: rgba(0,0,0,0.7); }
+        
+        /* Контейнер логотипа — сохраняем положение и плавный transition */
         .woland-menu__logo-container { position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%); z-index: 9999; display: flex; justify-content: center; pointer-events: none; width: 100%; transition: top 1.5s cubic-bezier(0.25,1,0.5,1), transform 1.5s cubic-bezier(0.25,1,0.5,1); }
-        .woland-menu__logo { width: min(65vw, 210px); max-height: 32vh; object-fit: contain; filter: drop-shadow(0 0 1px rgba(255,255,255,1)) drop-shadow(0 0 3px rgba(255,255,255,.9)) drop-shadow(0 0 6px rgba(255,255,255,.6)) drop-shadow(0 0 12px rgba(255,255,255,.3)); opacity: 0; transform: scaleY(0); transform-origin: bottom center; transition: transform 1.5s cubic-bezier(0,0.5,0.3,1), opacity 1s ease; }
+        
+        /* Логотип: убрано размытое белое свечение, теперь 1:1 аккуратный вид логотипа, сохраняющийся при переходе */
+        .woland-menu__logo { width: min(65vw, 210px); max-height: 32vh; object-fit: contain; opacity: 0; transform: scaleY(0); transform-origin: bottom center; transition: transform 1.5s cubic-bezier(0,0.5,0.3,1), opacity 1s ease, filter 1.5s cubic-bezier(0.25,1,0.5,1); }
         .woland-menu__logo.animate-in { opacity: 1; transform: scaleY(1); }
+        
+        /* Состояние меню: логотип масштабируется на 1.4, сохраняя 1:1 чистоту изображения и такое же поведение */
         .woland-menu.menu-mode .woland-menu__logo-container { top: 3vh; transform: translate(-50%, 0); }
-        .woland-menu.menu-mode .woland-menu__logo { transform: scale(1.4) scaleY(1); transform-origin: top center; filter: drop-shadow(0 0 1px rgba(255,255,255,.8)) drop-shadow(0 0 3px rgba(255,255,255,.4)); }
+        .woland-menu.menu-mode .woland-menu__logo { transform: scale(1.4) scaleY(1); transform-origin: top center; }
+        
         .woland-menu__title-screen { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 12vh; transition: opacity 0.6s ease, visibility 0.6s; }
         .woland-menu.menu-mode .woland-menu__title-screen { opacity: 0; visibility: hidden; pointer-events: none; }
         .woland-menu__press-to-continue { font-size: clamp(24px, 4.5vh, 48px); color: #ff3333; letter-spacing: 2px; text-shadow: 0 0 5px rgba(255,100,100,.8), 0 0 15px rgba(255,0,0,.5); transition: opacity 0.7s ease; font-weight: bold; }
@@ -195,11 +202,10 @@ export const Menu = {
 
     if (window.SoundsEngine) {
       window.SoundsEngine.init();
-      // ★ музыка на 900мс — во время белой вспышки/анимации; сама следит за режимом ★
       this._ensureMusic(900);
     }
 
-    // ---------- РЕЖИМ ТИТУЛА (единый для 'title' и 'menu') ----------
+    // ---------- РЕЖИМ ТИТУЛА ----------
     menuEl.classList.add('active');
     footerEl.style.opacity = '1';
     setTimeout(() => { logoEl.classList.add('animate-in'); }, 1300);
@@ -208,7 +214,7 @@ export const Menu = {
       pressText.classList.add('show');
       titleScreen.style.pointerEvents = 'auto';
       this._titleReady = true;
-      this._vibrate([45, 90, 45]);   // ★ двойная вибрация разблокировки сенсора ★
+      this._vibrate([45, 90, 45]);
       if (window.WLogs) window.WLogs.info('menu', 'title-ready', 'титульный экран готов к клику',
         ["pressText.classList.add('show')", 'titleScreen.style.pointerEvents = auto', 'vibrate [45,90,45]']);
     }, 3500);
@@ -342,7 +348,7 @@ export const Menu = {
         mEl.style.opacity = '0';
         setTimeout(async () => {
           if (window.SoundsEngine) window.SoundsEngine.stopAll();
-          this._musicSource = null;   // ★ следующий вход в меню перезапустит музыку ★
+          this._musicSource = null;
           this._musicMode = null;
           let mod = null;
           const modFile = (btnInfo.action === 'start-story' ? 'select.js'
@@ -371,7 +377,6 @@ export const Menu = {
             }
             if (window.WLogs) window.WLogs.info('menu', 'module-transition', 'переход в модуль: ' + btnInfo.action, ["import('./" + modFile + "')", 'mod.Start(...)']);
           } catch (e) {
-            // ★ НЕСУЩЕСТВУЮЩИЙ БЛОК: экран Error.js, меню НЕ восстанавливаем ★
             if (window.WLogs) window.WLogs.error('menu', 'module-missing', 'блок не найден: ' + modFile, ["import('./" + modFile + "')"], e);
             this.isTransitioning = false;
             if (window.WError?.blockLoad) WError.blockLoad(modFile, e);
@@ -383,10 +388,10 @@ export const Menu = {
     };
 
     const goToMenu = () => {
-      if (!this._titleReady) return;                 // ★ титул нельзя прервать до готовности ★
+      if (!this._titleReady) return;
       if (this.isTransitioning || this.currentState === 'menu') return;
       this.isTransitioning = true;
-      this.currentState = 'menu';                    // ★ FIX: корректно переключаем состояние
+      this.currentState = 'menu';
       this.duck = 0.5;
       menuEl.classList.add('menu-mode', 'dark-shade');
       if (window.SoundsEngine) window.SoundsEngine.play('transition', {
@@ -421,7 +426,7 @@ export const Menu = {
       backBtn.onclick = () => {
         if (this.isTransitioning) return;
         this.isTransitioning = true;
-        this.currentState = 'title';                 // ★ возврат к титулу — снова title
+        this.currentState = 'title';
         this.duck = 1;
         this._vibrate(8);
         if (window.SoundsEngine) window.SoundsEngine.play('btn_back', {

@@ -34,11 +34,12 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 }
 #toast.show{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0);}
 
-.screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .5s cubic-bezier(.4,0,.2,1),visibility .5s;padding:20px;text-align:center;}
+.screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .3s ease,visibility .3s ease;padding:20px;text-align:center;}
 .screen.active{opacity:1;visibility:visible;pointer-events:auto;}
-#screen-l1{background:#000;padding:0;z-index:200;}
-.l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:0;transition:opacity 1.5s ease;}
-.l-image.visible{opacity:1;}
+#screen-l1{background:#000;padding:0;z-index:200;transition:none;}
+#screen-l1.active{transition:none;}
+.l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:1;transition:none;}
+.l-image.visible{opacity:1;transition:none;}
 
 #install-screen{background:radial-gradient(ellipse at center,#201020,#050407 75%);overflow-y:auto;justify-content:flex-start;padding-top:5vh;z-index:110;}
 .install-content{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;max-width:600px;margin:auto 0;gap:15px;}
@@ -54,7 +55,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #install-btn{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
 
-#disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;}
+#disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease, transform .3s ease;}
 #disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
 @keyframes disc-in{
@@ -96,7 +97,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;transition:opacity 1s cubic-bezier(.4,0,.2,1);}
 
-#loading-screen{background:#000;z-index:90;padding:0;overflow:hidden;opacity:0;transition:opacity .9s cubic-bezier(.4,0,.2,1);}
+#loading-screen{background:#000;z-index:90;padding:0;overflow:hidden;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
 #loading-screen.active{opacity:1;}
 #load-gl{position:absolute;inset:0;width:100%;height:100%;z-index:0;display:block;}
 #load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,.5) 0%,rgba(75,0,0,.72) 60%,rgba(28,0,0,.9) 100%);transition:opacity 1.5s cubic-bezier(.4,0,.2,1);}
@@ -387,9 +388,9 @@ function pause(ms) {
       if (!FROZEN) left -= (now - last);
       last = now;
       if (left <= 0) resolve();
-      else setTimeout(step, 30);
+      else setTimeout(step, 25);
     };
-    setTimeout(step, 30);
+    setTimeout(step, 25);
   });
 }
 function openRecovery() {
@@ -423,6 +424,28 @@ try {
   if (window.WError) WError.blockLoad('settings-manager.js', e);
 }
 await import('./Фон/sounds.js').catch(e => L('sounds-import', 'звуковой движок не загружен', ["import('./Фон/sounds.js')"], e, 'error'));
+
+async function safeInitAudio() {
+  const eng = window.SoundsEngine;
+  if (!eng) return false;
+  try { if (eng.unlock) eng.unlock(); } catch (e) {}
+  try {
+    if (typeof eng.init === 'function') await eng.init();
+    return true;
+  } catch (e) {
+    L('sounds-safe-init', 'SoundsEngine.init() упал, пробуем базовый AudioContext', ['eng.init()'], e, 'warn');
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx && !eng.ctx) eng.ctx = new Ctx();
+      if (eng.ctx && eng.ctx.state === 'suspended') await eng.ctx.resume().catch(() => {});
+      if (!eng.loadedBuffers) eng.loadedBuffers = {};
+      if (!eng.normGain) eng.normGain = {};
+      return !!eng.ctx;
+    } catch (e2) {
+      return false;
+    }
+  }
+}
 
 // ============================================================================
 // ★ IndexedDB: КЭШ НАВСЕГДА ★
@@ -504,7 +527,7 @@ function wavFromBuffer(buf) {
 let decodeChain = Promise.resolve();
 function decodeToWav(srcBlob, id, alreadyWav) {
   const eng = window.SoundsEngine;
-  if (!eng) return Promise.reject(new Error('no engine'));
+  if (!eng || !eng.ctx) return Promise.reject(new Error('no audio ctx'));
   const job = decodeChain.then(async () => {
     if (alreadyWav) {
       await bufferFromWav(srcBlob, id);
@@ -512,8 +535,10 @@ function decodeToWav(srcBlob, id, alreadyWav) {
       return srcBlob;
     }
     let rec = null;
-    if (typeof eng.decodeAndCache === 'function') rec = await eng.decodeAndCache(srcBlob, id);
-    else {
+    if (typeof eng.decodeAndCache === 'function') {
+      try { rec = await eng.decodeAndCache(srcBlob, id); } catch (e) {}
+    }
+    if (!rec) {
       const buf = await eng.ctx.decodeAudioData(await srcBlob.arrayBuffer());
       eng.loadedBuffers[id] = buf;
       rec = { audioBuffer: buf };
@@ -559,8 +584,7 @@ async function ensureLoadMusicReady() {
   if (loadMusicDecoded && window.SoundsEngine?.loadedBuffers?.[LOAD_MUSIC_ID]) return true;
   try {
     const eng = window.SoundsEngine;
-    if (!eng) return false;
-    eng.init();
+    if (!eng || !eng.ctx) return false;
     await initDB().catch(() => {});
     const key = decKey(LOAD_MUSIC_ID);
 
@@ -590,8 +614,6 @@ async function ensureLoadMusicReady() {
     return false;
   }
 }
-
-const loadMusicPromise = ensureLoadMusicReady();
 
 async function runPrecheck() {
   try {
@@ -645,7 +667,6 @@ function forceLandscape() {
 }
 function enterImmersive() {
   try { if (window.SoundsEngine && window.SoundsEngine.unlock) window.SoundsEngine.unlock(); } catch (e) {}
-  try { if (window.SoundsEngine) window.SoundsEngine.init(); } catch (e) {}
   if (!isMobile() && !isPWA()) return;
   forceLandscape();
   try {
@@ -913,13 +934,11 @@ function createTunnel(canvasId) {
     setError(on) {
       this.errFrom = this.errCurrent; this.errTarget = on ? 1 : 0; this.errStart = performance.now();
       this.speedFrom = this.speedCurrent; this.speedTarget = on ? 0.6 : 1.0; this.speedStart = performance.now();
-      L('tunnel-error', 'покраснение → ' + this.errTarget, ['errTarget', 'speedTarget']);
     },
     boost() { this.speedFrom = this.speedCurrent; this.speedTarget = 1.5; this.speedStart = performance.now(); },
     recover() {
       this.errFrom = this.errCurrent; this.errTarget = 0; this.errStart = performance.now();
       this.speedFrom = this.speedCurrent; this.speedTarget = 1.5; this.speedStart = performance.now();
-      L('tunnel-recover', 'восстановление: ошибка → 0', ['errTarget = 0']);
     },
     frame(now) {
       if (!this.running) return;
@@ -947,14 +966,12 @@ function createTunnel(canvasId) {
       this._boundFrame = this.frame.bind(this);
       needResize = true; this.resize();
       this.raf = requestAnimationFrame(this._boundFrame);
-      L('tunnel-start', '3D-туннель запущен', ['requestAnimationFrame(frame)']);
     },
     stop() {
       this.running = false;
       if (this.raf) cancelAnimationFrame(this.raf); this.raf = null;
       window.removeEventListener('resize', onWinResize);
       window.removeEventListener('orientationchange', onWinResize);
-      L('tunnel-stop', 'туннель остановлен', ['cancelAnimationFrame(raf)']);
     }
   };
 }
@@ -993,19 +1010,53 @@ function playLoadSegment(offset, startVol, targetVol, xfSec) {
   if (!eng || !eng.loadedBuffers?.[LOAD_MUSIC_ID]) return null;
   try {
     if (eng.ctx && eng.ctx.state === 'suspended') eng.ctx.resume().catch(() => {});
-    const src = eng.play(LOAD_MUSIC_ID, {
-      type: 'music',
-      loop: false,
-      volume: Math.max(0.0001, startVol),
-      offset,
-      normalize: false
-    });
-    if (src && xfSec > 0 && targetVol !== startVol) {
-      fadeSrcGain(src, targetVol, xfSec);
+    if (typeof eng.play === 'function') {
+      const src = eng.play(LOAD_MUSIC_ID, {
+        type: 'music',
+        loop: false,
+        volume: Math.max(0.0001, startVol),
+        offset,
+        normalize: false
+      });
+      if (src && xfSec > 0 && targetVol !== startVol) fadeSrcGain(src, targetVol, xfSec);
+      return src;
     }
-    return src;
-  } catch (e) {
-    return null;
+    if (eng.ctx) {
+      const src = eng.ctx.createBufferSource();
+      const gain = eng.ctx.createGain();
+      src.buffer = eng.loadedBuffers[LOAD_MUSIC_ID];
+      gain.gain.setValueAtTime(Math.max(0.0001, startVol), eng.ctx.currentTime);
+      if (xfSec > 0 && targetVol !== startVol) {
+        gain.gain.linearRampToValueAtTime(Math.max(0.0001, targetVol), eng.ctx.currentTime + xfSec);
+      }
+      src.connect(gain);
+      gain.connect(eng.masterMusic || eng.ctx.destination);
+      src.start(0, offset);
+      return { _rawSrc: src, _rawGain: gain };
+    }
+  } catch (e) {}
+  return null;
+}
+
+function stopLoadSegment(seg, fadeMs) {
+  if (!seg) return;
+  if (seg._rawSrc) {
+    try {
+      const ctx = window.SoundsEngine?.ctx;
+      if (ctx && seg._rawGain) {
+        const t0 = ctx.currentTime;
+        seg._rawGain.gain.cancelScheduledValues(t0);
+        seg._rawGain.gain.setValueAtTime(Math.max(0.0001, seg._rawGain.gain.value), t0);
+        seg._rawGain.gain.linearRampToValueAtTime(0.0001, t0 + fadeMs / 1000);
+      }
+      setTimeout(() => { try { seg._rawSrc.stop(); seg._rawSrc.disconnect(); } catch (e) {} }, fadeMs + 80);
+    } catch (e) {}
+    return;
+  }
+  const eng = window.SoundsEngine;
+  if (eng) {
+    fadeSrcGain(seg, 0.0001, fadeMs / 1000);
+    setTimeout(() => { try { eng.stop(seg); } catch (e) {} }, fadeMs + 80);
   }
 }
 
@@ -1016,11 +1067,11 @@ async function startLoadMusic() {
   loadMusicStopped = false;
   if (loadMusicTimer) { clearTimeout(loadMusicTimer); loadMusicTimer = null; }
 
-  try { if (eng.unlock) eng.unlock(); } catch (e) {}
-  await eng.init();
-  if (eng.masterMusic && eng.masterMusic.gain.value < 0.01) {
+  await safeInitAudio();
+  if (eng.masterMusic && eng.masterMusic.gain && eng.masterMusic.gain.value < 0.01) {
     const mVol = SettingsModule ? SettingsModule.volumeToLinear(SettingsModule.current.masterVolume) * 0.85 : 0.8;
-    eng.setMasterVolume('music', Math.max(0.2, mVol));
+    if (typeof eng.setMasterVolume === 'function') eng.setMasterVolume('music', Math.max(0.2, mVol));
+    else eng.masterMusic.gain.value = Math.max(0.2, mVol);
   }
 
   await ensureLoadMusicReady();
@@ -1035,29 +1086,19 @@ async function startLoadMusic() {
   const VOL = 0.75;
 
   loadMusicSrc = playLoadSegment(0, VOL, VOL, 0);
-  L('load-music-start', 'цикличная музыка загрузки: 0→' + dur.toFixed(2) + 'с (loopFrom=' + loopFrom.toFixed(2) + 'с)', ['playLoadSegment(0)']);
+  L('load-music-start', 'цикл музыки загрузки: 0→' + dur.toFixed(2) + 'с (loopFrom=' + loopFrom.toFixed(2) + 'с)', ['playLoadSegment(0)']);
 
   const scheduleNext = (fromOffset, waitSec) => {
     if (loadMusicStopped || tok !== loadMusicToken || LOAD_FAILED) return;
-    const delayMs = Math.max(50, waitSec * 1000);
     loadMusicTimer = setTimeout(() => {
       if (loadMusicStopped || tok !== loadMusicToken || LOAD_FAILED) return;
-      const e2 = window.SoundsEngine;
-      if (!e2 || !e2.loadedBuffers?.[LOAD_MUSIC_ID]) return;
-
       const next = playLoadSegment(fromOffset, 0.0001, VOL, XF);
       const prev = loadMusicSrc;
-      if (prev && e2) {
-        fadeSrcGain(prev, 0.0001, XF);
-        setTimeout(() => {
-          try { e2.stop(prev); } catch (x) {}
-        }, XF * 1000 + 80);
-      }
+      if (prev) stopLoadSegment(prev, XF * 1000);
       loadMusicSrc = next;
-
       const segDur = Math.max(0.4, dur - fromOffset);
       scheduleNext(loopFrom, Math.max(0.25, segDur - XF));
-    }, delayMs);
+    }, Math.max(50, waitSec * 1000));
   };
 
   scheduleNext(loopFrom, Math.max(0.25, dur - XF));
@@ -1067,13 +1108,10 @@ function stopLoadMusic(fadeMs = 1000) {
   loadMusicStopped = true;
   loadMusicToken++;
   if (loadMusicTimer) { clearTimeout(loadMusicTimer); loadMusicTimer = null; }
-  const eng = window.SoundsEngine;
-  if (loadMusicSrc && eng) {
-    fadeSrcGain(loadMusicSrc, 0.0001, fadeMs / 1000);
-    const s = loadMusicSrc;
-    setTimeout(() => { try { eng.stop(s); } catch (e) {} }, fadeMs + 80);
+  if (loadMusicSrc) {
+    stopLoadSegment(loadMusicSrc, fadeMs);
+    loadMusicSrc = null;
   }
-  loadMusicSrc = null;
   L('load-music-stop', 'музыка загрузки остановлена', ['stopLoadMusic']);
 }
 
@@ -1232,9 +1270,8 @@ function etaTick() {
     ETAWin.disp = Math.max(0, ETAWin.disp - dt);
     const dev = Math.abs(ETAWin.speed - ETAWin.base) / Math.max(ETAWin.base, 1);
     if (dev > ETA_DEV_TRIGGER) {
-      if (ETAWin.shiftStart === null) {
-        ETAWin.shiftStart = t;
-      } else if (t - ETAWin.shiftStart >= ETA_SHIFT_DELAY) {
+      if (ETAWin.shiftStart === null) ETAWin.shiftStart = t;
+      else if (t - ETAWin.shiftStart >= ETA_SHIFT_DELAY) {
         ETAWin.disp = ETAWin.disp * 0.3 + target * 0.7;
         ETAWin.base = ETAWin.speed; ETAWin.shiftStart = null;
       }
@@ -1306,8 +1343,10 @@ async function applyCached(items) {
       continue;
     }
     try {
-      await bufferFromWav(blob, it.id);
-      okSound++;
+      if (window.SoundsEngine?.ctx) {
+        await bufferFromWav(blob, it.id);
+        okSound++;
+      }
       await yieldToRender(4);
     } catch (e) {
       broken++; await deleteAsset(it.key); needFix.push(it);
@@ -1483,7 +1522,7 @@ function pixelTransition() {
     const cols = Math.ceil(cv.width / ps), rows = Math.ceil(cv.height / ps);
     const drawn = new Uint8Array(cols * rows);
     cv.style.display = 'block';
-    const t0 = performance.now(), dur = 1500, perDiag = dur / (cols + rows - 1), blur = 150;
+    const t0 = performance.now(), dur = 1200, perDiag = dur / (cols + rows - 1), blur = 120;
     function animate(now) {
       const el = now - t0;
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
@@ -1505,12 +1544,10 @@ function pixelTransition() {
 function startDisclaimerDistortion() {
   const el = $('disclaimer-screen'); if (!el) return;
   el.classList.add('glitch-on');
-  L('disc-distort', 'искажение дисклеймера (CSS) запущено', ['disclaimer-screen.classList.add(glitch-on)']);
 }
 function stopDisclaimerDistortion() {
   const el = $('disclaimer-screen'); if (!el) return;
   el.classList.remove('glitch-on');
-  L('disc-distort-stop', 'искажение остановлено', ['disclaimer-screen.class.remove(glitch-on)']);
 }
 
 // ==================== ВОССТАНОВЛЕНИЕ ====================
@@ -1685,15 +1722,15 @@ $('lg-range-download-json').addEventListener('click', withBusy($('lg-range-downl
 $('lg-range-errors-download').addEventListener('click', withBusy($('lg-range-errors-download'), async () => { if (window.WLogs) await WLogs.saveAsAsync(logRangeOpts(true), 'wm.errors.range.txt'); }));
 $('lg-range-errors-download-json').addEventListener('click', withBusy($('lg-range-errors-download-json'), async () => { if (window.WLogs?.saveJSONAsync) await WLogs.saveJSONAsync(logRangeOpts(true), 'wm.errors.range.json'); }));
 
-// ==================== ОСНОВНАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ (БЕЗ L2) ====================
+// ==================== ОСНОВНАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ ====================
 async function startApp() {
-  L('start-app', 'старт последовательности (L1 → Дисклеймер → Загрузка)', ['startApp()']);
+  L('start-app', 'старт последовательности (L1 мгновенно -> затемнение 1.5с -> дисклеймер 0.3с -> загрузка)', ['startApp()']);
 
   if (sessionStorage.getItem('wm_boot_recovery') === '1') {
     sessionStorage.removeItem('wm_boot_recovery');
     recoveryReturnScreen = 'screen-l1';
     activateScreen('screen-l1');
-    const il = $('img-l1'); if (il) il.classList.add('visible');
+    const il = $('img-l1'); if (il) { il.style.transition = 'none'; il.style.opacity = '1'; il.classList.add('visible'); }
     openRecovery();
     return;
   }
@@ -1701,24 +1738,33 @@ async function startApp() {
   if (isMobile() && !isPWA()) { activateScreen('install-screen'); setLanguage('ru', true); return; }
 
   const imgL1 = $('img-l1'), fade = $('fade-overlay');
-  if (imgL1) { imgL1.style.pointerEvents = 'auto'; imgL1.addEventListener('pointerdown', registerDevTap); }
+  if (imgL1) {
+    imgL1.style.pointerEvents = 'auto';
+    imgL1.style.transition = 'none';
+    imgL1.style.opacity = '1';
+    imgL1.classList.add('visible');
+    imgL1.addEventListener('pointerdown', registerDevTap);
+  }
 
   recoveryReturnScreen = 'screen-l1';
+  fade.style.transition = 'none';
+  fade.style.opacity = '0';
   activateScreen('screen-l1');
-  fade.style.transition = 'none'; fade.style.opacity = '0';
-  if (imgL1) imgL1.classList.add('visible');
-  await pause(5000);
+  await pause(3500);
 
+  // L1 затемняется 1.5 секунды
   fade.style.transition = 'opacity 1.5s cubic-bezier(.4,0,.2,1)';
   fade.style.opacity = '1';
   await pause(1500);
 
+  // 0.3 секунды появляется дисклеймер плавно
   if (imgL1) imgL1.classList.remove('visible');
   recoveryReturnScreen = 'disclaimer-screen';
-  activateScreen('disclaimer-screen');
+  fade.style.transition = 'opacity .3s ease';
   fade.style.opacity = '0';
+  activateScreen('disclaimer-screen');
   startDisclaimerDistortion();
-  L('disclaimer-show', 'дисклеймер показан сразу после L1', ['activateScreen(disclaimer-screen)']);
+  L('disclaimer-show', 'дисклеймер показан после затемнения L1 (1.5с -> 0.3с)', ['activateScreen(disclaimer-screen)']);
 }
 
 let disclaimerBusy = false;
@@ -1728,25 +1774,23 @@ $('disclaimer-screen').addEventListener('click', async () => {
   disclaimerBusy = true;
   LOAD_FAILED = false;
 
-  try { if (window.SoundsEngine && window.SoundsEngine.unlock) window.SoundsEngine.unlock(); } catch (e) {}
-  L('disclaimer-click', 'клик по дисклеймеру', ["addEventListener('click')", 'enterImmersive()']);
-  enterImmersive();
-  stopDisclaimerDistortion();
-
-  const disc = $('disclaimer-screen');
-  disc.classList.add('out');
-  await pixelTransition();
-  disc.classList.remove('active');
-  disc.style.display = 'none';
-  $('pixel-canvas').style.display = 'none';
-
   try {
-    if (SettingsModule) SettingsModule.apply();
-    if (window.SoundsEngine) {
-      try { window.SoundsEngine.unlock(); } catch (e) {}
-      await window.SoundsEngine.init();
-    }
+    enterImmersive();
+    stopDisclaimerDistortion();
 
+    const disc = $('disclaimer-screen');
+    disc.classList.add('out');
+    await pixelTransition();
+    disc.classList.remove('active');
+    disc.style.display = 'none';
+    $('pixel-canvas').style.display = 'none';
+
+    if (SettingsModule) {
+      try { SettingsModule.apply(); } catch (e) { L('settings-apply-err', 'ошибка применения настроек', ['SettingsModule.apply()'], e, 'warn'); }
+    }
+    await safeInitAudio();
+
+    precheckPromise = runPrecheck();
     const pre = await precheckPromise;
 
     recoveryReturnScreen = 'loading-screen';
@@ -1757,12 +1801,13 @@ $('disclaimer-screen').addEventListener('click', async () => {
 
     startLoadMusic();
     await pause(700);
-    L('loading-shown', 'экран загрузки запущен (файлов в кэше: ' + pre.cached.length + ', не хватает: ' + pre.missing.length + ')', ['startLoadMusic', 'createTunnel']);
+    L('loading-shown', 'экран загрузки запущен (в кэше: ' + pre.cached.length + ', не хватает: ' + pre.missing.length + ')', ['startLoadMusic', 'createTunnel']);
 
     await loadAssets(pre);
 
     if (LOAD_FAILED) {
       L('boot-halted', 'загрузка остановлена из-за ошибки', ['LOAD_FAILED === true'], null, 'error');
+      disclaimerBusy = false;
       return;
     }
 
@@ -1789,6 +1834,7 @@ $('disclaimer-screen').addEventListener('click', async () => {
 
     L('menu-started', 'меню запущено', ["import('./Блоки/menu.js')", 'Menu.start(title)']);
   } catch (err) {
+    disclaimerBusy = false;
     L('boot-fatal', 'критическая ошибка запуска', ['await loadAssets(pre)', 'Menu.start(title)'], err, 'error');
     if ($('loading-screen').classList.contains('active')) showLoadError(classifyError(err));
     else if (window.WError) WError.critical('Запуск', 'Не удалось запустить игру', err);

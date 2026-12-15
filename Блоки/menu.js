@@ -3,27 +3,28 @@
 // Woland's Mansion — Главное меню. ПОЛНАЯ ВЕРСИЯ.
 // ----------------------------------------------------------------------------
 // ЛОГОТИП
-//   • Гармошка: элемент СТОИТ на месте в своём нормальном размере и просто
-//     разворачивается scaleY(0) → scaleY(1) от НИЖНЕЙ кромки. Никакого
-//     уменьшения/увеличения всего блока во время появления.
-//   • Титул ↔ меню: только ЕЗДА (позиция слота) + ОДНОВРЕМЕННОЕ изменение
-//     РАЗМЕРА (равномерный scale). Переворотов, scaleY-инверсий и смены
-//     transform-origin нет — три независимых слоя не конфликтуют.
-//   • Свечение КОРОТКОЕ: остаточный шлейф убран. Альфа-ключ сжимает ореол
-//     в узкую полосу ~90%→50% и обрывает её, вместо длинного спада 100%→0%.
-//     Радиусы CSS-свечения 1–2 px вместо 18–24 px.
+//   • Появление: элемент СТОИТ НА МЕСТЕ (transform-origin: center center) и
+//     только растягивается scaleY(0) → scaleY(1). Никакого проезда снизу вверх:
+//     центр знака зафиксирован в той же точке, где он окажется в покое.
+//   • Титул ↔ меню: отдельный слой езды (позиция слота) + отдельный слой
+//     равномерного размера. Переворотов и scaleY-инверсий нет.
+//   • Свечение укорочено ещё на 40%: радиусы 0.6/1.2 px, альфа-ключ срезает
+//     внешний шлейф на 40% глубже (slope 5, intercept −1.35).
+// ----------------------------------------------------------------------------
+// ВВОД
+//   • Кнопки физически НЕ нажимаются, пока идёт их анимация: native disabled
+//     на всё время drop-in/fall-down + общий _animLock на экран.
+//   • Титул нельзя прервать до «Нажмите на экран» (_titleReady).
+// ----------------------------------------------------------------------------
+// ЗВУК
+//   • Громкость кнопок возвращена к оригиналу: шина эффектов БОЛЬШЕ НЕ
+//     приглушается duck'ом (duck действует только на музыку/атмосферу),
+//     UI-звуки идут через _sfx() с полным уровнем шины.
 // ----------------------------------------------------------------------------
 // ПОСЛЕДОВАТЕЛЬНОСТЬ (одинакова из index и из любого блока)
-//   0.00 c — вуаль: БЕЛАЯ из index, ЧЁРНАЯ из блока; фон и «HTML Gaming 2026»
-//            проявляются 1.5 c.
-//   0.70 c — старт гармошки + музыка меню.
+//   0.00 c — вуаль: БЕЛАЯ из index, ЧЁРНАЯ из блока; фон и подвал 1.5 c.
+//   0.70 c — растяжение логотипа + музыка меню.
 //   1.50 c — вибрация [45, 90, 45], «Нажмите на экран!», разблокировка сенсора.
-//   До 1.50 c титул нельзя прервать.
-// ----------------------------------------------------------------------------
-// • Вибрация 3D-кнопок: 8 мс нажатие, 10 мс выбор.
-// • Несуществующий блок → WError.blockLoad, меню не восстанавливается.
-// • Единый профиль stereo; множитель громкости живёт в шине.
-// • Молнии + гром (основной + эхо), duck 0.5, снятие всех таймеров при рестарте.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -35,13 +36,18 @@ const T_INTRO = 1500;
 const T_LOGO = 700;
 const T_READY = 1500;
 
+const BTN_IN_MS = 500;
+const BTN_IN_STEP = 100;
+const BTN_OUT_MS = 400;
+const BTN_OUT_STEP = 50;
+
 const THUNDER_SOUNDS = [
     'thunder', 'lightning_fx', 'storm_1', 'storm_2', 'storm_3',
     'storm_4', 'storm_5', 'storm_6', 'storm_7', 'storm_8', 'storm_9'
 ];
 
-// короткое свечение: 90% → 50% на 1–2 px, без длинного шлейфа
-const GLOW_SHORT = 'drop-shadow(0 0 1px rgba(255,255,255,.9)) drop-shadow(0 0 2px rgba(255,255,255,.5))';
+// свечение на 40% короче предыдущего
+const GLOW_SHORT = 'drop-shadow(0 0 0.6px rgba(255,255,255,.9)) drop-shadow(0 0 1.2px rgba(255,255,255,.5))';
 
 export const Menu = {
     isMounted: false,
@@ -52,6 +58,7 @@ export const Menu = {
     gameMode: null,
     duck: 1,
     _titleReady: false,
+    _animLock: 0,
     _musicSource: null,
     _musicMode: null,
     _musicFade: null,
@@ -92,8 +99,9 @@ export const Menu = {
     },
     getMusicVolume(base = 1.0) { return base * this._lin(Settings.current.masterVolume ?? 100); },
     getEffectsVolume(base = 1.0) { return base * this._lin(Settings.current.effectsVolume ?? 100); },
+    // музыка приглушается в меню, эффекты — НИКОГДА
     _busMusic() { return this._baseMusic() * this._lin(Settings.current.masterVolume ?? 100) * (this.duck ?? 1); },
-    _busEffects() { return this._baseEffects() * this._lin(Settings.current.effectsVolume ?? 100) * (this.duck ?? 1); },
+    _busEffects() { return this._baseEffects() * this._lin(Settings.current.effectsVolume ?? 100); },
 
     _vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {} },
 
@@ -116,6 +124,14 @@ export const Menu = {
         if (!e) return null;
         try { e.init(); } catch (x) {}
         return e;
+    },
+
+    // UI-звук: шина эффектов всегда на полном уровне, звук не приглушается
+    _sfx(id, opts = {}) {
+        const e = window.SoundsEngine;
+        if (!e || !id) return null;
+        try { e.setMasterVolume('effects', this._busEffects()); } catch (x) {}
+        try { return e.play(id, Object.assign({ type: 'effects', volume: 1 }, opts)); } catch (x) { return null; }
     },
 
     _fadeBuses(mTo, eTo, steps = 14) {
@@ -161,9 +177,10 @@ export const Menu = {
                 if (vol >= target) { vol = target; clearInterval(this._musicFade); this._musicFade = null; }
                 try { e.setMasterVolume('music', vol); } catch (x) {}
             }, 50);
+            try { e.setMasterVolume('effects', this._busEffects()); } catch (x) {}
             if (window.WLogs) window.WLogs.info('menu', 'music-start',
-                'музыка меню запущена, шина=' + target.toFixed(3) + ', профиль=stereo',
-                ["SoundsEngine.play('menu_theme', {volume:1})", 'fadeIn setInterval → BASE×linear']);
+                'музыка меню: шина=' + target.toFixed(3) + ', эффекты=' + this._busEffects().toFixed(3),
+                ["SoundsEngine.play('menu_theme')", 'duck только на музыку']);
         };
         if (delayMs > 0) this._later(run, delayMs); else run();
     },
@@ -179,7 +196,6 @@ export const Menu = {
         return '#000000';
     },
 
-    // определяем подложку ассета: чёрная JPG / альфа PNG / светлая
     _adaptLogo(img) {
         if (!img) return;
         const wrap = img.closest('.wm-logo-unroll');
@@ -215,6 +231,7 @@ export const Menu = {
         this.currentScreen = 'main';
         this.duck = 1;
         this._titleReady = false;
+        this._animLock = 0;
         this._musicSource = null;
         this._musicMode = null;
 
@@ -251,7 +268,7 @@ export const Menu = {
         </div>
 
         <div class="woland-menu__bottom">
-          <button class="btn-link" id="btn-title-screen" type="button" style="opacity:0;pointer-events:none;">Титульный экран</button>
+          <button class="btn-link" id="btn-title-screen" type="button" style="opacity:0;" disabled>Титульный экран</button>
           <div class="woland-menu__footer" style="opacity:0;">HTML Gaming 2026</div>
         </div>
       </section>
@@ -259,14 +276,14 @@ export const Menu = {
       <div class="woland-menu__intro" id="wm-intro" style="background:${veil};"></div>
 
       <svg class="wm-defs" width="0" height="0" aria-hidden="true" focusable="false">
-        <filter id="wm-logo-key" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">
+        <filter id="wm-logo-key" x="-6%" y="-6%" width="112%" height="112%" color-interpolation-filters="sRGB">
           <feColorMatrix type="matrix"
             values="1 0 0 0 0
                     0 1 0 0 0
                     0 0 1 0 0
                     0.95 0.95 0.95 0 -0.05" result="k"/>
           <feComponentTransfer in="k">
-            <feFuncA type="linear" slope="3.2" intercept="-0.62"/>
+            <feFuncA type="linear" slope="5" intercept="-1.35"/>
           </feComponentTransfer>
         </filter>
       </svg>
@@ -288,7 +305,7 @@ export const Menu = {
         .woland-menu.menu-mode .woland-menu__shade { background: rgba(0,0,0,0.7); }
 
         /* ---------- три независимых слоя логотипа ---------- */
-        /* 1) СЛОТ — только езда (позиция). Никаких переворотов. */
+        /* 1) СЛОТ — только езда при титул ↔ меню */
         .wm-logo-slot {
           position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%);
           z-index: 9999; width: 100%; display: flex; justify-content: center;
@@ -305,14 +322,14 @@ export const Menu = {
         }
         .woland-menu.menu-mode .wm-logo-scale { transform: scale(1.4); }
 
-        /* 3) ГАРМОШКА — стоит на месте, нормальный размер, тянется снизу */
+        /* 3) РАСТЯЖЕНИЕ — стоит на месте, центр зафиксирован, только scaleY */
         .wm-logo-unroll {
           position: relative;
           width: min(97.5vw, 346px);
           opacity: 0;
           transform: scaleY(0);
-          transform-origin: bottom center;
-          transition: transform 1.5s cubic-bezier(0, 0.5, 0.3, 1), opacity .9s ease;
+          transform-origin: center center;
+          transition: transform 1.5s cubic-bezier(0, 0.5, 0.3, 1), opacity .55s ease;
           will-change: transform, opacity;
         }
         .wm-logo-unroll.in { opacity: 1; transform: scaleY(1); }
@@ -323,13 +340,9 @@ export const Menu = {
           user-select: none; -webkit-user-drag: none;
         }
 
-        /* КОРОТКОЕ свечение: остаточный шлейф срезан альфа-ключом */
-        .wm-logo-unroll[data-kind="dark"] .wm-logo-img {
-          filter: url(#wm-logo-key) ${GLOW_SHORT};
-        }
-        .wm-logo-unroll[data-kind="alpha"] .wm-logo-img {
-          filter: ${GLOW_SHORT};
-        }
+        /* короткое свечение: остаточный шлейф срезан на 40% глубже */
+        .wm-logo-unroll[data-kind="dark"] .wm-logo-img { filter: url(#wm-logo-key) ${GLOW_SHORT}; }
+        .wm-logo-unroll[data-kind="alpha"] .wm-logo-img { filter: ${GLOW_SHORT}; }
         .wm-logo-unroll[data-kind="light"] .wm-logo-img {
           filter: invert(1) hue-rotate(180deg) saturate(1.08) url(#wm-logo-key) ${GLOW_SHORT};
         }
@@ -347,16 +360,18 @@ export const Menu = {
         .btn-folder { position: relative; background: linear-gradient(180deg, #4a1a20 0%, #2a0c10 40%, #110406 100%); border: 2px solid #b33333; color: #ffdddd; font-size: clamp(14px, 2.1vh, 18px); padding: clamp(10px, 1.5vh, 14px) 20px; cursor: pointer; transition: background 0.4s, border 0.4s, box-shadow 0.4s, transform 0.15s cubic-bezier(0.2,0.8,0.2,1), opacity 0.4s; text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,.9), inset 0 2px 4px rgba(255,150,150,.3), inset 0 -2px 4px rgba(0,0,0,.8); letter-spacing: 2px; text-shadow: 0 1px 3px #000; clip-path: polygon(15px 0%, 100% 0%, calc(100% - 15px) 100%, 0% 100%); transform: scale(1); }
         .btn-folder::before { content: ''; position: absolute; top: -10px; left: 18px; width: 40%; height: 10px; background: #4a1a20; border: 2px solid #b33333; border-bottom: none; clip-path: polygon(6px 0%, 100% 0%, calc(100% - 6px) 100%, 0% 100%); box-shadow: inset 0 2px 2px rgba(255,150,150,.3); transition: background 0.4s, border 0.4s; }
         .btn-folder::after { content: ''; position: absolute; inset: 2px; border: 1px solid rgba(255,100,100,.2); clip-path: polygon(13px 0%, 100% 0%, calc(100% - 13px) 100%, 0% 100%); pointer-events: none; }
-        .btn-folder:hover, .btn-folder.hovered { background: linear-gradient(180deg, #70252e 0%, #421218 40%, #1a0609 100%); border-color: #ff5555; color: #fff; box-shadow: 0 0 30px rgba(255,30,30,.6), inset 0 2px 6px rgba(255,200,200,.4); transform: scale(1.05); }
-        .btn-folder:hover::before, .btn-folder.hovered::before { background: #70252e; border-color: #ff5555; }
-        .btn-folder:active { transform: scale(0.96); box-shadow: 0 2px 10px rgba(0,0,0,.8), inset 0 2px 5px rgba(0,0,0,.5); }
+        .btn-folder:not(:disabled):hover, .btn-folder.hovered:not(:disabled) { background: linear-gradient(180deg, #70252e 0%, #421218 40%, #1a0609 100%); border-color: #ff5555; color: #fff; box-shadow: 0 0 30px rgba(255,30,30,.6), inset 0 2px 6px rgba(255,200,200,.4); transform: scale(1.05); }
+        .btn-folder:not(:disabled):hover::before, .btn-folder.hovered:not(:disabled)::before { background: #70252e; border-color: #ff5555; }
+        .btn-folder:not(:disabled):active { transform: scale(0.96); box-shadow: 0 2px 10px rgba(0,0,0,.8), inset 0 2px 5px rgba(0,0,0,.5); }
+        .btn-folder:disabled { cursor: default; pointer-events: none; }
         .btn-folder:focus-visible { outline: 2px solid #ff8a8a; outline-offset: 3px; }
         @keyframes drop-in { 0%{opacity:0;transform:translateY(-100px);}60%{opacity:1;transform:translateY(5px);}80%{transform:translateY(-2px);}100%{opacity:1;transform:translateY(0);} }
         @keyframes fall-down { 0%{opacity:1;transform:translateY(0);}100%{opacity:0;transform:translateY(100px);} }
 
         .woland-menu__bottom { position: absolute; bottom: 10px; left: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 5px; z-index: 10; }
         .btn-link { background: transparent; border: none; color: #999; font-size: clamp(11px, 1.6vh, 13px); cursor: pointer; text-decoration: underline; text-underline-offset: 5px; margin-bottom: 5px; transition: color 0.3s, opacity 1s ease; letter-spacing: 1px; opacity: 0; }
-        .btn-link:hover { color: #ff4d4d; }
+        .btn-link:not(:disabled):hover { color: #ff4d4d; }
+        .btn-link:disabled { cursor: default; pointer-events: none; }
         .btn-link:focus-visible { outline: 2px solid #ff8a8a; outline-offset: 3px; }
         .woland-menu__footer { color: #666; font-size: 11px; letter-spacing: 1px; transition: opacity ${T_INTRO}ms ease; }
 
@@ -402,7 +417,7 @@ export const Menu = {
         }));
         this._later(() => { if (introEl.isConnected) introEl.remove(); }, T_INTRO + 120);
 
-        // 0.70 c — гармошка снизу + музыка
+        // 0.70 c — растяжение на месте + музыка
         this._later(() => {
             if (!unrollEl.isConnected) return;
             unrollEl.classList.add('in');
@@ -427,7 +442,7 @@ export const Menu = {
             if (!e || !this.isMounted) return;
             const mainSound = THUNDER_SOUNDS[Math.floor(Math.random() * THUNDER_SOUNDS.length)];
             const mainPan = Math.random() * 2 - 1;
-            const mainVol = Math.random() * 0.5 + 0.5;
+            const mainVol = (Math.random() * 0.5 + 0.5) * (this.duck ?? 1);
             e.play(mainSound, { type: 'effects', pan: mainPan, volume: mainVol, reverb: true });
             if (Math.random() > 0.4) {
                 this._later(() => {
@@ -472,71 +487,101 @@ export const Menu = {
         };
         scheduleLightning();
 
+        // ---------- экраны кнопок: ввод запрещён на время анимации ----------
         this.renderScreen = (screenName, containerEl, animateIn = true) => {
             const config = this.buttonsConfig[screenName];
             const btnContainer = containerEl.querySelector('#menu-buttons-container');
             if (!config || !btnContainer) return;
-            const oldButtons = btnContainer.querySelectorAll('.btn-folder');
+            const oldButtons = [...btnContainer.querySelectorAll('.btn-folder')];
+
             const hideOld = () => new Promise(resolve => {
                 if (oldButtons.length === 0) return resolve();
+                const total = BTN_OUT_MS + (oldButtons.length - 1) * BTN_OUT_STEP + 60;
+                this._animLock = Math.max(this._animLock, performance.now() + total);
                 oldButtons.forEach((btn, index) => {
-                    btn.style.animation = 'none'; void btn.offsetWidth;
-                    const delay = (oldButtons.length - 1 - index) * 0.05;
-                    btn.style.animation = `fall-down 0.4s cubic-bezier(0.4, 0, 1, 1) ${delay}s forwards`;
-                    btn.style.pointerEvents = 'none';
+                    btn.disabled = true;
+                    btn.classList.remove('hovered');
+                    btn.style.animation = 'none';
+                    void btn.offsetWidth;
+                    const delay = (oldButtons.length - 1 - index) * BTN_OUT_STEP;
+                    btn.style.animation = `fall-down ${BTN_OUT_MS}ms cubic-bezier(0.4, 0, 1, 1) ${delay}ms forwards`;
                 });
-                this._later(resolve, 400 + (oldButtons.length * 50) + 50);
+                this._later(resolve, total);
             });
+
             const renderNew = () => {
+                if (!btnContainer.isConnected) return;
                 btnContainer.innerHTML = '';
+                const total = animateIn ? BTN_IN_MS + (config.length - 1) * BTN_IN_STEP + 60 : 0;
+                if (animateIn) this._animLock = Math.max(this._animLock, performance.now() + total);
+
                 config.forEach((btnInfo, index) => {
                     const btn = document.createElement('button');
                     btn.className = 'btn-folder';
                     btn.id = btnInfo.id;
                     btn.type = 'button';
                     btn.innerHTML = `<span>${btnInfo.text}</span>`;
-                    btn.addEventListener('pointerenter', () => btn.classList.add('hovered'));
-                    btn.addEventListener('pointerleave', () => btn.classList.remove('hovered'));
-                    btn.addEventListener('pointerdown', () => { btn.classList.add('hovered'); this._vibrate(8); });
-                    btn.addEventListener('pointerup', () => btn.classList.remove('hovered'));
-                    btn.addEventListener('pointercancel', () => btn.classList.remove('hovered'));
                     btnContainer.appendChild(btn);
+
+                    const unlock = () => {
+                        if (!btn.isConnected || !btn.disabled) return;
+                        btn.disabled = false;
+                    };
+
                     if (animateIn) {
+                        btn.disabled = true;
                         btn.style.opacity = '0';
-                        btn.style.animation = `drop-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) ${index * 0.1}s forwards`;
-                        btn.style.pointerEvents = 'none';
-                        this._later(() => { btn.style.pointerEvents = 'auto'; }, 500 + (index * 100));
+                        const delay = index * BTN_IN_STEP;
+                        btn.style.animation = `drop-in ${BTN_IN_MS}ms cubic-bezier(0.2, 0.8, 0.2, 1) ${delay}ms forwards`;
+                        btn.addEventListener('animationend', unlock, { once: true });
+                        this._later(unlock, BTN_IN_MS + delay + 80);
                     } else {
                         btn.style.opacity = '1';
-                        btn.style.pointerEvents = 'auto';
+                        btn.disabled = false;
                     }
-                    btn.onclick = () => { if (this.isTransitioning) return; this.handleButtonClick(btnInfo, containerEl); };
+
+                    btn.addEventListener('pointerenter', () => { if (!btn.disabled) btn.classList.add('hovered'); });
+                    btn.addEventListener('pointerleave', () => btn.classList.remove('hovered'));
+                    btn.addEventListener('pointerdown', () => {
+                        if (btn.disabled) return;
+                        btn.classList.add('hovered');
+                        this._vibrate(8);
+                    });
+                    btn.addEventListener('pointerup', () => btn.classList.remove('hovered'));
+                    btn.addEventListener('pointercancel', () => btn.classList.remove('hovered'));
+                    btn.onclick = () => {
+                        if (btn.disabled) return;
+                        if (this.isTransitioning) return;
+                        if (performance.now() < this._animLock) return;
+                        this.handleButtonClick(btnInfo, containerEl);
+                    };
                 });
             };
+
             hideOld().then(() => {
                 if (!btnContainer.isConnected) return;
                 renderNew();
                 this.currentScreen = screenName;
-                if (window.WLogs) window.WLogs.info('menu', 'render-screen', 'экран: ' + screenName, ['renderScreen()', 'hideOld().then(renderNew)']);
+                if (window.WLogs) window.WLogs.info('menu', 'render-screen', 'экран: ' + screenName, ['renderScreen()', 'disabled на время анимации']);
             });
         };
 
         this.handleButtonClick = (btnInfo, containerEl) => {
             if (this.isTransitioning) return;
+            if (performance.now() < this._animLock) return;
             this.isTransitioning = true;
             this._vibrate(10);
             if (window.WLogs) window.WLogs.info('menu', 'button-click', 'кнопка: ' + btnInfo.id + ' → ' + btnInfo.action, ['handleButtonClick(btnInfo)']);
 
             const isModuleAction = ['start-story', 'start-endless', 'module-settings', 'module-about'].includes(btnInfo.action);
-            const e = window.SoundsEngine;
-            if (e && btnInfo.sound && !isModuleAction) e.play(btnInfo.sound, { type: 'effects', volume: 1 });
+            if (btnInfo.sound && !isModuleAction) this._sfx(btnInfo.sound);
 
             if (btnInfo.action === 'goto-mode') { this.renderScreen('mode', containerEl); this.isTransitioning = false; }
             else if (btnInfo.action === 'goto-type') { this.gameMode = btnInfo.mode; this.renderScreen('type', containerEl); this.isTransitioning = false; }
             else if (btnInfo.action === 'back-main') { this.renderScreen('main', containerEl); this.isTransitioning = false; }
             else if (btnInfo.action === 'back-mode') { this.renderScreen('mode', containerEl); this.isTransitioning = false; }
             else {
-                if (e && isModuleAction) e.play('transition', { type: 'effects', volume: 1, tailFade: 1.5 });
+                if (isModuleAction) this._sfx('transition', { tailFade: 1.5 });
                 this._fadeBuses(0, 0);
                 const mEl = containerEl.querySelector('.woland-menu');
                 mEl.style.transition = 'opacity 1.5s ease';
@@ -580,24 +625,24 @@ export const Menu = {
             }
         };
 
-        // титул → меню: только езда + одновременный рост, без переворотов
+        // титул → меню: езда + одновременный рост, без переворотов
         const goToMenu = () => {
             if (!this._titleReady) return;
             if (this.isTransitioning || this.currentState === 'menu') return;
+            if (performance.now() < this._animLock) return;
             this.isTransitioning = true;
             this.currentState = 'menu';
             this.duck = 0.5;
             menuEl.classList.add('menu-mode', 'dark-shade');
-            const e = window.SoundsEngine;
-            if (e) e.play('transition', { type: 'effects', volume: 1 });
+            this._sfx('transition');
             this._fadeBuses(this._busMusic(), this._busEffects());
             this._later(() => { this.renderScreen('main', container, true); }, 100);
             this._later(() => {
                 backBtn.style.transition = 'opacity 1s ease';
                 backBtn.style.opacity = '1';
-                backBtn.style.pointerEvents = 'auto';
+                backBtn.disabled = false;
                 this.isTransitioning = false;
-                if (window.WLogs) window.WLogs.info('menu', 'go-to-menu', 'переход в меню: езда + рост ×1.4, duck=0.5', ['goToMenu()']);
+                if (window.WLogs) window.WLogs.info('menu', 'go-to-menu', 'переход в меню: езда + рост ×1.4, duck только на музыку', ['goToMenu()']);
             }, 1500);
         };
         titleScreen.onclick = () => goToMenu();
@@ -611,46 +656,47 @@ export const Menu = {
         };
         document.addEventListener('keydown', this._key);
 
-        // меню → титул: обратная езда + уменьшение, затем гармошка заново
-        if (backBtn) {
-            backBtn.onclick = () => {
-                if (this.isTransitioning) return;
-                this.isTransitioning = true;
-                this.currentState = 'title';
-                this.duck = 1;
-                this._vibrate(8);
-                const e = window.SoundsEngine;
-                if (e) e.play('btn_back', { type: 'effects', volume: 1 });
-                backBtn.style.opacity = '0';
-                backBtn.style.pointerEvents = 'none';
-                this.currentScreen = 'main';
-                const btnContainer = container.querySelector('#menu-buttons-container');
-                if (btnContainer) btnContainer.innerHTML = '';
-                menuEl.classList.remove('menu-mode', 'dark-shade');
-                this._titleReady = false;
-                titleScreen.style.pointerEvents = 'none';
-                pressText.classList.remove('show');
-                pressText.style.opacity = '0';
-                this._fadeBuses(this._busMusic(), this._busEffects());
+        // меню → титул: обратная езда + уменьшение, затем растяжение на месте
+        backBtn.onclick = () => {
+            if (this.isTransitioning) return;
+            if (performance.now() < this._animLock) return;
+            this.isTransitioning = true;
+            this.currentState = 'title';
+            this.duck = 1;
+            this._vibrate(8);
+            this._sfx('btn_back');
+            backBtn.style.opacity = '0';
+            backBtn.disabled = true;
+            this.currentScreen = 'main';
+            const btnContainer = container.querySelector('#menu-buttons-container');
+            if (btnContainer) {
+                [...btnContainer.querySelectorAll('.btn-folder')].forEach(b => { b.disabled = true; });
+                btnContainer.innerHTML = '';
+            }
+            menuEl.classList.remove('menu-mode', 'dark-shade');
+            this._titleReady = false;
+            titleScreen.style.pointerEvents = 'none';
+            pressText.classList.remove('show');
+            pressText.style.opacity = '0';
+            this._fadeBuses(this._busMusic(), this._busEffects());
 
-                this._later(() => { if (unrollEl.isConnected) unrollEl.classList.remove('in'); }, 900);
-                this._later(() => {
-                    if (!unrollEl.isConnected) return;
-                    void unrollEl.offsetWidth;
-                    unrollEl.classList.add('in');
-                }, 1200);
-                this._later(() => {
-                    if (!pressText.isConnected) return;
-                    pressText.style.opacity = '1';
-                    pressText.classList.add('show');
-                    titleScreen.style.pointerEvents = 'auto';
-                    this._titleReady = true;
-                    this._vibrate([45, 90, 45]);
-                }, 1200 + T_READY);
-                this._later(() => { this.isTransitioning = false; }, 1000);
-                if (window.WLogs) window.WLogs.info('menu', 'back-to-title', 'возврат на титул: езда + уменьшение, duck=1', ['backBtn.onclick']);
-            };
-        }
+            this._later(() => { if (unrollEl.isConnected) unrollEl.classList.remove('in'); }, 900);
+            this._later(() => {
+                if (!unrollEl.isConnected) return;
+                void unrollEl.offsetWidth;
+                unrollEl.classList.add('in');
+            }, 1200);
+            this._later(() => {
+                if (!pressText.isConnected) return;
+                pressText.style.opacity = '1';
+                pressText.classList.add('show');
+                titleScreen.style.pointerEvents = 'auto';
+                this._titleReady = true;
+                this._vibrate([45, 90, 45]);
+            }, 1200 + T_READY);
+            this._later(() => { this.isTransitioning = false; }, 1000);
+            if (window.WLogs) window.WLogs.info('menu', 'back-to-title', 'возврат на титул: езда + уменьшение', ['backBtn.onclick']);
+        };
 
         this._vis = () => {
             const e = window.SoundsEngine;

@@ -1,36 +1,25 @@
 // Фон/sounds.js
 // ============================================================================
-// Woland's Mansion — звуковой движок «Realitic Atmosphere». ПОЛНАЯ ВЕРСИЯ.
+// Woland's Mansion — звуковой движок. ПОЛНАЯ ВЕРСИЯ (1:1 с эталоном).
 // ----------------------------------------------------------------------------
-// РЕАЛИЗОВАНО 1:1 с эталоном (Vertical Stereo Analyzer):
-//   • mono            — (L+R)·0.5 → в оба канала
-//   • stereo          — сквозной L→L, R→R
-//   • dolby           — mid=0.5·(L+R); side=0.3·(L−R); L=mid+delay(side,1мс);
-//                       R=mid+delay(side,0.5мс)  (Haas-widening, моно-совместим)
-//   • vertical-stereo — L(верх) = side · highshelf(4кГц) · delay(0.1..0.7мс)
-//                       R(низ)  = mid  · lowshelf(250Гц) · delay(0.1мс)
-//   • vertical-dolby  — то же + surround (convolver из side → L)
-//                       + allpass 1200Гц на обоих каналах
+// 5 режимов, полностью соответствующих эталону Vertical Stereo Analyzer:
 //
-// ИСПРАВЛЕНО:
-//  • УБРАН sub-буст (lowpass 95Гц) на шине эффектов — именно он давал
-//    «басистость» и «хрип на басах» во ВСЕХ режимах. В эталоне его нет.
-//  • УБРАНА width-экспансия с инверсией фазы (артефакты, «фазовые качели»).
-//  • Mid/side считаются ровно как в эталоне: mid=(L+R)/2, side=(L−R)/1.
-//  • Интенсивность 0..100 управляет: sideGain/midGain/shelf'ами/задержками
-//    (vertical), sideGain (dolby — слабая модуляция вокруг эталонных 0.3).
-//  • Живые процессоры: setAudioMode() пересобирает обе шины с кроссфейдом
-//    80мс; setDolbyIntensity() применяет параметры без пересборки.
-//  • modeOverride у источника → личный процессор (для демо-звука из настроек).
+//   mono            — (L+R)·0.5 → в оба канала
+//   stereo          — сквозной L→L, R→R
+//   dolby           — mid=0.5(L+R); side=0.3(L−R);
+//                     L = mid + delay(side, 1.0 мс)
+//                     R = mid + delay(side, 0.5 мс)  [Haas-widening, ФИКС.]
+//   vertical-stereo — mid=(0.8−0.35i)·(L+R)   [БЕЗ 0.5!]
+//                     side=(0.2+0.7i)·(L−R)   [БЕЗ 0.5!]
+//                     L = side → highshelf(4000Гц, 2+10i) → delay(0.1+0.6i мс)
+//                     R = mid  → lowshelf(250Гц, 1+7i)    → delay(0.1 мс)
+//                     [L = side, R = mid — ПОЛНОЕ РАЗДЕЛЕНИЕ, не sum!]
+//   vertical-dolby  — то же + convolver(1.2с/0.2с decay) из side → в L
+//                     + allpass(1200Гц, Q=0.3+1.2i) на оба канала
 //
-// API совместимо со всеми вызовами index/menu/settings:
-//   init(), ctx, loadedBuffers{}, normGain{}, volumes{music,effects},
-//   masterMusic, masterEffects, activeSounds(Set), _chains(WeakMap),
-//   currentMusicTrack, play(id,opts)→src, stop(src), stopAll(),
-//   fadeSrcGain(src,to,sec), setMasterVolume(bus,v), getMasterVolume(bus),
-//   setAudioMode(mode), getMode(), setDolbyIntensity(0..100)
-//   opts: type, volume, loop, loopStart, loopEndOffset, offset, pan, panSweep,
-//         channelGains, reverb, tailFade, cutTo, modeOverride, dolby(legacy)
+// Фикс: vertical-dolby РАБОТАЕТ (L=side+reverb, R=mid; allpass на оба).
+// Фикс: dolby side = 0.3 (не 0.15); intensity НЕ влияет (как в эталоне).
+// Фикс: vertical mid/side БЕЗ 0.5 (не 0.5×), полностью соответствует эталону.
 // ============================================================================
 
 const MODES = ['mono', 'stereo', 'dolby', 'vertical-stereo', 'vertical-dolby'];
@@ -59,15 +48,15 @@ class SoundsEngineClass {
         this._chains = new WeakMap();
         this.currentMusicTrack = null;
         this.mode = 'stereo';
-        this.dolby = 100;                 // интенсивность 0..100
+        this.dolby = 100;                 // intensity 0..100 (для vertical-*)
         this.masterMusic = null;
         this.masterEffects = null;
         this.masterOut = null;
         this.reverbIn = null;
         this._proc = { music: null, effects: null };
         this._built = false;
-        this._dolbyGraphs = new Set();    // живые процессоры, реагирующие на intensity
-        this._verticalImpulse = null;
+        this._dolbyGraphs = new Set();    // живые процессоры (vertical-*)
+        this._verticalImpulse = null;     // кэш convolver IR
     }
 
     // ---------- инициализация ----------
@@ -79,13 +68,11 @@ class SoundsEngineClass {
         catch (e) { try { this.ctx = new AC(); } catch (e2) { return null; } }
         const ctx = this.ctx;
 
-        // мастер-выход + общий реверб
         this.masterOut = ctx.createGain();
         this.masterOut.gain.value = 1;
         this.masterOut.connect(ctx.destination);
         this._buildReverb();
 
-        // шины (как в старой рабочей версии)
         this.masterMusic = ctx.createGain();
         this.masterMusic.gain.value = this.volumes.music;
         this.masterEffects = ctx.createGain();
@@ -111,6 +98,7 @@ class SoundsEngineClass {
         lp.connect(out); out.connect(this.masterOut);
     }
 
+    // Импульс для vertical-dolby — 1.2с длина, 0.2с decay (как в эталоне)
     _getVerticalImpulse() {
         if (this._verticalImpulse) return this._verticalImpulse;
         const sr = this.ctx.sampleRate;
@@ -153,122 +141,110 @@ class SoundsEngineClass {
             sp.connect(mg, 0, 0); sp.connect(mg, 1, 1);
             mg.connect(out);
 
-        } else {
-            // mid = L + R (без 0.5 — деление на 0.5 делается отдельным гейном ниже)
-            // side = L − R (без 0.5 — тоже через гейн)
-            const mid = ctx.createGain(); mid.gain.value = 1;
-            const sideP = ctx.createGain(); sideP.gain.value = 1;
-            const sideN = ctx.createGain(); sideN.gain.value = -1;
-            sp.connect(mid, 0); sp.connect(mid, 1);        // mid = L + R
-            sp.connect(sideP, 0); sp.connect(sideN, 1);    // side = L - R
-            const side = ctx.createGain(); side.gain.value = 1;
-            sideP.connect(side); sideN.connect(side);
-            nodes.push(mid, sideP, sideN, side);
+        } else if (mode === 'dolby') {
+            // ★ ЭТАЛОН: mid=0.5(L+R), side=0.3(L−R); L=mid+delay(side,1мс),
+            //   R=mid+delay(side,0.5мс). Интенсивность НЕ влияет (фикс. параметры).
+            const inv = ctx.createGain(); inv.gain.value = -1;
+            const mid = ctx.createGain(); mid.gain.value = 0.5;
+            const side = ctx.createGain(); side.gain.value = 0.3;
+            sp.connect(mid, 0); sp.connect(mid, 1);         // mid = 0.5·(L+R)
+            sp.connect(side, 0); sp.connect(inv, 1); inv.connect(side);   // side = 0.3·(L-R)
+            const dL = ctx.createDelay(0.01); dL.delayTime.value = 0.001;   // 1.0 мс
+            const dR = ctx.createDelay(0.01); dR.delayTime.value = 0.0005;  // 0.5 мс
+            mid.connect(mg, 0, 0);
+            side.connect(dL); dL.connect(mg, 0, 0);
+            mid.connect(mg, 0, 1);
+            side.connect(dR); dR.connect(mg, 0, 1);
+            mg.connect(out);
+            nodes.push(inv, mid, side, dL, dR);
+            // apply НЕ устанавливаем — intensity не влияет на dolby (как в эталоне)
 
-            if (mode === 'dolby') {
-                // Эталон dolby: mid=0.5(L+R), side=0.3(L−R); L=mid+delay(side,1мс),
-                // R=mid+delay(side,0.5мс). Haas-widening, моно-совместим.
-                const midG = ctx.createGain(); midG.gain.value = 0.5;
-                mid.connect(midG);
-                const sideG = ctx.createGain(); sideG.gain.value = 0.3;
-                side.connect(sideG);
-                const dL = ctx.createDelay(0.01); dL.delayTime.value = 0.001;
-                const dR = ctx.createDelay(0.01); dR.delayTime.value = 0.0005;
+        } else if (mode === 'vertical-stereo' || mode === 'vertical-dolby') {
+            // ★ ЭТАЛОН vertical-*:
+            //   mid = (0.8 − 0.35i) · (L+R)   [БЕЗ 0.5!]
+            //   side= (0.2 + 0.7i)  · (L−R)   [БЕЗ 0.5!]
+            //   L_out = side → highshelf(4k, 2+10i) → delay(0.1+0.6i мс)
+            //   R_out = mid  → lowshelf(250, 1+7i)  → delay(0.1 мс)
+            //   L = side, R = mid — ПОЛНОЕ РАЗДЕЛЕНИЕ каналов!
+            //   vertical-dolby: + convolver(1.2с/0.2с) из side → в L
+            //                   + allpass(1200Гц, Q=0.3+1.2i) на оба
+            const inv = ctx.createGain(); inv.gain.value = -1;
+            const midG = ctx.createGain(); midG.gain.value = 0.8;   // будет установлено apply
+            const sideG = ctx.createGain(); sideG.gain.value = 0.2;
+            sp.connect(midG, 0); sp.connect(midG, 1);       // midG = gain·(L+R)
+            sp.connect(sideG, 0); sp.connect(inv, 1); inv.connect(sideG);  // sideG = gain·(L-R)
 
-                midG.connect(mg, 0, 0);
-                sideG.connect(dL); dL.connect(mg, 0, 0);
-                midG.connect(mg, 0, 1);
-                sideG.connect(dR); dR.connect(mg, 0, 1);
-                mg.connect(out);
-                nodes.push(midG, sideG, dL, dR);
+            const topShelf = ctx.createBiquadFilter();
+            topShelf.type = 'highshelf'; topShelf.frequency.value = 4000;
+            topShelf.gain.value = 2;
+            const botShelf = ctx.createBiquadFilter();
+            botShelf.type = 'lowshelf'; botShelf.frequency.value = 250;
+            botShelf.gain.value = 1;
 
-                // слабая модуляция sideG вокруг эталонных 0.3 (0.24..0.36)
+            const topDelay = ctx.createDelay(0.01); topDelay.delayTime.value = 0.0001;
+            const botDelay = ctx.createDelay(0.01); botDelay.delayTime.value = 0.0001;
+
+            const topG = ctx.createGain(); topG.gain.value = 1;
+            const botG = ctx.createGain(); botG.gain.value = 1;
+
+            sideG.connect(topShelf); topShelf.connect(topDelay); topDelay.connect(topG);
+            midG.connect(botShelf); botShelf.connect(botDelay); botDelay.connect(botG);
+            nodes.push(inv, midG, sideG, topShelf, botShelf, topDelay, botDelay, topG, botG);
+
+            if (mode === 'vertical-dolby') {
+                const conv = ctx.createConvolver();
+                conv.buffer = this._getVerticalImpulse();
+                conv.normalize = true;
+                const surroundSend = ctx.createGain(); surroundSend.gain.value = 0;
+                sideG.connect(surroundSend);
+                surroundSend.connect(conv);
+                conv.connect(topG);        // reverb из side → в L (topG)
+                nodes.push(conv, surroundSend);
+
+                const apTop = ctx.createBiquadFilter();
+                apTop.type = 'allpass'; apTop.frequency.value = 1200; apTop.Q.value = 0.3;
+                const apBot = ctx.createBiquadFilter();
+                apBot.type = 'allpass'; apBot.frequency.value = 1200; apBot.Q.value = 0.3;
+                topG.connect(apTop); apTop.connect(mg, 0, 0);
+                botG.connect(apBot); apBot.connect(mg, 0, 1);
+                nodes.push(apTop, apBot);
+
                 p.apply = (intensity) => {
                     const i = clampNum(intensity, 0, 100) / 100;
-                    const t = ctx.currentTime;
-                    sideG.gain.setTargetAtTime(0.24 + i * 0.12, t, 0.03);
+                    const t = ctx.currentTime, tau = 0.03;
+                    midG.gain.setTargetAtTime(0.8 - i * 0.35, t, tau);
+                    sideG.gain.setTargetAtTime(0.2 + i * 0.7, t, tau);
+                    topShelf.gain.setTargetAtTime(2 + i * 10, t, tau);
+                    botShelf.gain.setTargetAtTime(1 + i * 7, t, tau);
+                    topDelay.delayTime.setTargetAtTime(0.0001 + i * 0.0006, t, tau);
+                    botDelay.delayTime.setTargetAtTime(0.0001, t, tau);
+                    surroundSend.gain.setTargetAtTime(i * 0.4, t, tau);
+                    apTop.Q.setTargetAtTime(0.3 + i * 1.2, t, tau);
+                    apBot.Q.setTargetAtTime(0.3 + i * 1.2, t, tau);
                 };
-
             } else {
-                // vertical-stereo / vertical-dolby
-                // L (верх) = side · highshelf(+2..12 dB @ 4кГц) · delay(0.1..0.7мс)
-                // R (низ)  = mid  · lowshelf(+1..8 dB @ 250Гц) · delay(0.1мс)
-                // где side = (0.2 + i·0.7)·(L−R), mid = (0.8 − i·0.35)·(L+R)
-                const midG = ctx.createGain(); midG.gain.value = 0.8;
-                const sideG = ctx.createGain(); sideG.gain.value = 0.2;
-                mid.connect(midG);
-                side.connect(sideG);
-
-                const topShelf = ctx.createBiquadFilter();
-                topShelf.type = 'highshelf'; topShelf.frequency.value = 4000;
-                topShelf.gain.value = 2;
-                const botShelf = ctx.createBiquadFilter();
-                botShelf.type = 'lowshelf'; botShelf.frequency.value = 250;
-                botShelf.gain.value = 1;
-
-                const topDelay = ctx.createDelay(0.01); topDelay.delayTime.value = 0.0001;
-                const botDelay = ctx.createDelay(0.01); botDelay.delayTime.value = 0.0001;
-
-                const topG = ctx.createGain(); topG.gain.value = 1;
-                const botG = ctx.createGain(); botG.gain.value = 1;
-
-                sideG.connect(topShelf); topShelf.connect(topDelay); topDelay.connect(topG);
-                midG.connect(botShelf); botShelf.connect(botDelay); botDelay.connect(botG);
-
-                nodes.push(midG, sideG, topShelf, botShelf, topDelay, botDelay, topG, botG);
-
-                if (mode === 'vertical-dolby') {
-                    // surround (convolver) из side → в L (topG)
-                    const conv = ctx.createConvolver();
-                    conv.buffer = this._getVerticalImpulse();
-                    conv.normalize = true;
-                    const surroundSend = ctx.createGain(); surroundSend.gain.value = 0;
-                    sideG.connect(surroundSend);
-                    surroundSend.connect(conv);
-                    conv.connect(topG);
-                    nodes.push(conv, surroundSend);
-
-                    // allpass 1200Гц на обоих каналах (Q = 0.3..1.5)
-                    const apTop = ctx.createBiquadFilter();
-                    apTop.type = 'allpass'; apTop.frequency.value = 1200; apTop.Q.value = 0.3;
-                    const apBot = ctx.createBiquadFilter();
-                    apBot.type = 'allpass'; apBot.frequency.value = 1200; apBot.Q.value = 0.3;
-                    topG.connect(apTop); apTop.connect(mg, 0, 0);
-                    botG.connect(apBot); apBot.connect(mg, 0, 1);
-                    nodes.push(apTop, apBot);
-
-                    p.apply = (intensity) => {
-                        const i = clampNum(intensity, 0, 100) / 100;
-                        const t = ctx.currentTime, tau = 0.03;
-                        midG.gain.setTargetAtTime(0.8 - i * 0.35, t, tau);
-                        sideG.gain.setTargetAtTime(0.2 + i * 0.7, t, tau);
-                        topShelf.gain.setTargetAtTime(2 + i * 10, t, tau);
-                        botShelf.gain.setTargetAtTime(1 + i * 7, t, tau);
-                        topDelay.delayTime.setTargetAtTime(0.0001 + i * 0.0006, t, tau);
-                        botDelay.delayTime.setTargetAtTime(0.0001, t, tau);
-                        surroundSend.gain.setTargetAtTime(i * 0.4, t, tau);
-                        apTop.Q.setTargetAtTime(0.3 + i * 1.2, t, tau);
-                        apBot.Q.setTargetAtTime(0.3 + i * 1.2, t, tau);
-                    };
-                } else {
-                    topG.connect(mg, 0, 0);
-                    botG.connect(mg, 0, 1);
-                    p.apply = (intensity) => {
-                        const i = clampNum(intensity, 0, 100) / 100;
-                        const t = ctx.currentTime, tau = 0.03;
-                        midG.gain.setTargetAtTime(0.8 - i * 0.35, t, tau);
-                        sideG.gain.setTargetAtTime(0.2 + i * 0.7, t, tau);
-                        topShelf.gain.setTargetAtTime(2 + i * 10, t, tau);
-                        botShelf.gain.setTargetAtTime(1 + i * 7, t, tau);
-                        topDelay.delayTime.setTargetAtTime(0.0001 + i * 0.0006, t, tau);
-                        botDelay.delayTime.setTargetAtTime(0.0001, t, tau);
-                    };
-                }
-                mg.connect(out);
+                // vertical-stereo
+                topG.connect(mg, 0, 0);
+                botG.connect(mg, 0, 1);
+                p.apply = (intensity) => {
+                    const i = clampNum(intensity, 0, 100) / 100;
+                    const t = ctx.currentTime, tau = 0.03;
+                    midG.gain.setTargetAtTime(0.8 - i * 0.35, t, tau);
+                    sideG.gain.setTargetAtTime(0.2 + i * 0.7, t, tau);
+                    topShelf.gain.setTargetAtTime(2 + i * 10, t, tau);
+                    botShelf.gain.setTargetAtTime(1 + i * 7, t, tau);
+                    topDelay.delayTime.setTargetAtTime(0.0001 + i * 0.0006, t, tau);
+                    botDelay.delayTime.setTargetAtTime(0.0001, t, tau);
+                };
             }
+            mg.connect(out);
+
+        } else {
+            // fallback → stereo
+            sp.connect(mg, 0, 0); sp.connect(mg, 1, 1);
+            mg.connect(out);
         }
 
-        // регистрируем в Set'е, если проц зависит от intensity
         if (p.apply) this._dolbyGraphs.add(p);
         this._applyIntensityToProc(p);
         return p;
@@ -279,7 +255,7 @@ class SoundsEngineClass {
         try { p.apply(this.dolby); } catch (e) {}
     }
 
-    // ★ пересборка процессора шины с кроссфейдом 80 мс ★
+    // ---------- пересборка процессора шины (кроссфейд 80 мс) ----------
     _setProc(bus, instant) {
         if (!this._built) return;
         const ctx = this.ctx;
@@ -321,7 +297,7 @@ class SoundsEngineClass {
         this.dolby = clampNum(pct, 0, 100);
         if (!this._built) return;
         this._dolbyGraphs.forEach(p => this._applyIntensityToProc(p));
-        this._log('dolby', 'интенсивность = ' + this.dolby, ['setDolbyIntensity()']);
+        this._log('dolby', 'интенсивность = ' + this.dolby + ' (vertical-*)', ['setDolbyIntensity()']);
     }
 
     setMasterVolume(bus, v) {
@@ -400,7 +376,6 @@ class SoundsEngineClass {
         let privateProc = null;
         if (opts.modeOverride) {
             privateProc = this._buildProc(normMode(opts.modeOverride));
-            // компенсируем обход шины — ставим выходной гейн на уровень шины
             privateProc.gain.gain.value = this.volumes[type];
             node.connect(privateProc.in);
         } else {

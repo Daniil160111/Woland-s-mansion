@@ -3,28 +3,27 @@
 // Woland's Mansion — Главное меню. ПОЛНАЯ ВЕРСИЯ.
 // ----------------------------------------------------------------------------
 // ЛОГОТИП
-//   • Появление «гармошкой»: scaleY(0) → scaleY(1) от НИЖНЕЙ кромки
-//     (transform-origin: bottom center), 1.5 c cubic-bezier(0,.5,.3,1).
-//   • Титул → меню: логотип УВЕЛИЧИВАЕТСЯ (scale 1.4) и уезжает вверх,
-//     точка масштабирования — верхняя кромка. Обратно — уменьшается.
-//   • Базовый размер на титуле увеличен на 10%: 346px / 52.8vh.
-//   • Свечение 1:1 как на референсе: плотное белое ядро + мягкий ореол.
-//     Чёрная подложка JPG вырезается SVG-ключом (feColorMatrix), поэтому
-//     остаётся только сам знак с его родным свечением; для PNG с альфой
-//     свечение воспроизводится стеком drop-shadow, для светлой подложки —
-//     инверсия яркости с сохранением оттенка + ключ + свечение.
+//   • Гармошка: элемент СТОИТ на месте в своём нормальном размере и просто
+//     разворачивается scaleY(0) → scaleY(1) от НИЖНЕЙ кромки. Никакого
+//     уменьшения/увеличения всего блока во время появления.
+//   • Титул ↔ меню: только ЕЗДА (позиция слота) + ОДНОВРЕМЕННОЕ изменение
+//     РАЗМЕРА (равномерный scale). Переворотов, scaleY-инверсий и смены
+//     transform-origin нет — три независимых слоя не конфликтуют.
+//   • Свечение КОРОТКОЕ: остаточный шлейф убран. Альфа-ключ сжимает ореол
+//     в узкую полосу ~90%→50% и обрывает её, вместо длинного спада 100%→0%.
+//     Радиусы CSS-свечения 1–2 px вместо 18–24 px.
 // ----------------------------------------------------------------------------
-// ПОСЛЕДОВАТЕЛЬНОСТЬ ПОЯВЛЕНИЯ (одинакова из index и из любого блока)
-//   0.00 c — вуаль: БЕЛАЯ приходе из index, ЧЁРНАЯ приходе из блока;
-//            фон и «HTML Gaming 2026» плавно проявляются 1.5 c.
-//   0.70 c — старт «гармошки» логотипа + включается музыка меню.
+// ПОСЛЕДОВАТЕЛЬНОСТЬ (одинакова из index и из любого блока)
+//   0.00 c — вуаль: БЕЛАЯ из index, ЧЁРНАЯ из блока; фон и «HTML Gaming 2026»
+//            проявляются 1.5 c.
+//   0.70 c — старт гармошки + музыка меню.
 //   1.50 c — вибрация [45, 90, 45], «Нажмите на экран!», разблокировка сенсора.
-//   До 1.50 c титул НЕЛЬЗЯ прервать (pointer-events:none + _titleReady).
+//   До 1.50 c титул нельзя прервать.
 // ----------------------------------------------------------------------------
 // • Вибрация 3D-кнопок: 8 мс нажатие, 10 мс выбор.
-// • НЕСУЩЕСТВУЮЩИЙ блок → WError.blockLoad, меню не восстанавливается.
-// • Единый звуковой профиль stereo; множитель громкости живёт в шине.
-// • Молнии + гром (основной + случайное эхо), duck 0.5 в меню.
+// • Несуществующий блок → WError.blockLoad, меню не восстанавливается.
+// • Единый профиль stereo; множитель громкости живёт в шине.
+// • Молнии + гром (основной + эхо), duck 0.5, снятие всех таймеров при рестарте.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -32,23 +31,17 @@ const MENU_BG = './Текстуры/Меню/Фон.jpg';
 const MENU_LIGHTNING = './Текстуры/Меню/Фон-молния.jpg';
 const MENU_LOGO = './Текстуры/Меню/Название.jpg';
 
-const T_INTRO = 1500;   // мс — проявление фона/подвала и вуали
-const T_LOGO = 700;     // мс — старт «гармошки» и музыки
-const T_READY = 1500;   // мс — вибрация + «Нажмите на экран» + сенсор
+const T_INTRO = 1500;
+const T_LOGO = 700;
+const T_READY = 1500;
 
 const THUNDER_SOUNDS = [
     'thunder', 'lightning_fx', 'storm_1', 'storm_2', 'storm_3',
     'storm_4', 'storm_5', 'storm_6', 'storm_7', 'storm_8', 'storm_9'
 ];
 
-// свечение 1:1 с референсом: плотное белое ядро + мягкий прохладный ореол
-const GLOW = [
-    'drop-shadow(0 0 1px rgba(255,255,255,1))',
-    'drop-shadow(0 0 2px rgba(255,255,255,.96))',
-    'drop-shadow(0 0 5px rgba(255,255,255,.82))',
-    'drop-shadow(0 0 10px rgba(236,247,255,.55))',
-    'drop-shadow(0 0 18px rgba(214,240,255,.32))'
-].join(' ');
+// короткое свечение: 90% → 50% на 1–2 px, без длинного шлейфа
+const GLOW_SHORT = 'drop-shadow(0 0 1px rgba(255,255,255,.9)) drop-shadow(0 0 2px rgba(255,255,255,.5))';
 
 export const Menu = {
     isMounted: false,
@@ -84,7 +77,6 @@ export const Menu = {
         ]
     },
 
-    // ---------- громкость: кривая менеджера, база живёт в шине ----------
     _lin(pct) {
         if (Settings.volumeToLinear) return Settings.volumeToLinear(pct);
         const p = Math.max(0, Math.min(150, Number(pct) || 0));
@@ -144,7 +136,6 @@ export const Menu = {
         this._timers.push(id);
     },
 
-    // ---------- музыка меню ----------
     _ensureMusic(delayMs = 0) {
         const run = () => {
             if (!this.isMounted) return;
@@ -177,7 +168,6 @@ export const Menu = {
         if (delayMs > 0) this._later(run, delayMs); else run();
     },
 
-    // ---------- вуаль: белая из index, чёрная из блока ----------
     _introColor(opts) {
         if (opts && (opts.veil === 'white' || opts.veil === 'black')) {
             return opts.veil === 'white' ? '#ffffff' : '#000000';
@@ -189,10 +179,10 @@ export const Menu = {
         return '#000000';
     },
 
-    // ---------- подложка логотипа: вырезаем фон, сохраняем свечение 1:1 ----------
+    // определяем подложку ассета: чёрная JPG / альфа PNG / светлая
     _adaptLogo(img) {
         if (!img) return;
-        const stage = img.closest('.woland-menu__logo-stage');
+        const wrap = img.closest('.wm-logo-unroll');
         const apply = () => {
             let kind = 'dark';
             try {
@@ -207,13 +197,13 @@ export const Menu = {
                 else if (lum < 0.2) kind = 'dark';
                 else kind = 'light';
             } catch (e) { kind = 'dark'; }
-            if (stage) stage.dataset.kind = kind;
+            if (wrap) wrap.dataset.kind = kind;
         };
         if (img.complete && img.naturalWidth) apply();
         else img.addEventListener('load', apply, { once: true });
         img.addEventListener('error', () => {
-            const st = img.closest('.woland-menu__logo-stage');
-            if (st) st.style.display = 'none';
+            const slot = img.closest('.wm-logo-slot');
+            if (slot) slot.style.display = 'none';
         }, { once: true });
     },
 
@@ -252,10 +242,11 @@ export const Menu = {
           <div class="woland-menu__content" id="menu-buttons-container"></div>
         </div>
 
-        <div class="woland-menu__logo-container">
-          <div class="woland-menu__logo-stage" data-kind="dark">
-            <span class="woland-menu__logo-bloom" aria-hidden="true"></span>
-            <img class="woland-menu__logo" src="${logo}" alt="Woland's Mansion" draggable="false">
+        <div class="wm-logo-slot">
+          <div class="wm-logo-scale">
+            <div class="wm-logo-unroll" data-kind="dark">
+              <img class="wm-logo-img" src="${logo}" alt="Woland's Mansion" draggable="false">
+            </div>
           </div>
         </div>
 
@@ -268,12 +259,15 @@ export const Menu = {
       <div class="woland-menu__intro" id="wm-intro" style="background:${veil};"></div>
 
       <svg class="wm-defs" width="0" height="0" aria-hidden="true" focusable="false">
-        <filter id="wm-logo-key" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
+        <filter id="wm-logo-key" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">
           <feColorMatrix type="matrix"
             values="1 0 0 0 0
                     0 1 0 0 0
                     0 0 1 0 0
-                    0.9 0.9 0.9 0 -0.06"/>
+                    0.95 0.95 0.95 0 -0.05" result="k"/>
+          <feComponentTransfer in="k">
+            <feFuncA type="linear" slope="3.2" intercept="-0.62"/>
+          </feComponentTransfer>
         </filter>
       </svg>
 
@@ -293,57 +287,51 @@ export const Menu = {
         .woland-menu__shade { position: absolute; inset: 0; z-index: 1; background: rgba(0,0,0,0.3); transition: background 1.5s ease; }
         .woland-menu.menu-mode .woland-menu__shade { background: rgba(0,0,0,0.7); }
 
-        /* ---------- логотип: гармошка снизу, рост при переходе в меню ---------- */
-        .woland-menu__logo-container {
+        /* ---------- три независимых слоя логотипа ---------- */
+        /* 1) СЛОТ — только езда (позиция). Никаких переворотов. */
+        .wm-logo-slot {
           position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%);
-          z-index: 9999; display: flex; justify-content: center; align-items: center;
-          pointer-events: none; width: 100%;
+          z-index: 9999; width: 100%; display: flex; justify-content: center;
+          pointer-events: none;
           transition: top 1.5s cubic-bezier(0.25,1,0.5,1), transform 1.5s cubic-bezier(0.25,1,0.5,1);
         }
-        .woland-menu__logo-stage {
+        .woland-menu.menu-mode .wm-logo-slot { top: -9vh; transform: translate(-50%, 0); }
+
+        /* 2) МАСШТАБ — только равномерный размер, одновременно с ездой */
+        .wm-logo-scale {
+          transform: scale(1); transform-origin: center center;
+          transition: transform 1.5s cubic-bezier(0.25,1,0.5,1);
+          will-change: transform;
+        }
+        .woland-menu.menu-mode .wm-logo-scale { transform: scale(1.4); }
+
+        /* 3) ГАРМОШКА — стоит на месте, нормальный размер, тянется снизу */
+        .wm-logo-unroll {
           position: relative;
           width: min(97.5vw, 346px);
           opacity: 0;
           transform: scaleY(0);
           transform-origin: bottom center;
-          transition: transform 1.5s cubic-bezier(0, 0.5, 0.3, 1), opacity 1s ease;
+          transition: transform 1.5s cubic-bezier(0, 0.5, 0.3, 1), opacity .9s ease;
           will-change: transform, opacity;
         }
-        .woland-menu__logo-stage.animate-in { opacity: 1; transform: scaleY(1); }
+        .wm-logo-unroll.in { opacity: 1; transform: scaleY(1); }
 
-        .woland-menu__logo {
+        .wm-logo-img {
           display: block; width: 100%; height: auto;
           max-height: 52.8vh; object-fit: contain;
           user-select: none; -webkit-user-drag: none;
         }
-        .woland-menu__logo-bloom {
-          position: absolute; left: 3%; right: 3%; top: 27%; bottom: 27%;
-          border-radius: 50%; pointer-events: none; opacity: 0;
-          background: radial-gradient(ellipse at 50% 50%,
-            rgba(255,255,255,.30), rgba(240,250,255,.14) 45%, rgba(214,240,255,0) 72%);
-          filter: blur(12px);
-          transition: opacity .6s ease;
-        }
 
-        /* чёрная подложка JPG → вырезаем ключом, родное свечение остаётся 1:1 */
-        .woland-menu__logo-stage[data-kind="dark"] .woland-menu__logo { filter: url(#wm-logo-key); }
-        /* PNG с альфой → свечение воспроизводим стеком drop-shadow */
-        .woland-menu__logo-stage[data-kind="alpha"] .woland-menu__logo { filter: ${GLOW}; }
-        .woland-menu__logo-stage[data-kind="alpha"] .woland-menu__logo-bloom { opacity: 1; }
-        /* светлая подложка → инверсия яркости с сохранением оттенка + ключ + свечение */
-        .woland-menu__logo-stage[data-kind="light"] .woland-menu__logo {
-          filter: invert(1) hue-rotate(180deg) saturate(1.08) url(#wm-logo-key)
-                  drop-shadow(0 0 2px rgba(255,255,255,.95))
-                  drop-shadow(0 0 6px rgba(255,255,255,.78))
-                  drop-shadow(0 0 14px rgba(226,244,255,.42));
+        /* КОРОТКОЕ свечение: остаточный шлейф срезан альфа-ключом */
+        .wm-logo-unroll[data-kind="dark"] .wm-logo-img {
+          filter: url(#wm-logo-key) ${GLOW_SHORT};
         }
-        .woland-menu__logo-stage[data-kind="light"] .woland-menu__logo-bloom { opacity: 1; }
-
-        /* ТИТУЛ → МЕНЮ: увеличение и подъём; обратно — уменьшение и спуск */
-        .woland-menu.menu-mode .woland-menu__logo-container { top: -9vh; transform: translate(-50%, 0); }
-        .woland-menu.menu-mode .woland-menu__logo-stage {
-          transform: scale(1.4) scaleY(1);
-          transform-origin: top center;
+        .wm-logo-unroll[data-kind="alpha"] .wm-logo-img {
+          filter: ${GLOW_SHORT};
+        }
+        .wm-logo-unroll[data-kind="light"] .wm-logo-img {
+          filter: invert(1) hue-rotate(180deg) saturate(1.08) url(#wm-logo-key) ${GLOW_SHORT};
         }
 
         .woland-menu__title-screen { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 12vh; transition: opacity 0.6s ease, visibility 0.6s; }
@@ -373,15 +361,16 @@ export const Menu = {
         .woland-menu__footer { color: #666; font-size: 11px; letter-spacing: 1px; transition: opacity ${T_INTRO}ms ease; }
 
         @media (max-width: 600px) {
-          .woland-menu__logo-stage { width: min(92vw, 320px); }
-          .woland-menu.menu-mode .woland-menu__logo-stage { transform: scale(1.08) scaleY(1); }
-          .woland-menu.menu-mode .woland-menu__logo-container { top: 1vh; }
+          .wm-logo-unroll { width: min(92vw, 320px); }
+          .woland-menu.menu-mode .wm-logo-scale { transform: scale(1.08); }
+          .woland-menu.menu-mode .wm-logo-slot { top: 1vh; }
           .woland-menu__content { margin-top: 26vh; }
         }
         @media (prefers-reduced-motion: reduce) {
-          .woland-menu, .woland-menu__intro, .woland-menu__bg-wrapper, .woland-menu__logo-stage,
-          .woland-menu__logo-container, .woland-menu__shade, .woland-menu__buttons-screen,
-          .woland-menu__content, .btn-folder, .btn-link, .woland-menu__footer { transition-duration: .001s; }
+          .woland-menu, .woland-menu__intro, .woland-menu__bg-wrapper,
+          .wm-logo-slot, .wm-logo-scale, .wm-logo-unroll,
+          .woland-menu__shade, .woland-menu__buttons-screen, .woland-menu__content,
+          .btn-folder, .btn-link, .woland-menu__footer { transition-duration: .001s; }
           .woland-menu__press-to-continue.show { animation: none; opacity: 1; }
         }
       </style>`;
@@ -390,8 +379,8 @@ export const Menu = {
 
         const menuEl = container.querySelector('.woland-menu');
         const introEl = container.querySelector('#wm-intro');
-        const stageEl = container.querySelector('.woland-menu__logo-stage');
-        const logoEl = container.querySelector('.woland-menu__logo');
+        const unrollEl = container.querySelector('.wm-logo-unroll');
+        const logoEl = container.querySelector('.wm-logo-img');
         const backBtn = container.querySelector('#btn-title-screen');
         const pressText = container.querySelector('.woland-menu__press-to-continue');
         const footerEl = container.querySelector('.woland-menu__footer');
@@ -405,7 +394,7 @@ export const Menu = {
 
         this._engine();
 
-        // ---------- 0.00 c: фон и подвал проявляются, вуаль уходит ----------
+        // 0.00 c — фон и подвал проявляются, вуаль уходит
         requestAnimationFrame(() => requestAnimationFrame(() => {
             menuEl.classList.add('active');
             footerEl.style.opacity = '1';
@@ -413,14 +402,14 @@ export const Menu = {
         }));
         this._later(() => { if (introEl.isConnected) introEl.remove(); }, T_INTRO + 120);
 
-        // ---------- 0.70 c: гармошка логотипа + музыка ----------
+        // 0.70 c — гармошка снизу + музыка
         this._later(() => {
-            if (!stageEl.isConnected) return;
-            stageEl.classList.add('animate-in');
+            if (!unrollEl.isConnected) return;
+            unrollEl.classList.add('in');
             this._ensureMusic(0);
         }, T_LOGO);
 
-        // ---------- 1.50 c: вибрация, надпись, разблокировка сенсора ----------
+        // 1.50 c — вибрация, надпись, разблокировка сенсора
         this._later(() => {
             if (!pressText.isConnected) return;
             pressText.style.opacity = '1';
@@ -433,7 +422,6 @@ export const Menu = {
                 ["pressText.classList.add('show')", 'titleScreen.style.pointerEvents = auto', 'vibrate [45,90,45]']);
         }, T_READY);
 
-        // ---------- атмосфера ----------
         const playThunder = () => {
             const e = window.SoundsEngine;
             if (!e || !this.isMounted) return;
@@ -484,7 +472,6 @@ export const Menu = {
         };
         scheduleLightning();
 
-        // ---------- экраны кнопок ----------
         this.renderScreen = (screenName, containerEl, animateIn = true) => {
             const config = this.buttonsConfig[screenName];
             const btnContainer = containerEl.querySelector('#menu-buttons-container');
@@ -593,7 +580,7 @@ export const Menu = {
             }
         };
 
-        // ---------- титул → меню: логотип растёт и уезжает вверх ----------
+        // титул → меню: только езда + одновременный рост, без переворотов
         const goToMenu = () => {
             if (!this._titleReady) return;
             if (this.isTransitioning || this.currentState === 'menu') return;
@@ -610,7 +597,7 @@ export const Menu = {
                 backBtn.style.opacity = '1';
                 backBtn.style.pointerEvents = 'auto';
                 this.isTransitioning = false;
-                if (window.WLogs) window.WLogs.info('menu', 'go-to-menu', 'переход в главное меню, логотип ×1.4, duck=0.5', ['goToMenu()', 'this.duck = 0.5']);
+                if (window.WLogs) window.WLogs.info('menu', 'go-to-menu', 'переход в меню: езда + рост ×1.4, duck=0.5', ['goToMenu()']);
             }, 1500);
         };
         titleScreen.onclick = () => goToMenu();
@@ -624,7 +611,7 @@ export const Menu = {
         };
         document.addEventListener('keydown', this._key);
 
-        // ---------- меню → титул: логотип уменьшается и спускается ----------
+        // меню → титул: обратная езда + уменьшение, затем гармошка заново
         if (backBtn) {
             backBtn.onclick = () => {
                 if (this.isTransitioning) return;
@@ -646,16 +633,12 @@ export const Menu = {
                 pressText.style.opacity = '0';
                 this._fadeBuses(this._busMusic(), this._busEffects());
 
-                // обратная гармошка: складываем вниз и вытягиваем заново
+                this._later(() => { if (unrollEl.isConnected) unrollEl.classList.remove('in'); }, 900);
                 this._later(() => {
-                    if (!stageEl.isConnected) return;
-                    stageEl.classList.remove('animate-in');
-                }, 900);
-                this._later(() => {
-                    if (!stageEl.isConnected) return;
-                    void stageEl.offsetWidth;
-                    stageEl.classList.add('animate-in');
-                }, 1250);
+                    if (!unrollEl.isConnected) return;
+                    void unrollEl.offsetWidth;
+                    unrollEl.classList.add('in');
+                }, 1200);
                 this._later(() => {
                     if (!pressText.isConnected) return;
                     pressText.style.opacity = '1';
@@ -663,13 +646,12 @@ export const Menu = {
                     titleScreen.style.pointerEvents = 'auto';
                     this._titleReady = true;
                     this._vibrate([45, 90, 45]);
-                }, 1250 + T_READY);
+                }, 1200 + T_READY);
                 this._later(() => { this.isTransitioning = false; }, 1000);
-                if (window.WLogs) window.WLogs.info('menu', 'back-to-title', 'возврат на титульный экран, логотип ×1.0, duck=1', ['backBtn.onclick']);
+                if (window.WLogs) window.WLogs.info('menu', 'back-to-title', 'возврат на титул: езда + уменьшение, duck=1', ['backBtn.onclick']);
             };
         }
 
-        // ---------- вкладка вернулась: поднимаем контекст и музыку ----------
         this._vis = () => {
             const e = window.SoundsEngine;
             if (!this.isMounted || !e?.ctx) return;

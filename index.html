@@ -431,7 +431,7 @@ async function safeInitAudio() {
   try { if (eng.unlock) eng.unlock(); } catch (e) {}
   try {
     if (typeof eng.init === 'function') await eng.init();
-    return true;
+    return !!eng.ctx;
   } catch (e) {
     L('sounds-safe-init', 'SoundsEngine.init() упал, пробуем базовый AudioContext', ['eng.init()'], e, 'warn');
     try {
@@ -979,29 +979,21 @@ function createTunnel(canvasId) {
 // ==================== МУЗЫКА ЗАГРУЗКИ (ЦИКЛИЧНАЯ) ====================
 let loadMusicTimer = null, loadMusicSrc = null, loadMusicStopped = false, loadMusicToken = 0;
 
-function getSrcGainNode(src) {
-  const eng = window.SoundsEngine;
-  if (!src || !eng) return null;
-  const rec = eng._chains?.get?.(src);
-  if (!rec) return null;
-  if (rec.g && rec.g.gain) return rec.g.gain;
-  if (Array.isArray(rec.chain) && rec.chain[0] && rec.chain[0].gain) return rec.chain[0].gain;
-  return null;
-}
-
 function fadeSrcGain(src, to, sec) {
   const eng = window.SoundsEngine;
   if (!src || !eng || !eng.ctx) return;
-  if (typeof eng.fadeSrcGain === 'function') {
-    try { eng.fadeSrcGain(src, Math.max(0.0001, to), sec); return; } catch (e) {}
-  }
-  const gn = getSrcGainNode(src);
-  if (!gn) return;
   try {
-    const t0 = eng.ctx.currentTime;
-    gn.cancelScheduledValues(t0);
-    gn.setValueAtTime(Math.max(0.0001, gn.value), t0);
-    gn.linearRampToValueAtTime(Math.max(0.0001, to), t0 + Math.max(0.01, sec));
+    if (typeof eng.fadeSrcGain === 'function') {
+      eng.fadeSrcGain(src, Math.max(0.0001, to), sec);
+      return;
+    }
+    const rec = eng._chains?.get?.(src);
+    if (rec && rec.g && rec.g.gain) {
+      const t0 = eng.ctx.currentTime;
+      rec.g.gain.cancelScheduledValues(t0);
+      rec.g.gain.setValueAtTime(Math.max(0.0001, rec.g.gain.value), t0);
+      rec.g.gain.linearRampToValueAtTime(Math.max(0.0001, to), t0 + Math.max(0.01, sec));
+    }
   } catch (e) {}
 }
 
@@ -1010,53 +1002,19 @@ function playLoadSegment(offset, startVol, targetVol, xfSec) {
   if (!eng || !eng.loadedBuffers?.[LOAD_MUSIC_ID]) return null;
   try {
     if (eng.ctx && eng.ctx.state === 'suspended') eng.ctx.resume().catch(() => {});
-    if (typeof eng.play === 'function') {
-      const src = eng.play(LOAD_MUSIC_ID, {
-        type: 'music',
-        loop: false,
-        volume: Math.max(0.0001, startVol),
-        offset,
-        normalize: false
-      });
-      if (src && xfSec > 0 && targetVol !== startVol) fadeSrcGain(src, targetVol, xfSec);
-      return src;
+    const src = eng.play(LOAD_MUSIC_ID, {
+      type: 'music',
+      loop: false,
+      volume: Math.max(0.0001, startVol),
+      offset,
+      normalize: false
+    });
+    if (src && xfSec > 0 && targetVol !== startVol) {
+      fadeSrcGain(src, targetVol, xfSec);
     }
-    if (eng.ctx) {
-      const src = eng.ctx.createBufferSource();
-      const gain = eng.ctx.createGain();
-      src.buffer = eng.loadedBuffers[LOAD_MUSIC_ID];
-      gain.gain.setValueAtTime(Math.max(0.0001, startVol), eng.ctx.currentTime);
-      if (xfSec > 0 && targetVol !== startVol) {
-        gain.gain.linearRampToValueAtTime(Math.max(0.0001, targetVol), eng.ctx.currentTime + xfSec);
-      }
-      src.connect(gain);
-      gain.connect(eng.masterMusic || eng.ctx.destination);
-      src.start(0, offset);
-      return { _rawSrc: src, _rawGain: gain };
-    }
-  } catch (e) {}
-  return null;
-}
-
-function stopLoadSegment(seg, fadeMs) {
-  if (!seg) return;
-  if (seg._rawSrc) {
-    try {
-      const ctx = window.SoundsEngine?.ctx;
-      if (ctx && seg._rawGain) {
-        const t0 = ctx.currentTime;
-        seg._rawGain.gain.cancelScheduledValues(t0);
-        seg._rawGain.gain.setValueAtTime(Math.max(0.0001, seg._rawGain.gain.value), t0);
-        seg._rawGain.gain.linearRampToValueAtTime(0.0001, t0 + fadeMs / 1000);
-      }
-      setTimeout(() => { try { seg._rawSrc.stop(); seg._rawSrc.disconnect(); } catch (e) {} }, fadeMs + 80);
-    } catch (e) {}
-    return;
-  }
-  const eng = window.SoundsEngine;
-  if (eng) {
-    fadeSrcGain(seg, 0.0001, fadeMs / 1000);
-    setTimeout(() => { try { eng.stop(seg); } catch (e) {} }, fadeMs + 80);
+    return src;
+  } catch (e) {
+    return null;
   }
 }
 
@@ -1092,10 +1050,19 @@ async function startLoadMusic() {
     if (loadMusicStopped || tok !== loadMusicToken || LOAD_FAILED) return;
     loadMusicTimer = setTimeout(() => {
       if (loadMusicStopped || tok !== loadMusicToken || LOAD_FAILED) return;
+      const e2 = window.SoundsEngine;
+      if (!e2 || !e2.loadedBuffers?.[LOAD_MUSIC_ID]) return;
+
       const next = playLoadSegment(fromOffset, 0.0001, VOL, XF);
       const prev = loadMusicSrc;
-      if (prev) stopLoadSegment(prev, XF * 1000);
+      if (prev) {
+        fadeSrcGain(prev, 0.0001, XF);
+        setTimeout(() => {
+          try { e2.stop(prev); } catch (x) {}
+        }, XF * 1000 + 80);
+      }
       loadMusicSrc = next;
+
       const segDur = Math.max(0.4, dur - fromOffset);
       scheduleNext(loopFrom, Math.max(0.25, segDur - XF));
     }, Math.max(50, waitSec * 1000));
@@ -1108,10 +1075,13 @@ function stopLoadMusic(fadeMs = 1000) {
   loadMusicStopped = true;
   loadMusicToken++;
   if (loadMusicTimer) { clearTimeout(loadMusicTimer); loadMusicTimer = null; }
-  if (loadMusicSrc) {
-    stopLoadSegment(loadMusicSrc, fadeMs);
-    loadMusicSrc = null;
+  const eng = window.SoundsEngine;
+  if (loadMusicSrc && eng) {
+    fadeSrcGain(loadMusicSrc, 0.0001, fadeMs / 1000);
+    const s = loadMusicSrc;
+    setTimeout(() => { try { eng.stop(s); } catch (e) {} }, fadeMs + 80);
   }
+  loadMusicSrc = null;
   L('load-music-stop', 'музыка загрузки остановлена', ['stopLoadMusic']);
 }
 

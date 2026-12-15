@@ -11,9 +11,11 @@ const clampNum = (v, a, b) => {
 
 function rampParam(p, to, t, sec) {
     try {
+        const dur = Math.max(0.01, Number(sec) || 0.01);
+        const target = Math.max(0.0001, Number(to) || 0.0001);
         p.cancelScheduledValues(t);
-        p.setValueAtTime(p.value, t);
-        p.linearRampToValueAtTime(to, t + sec);
+        p.setValueAtTime(Math.max(0.0001, p.value), t);
+        p.linearRampToValueAtTime(target, t + dur);
     } catch (e) {
         try { p.value = to; } catch (e2) {}
     }
@@ -69,9 +71,16 @@ class SoundsEngineClass {
         return this.ctx;
     }
 
+    unlock() {
+        if (!this._built) this.init();
+        this._resume();
+    }
+
     _resume() {
         try {
-            if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+            if (this.ctx && this.ctx.state === 'suspended') {
+                this.ctx.resume().catch(() => {});
+            }
         } catch (e) {}
     }
 
@@ -123,7 +132,7 @@ class SoundsEngineClass {
 
     fadeSrcGain(src, to, sec) {
         const rec = this._chains.get(src);
-        if (!rec || !this.ctx) return;
+        if (!rec || !this.ctx || !rec.g || !rec.g.gain) return;
         rampParam(rec.g.gain, to, this.ctx.currentTime, sec);
     }
 
@@ -139,8 +148,12 @@ class SoundsEngineClass {
         src.buffer = buf;
         src.loop = !!opts.loop;
         if (src.loop) {
-            src.loopStart = opts.loopStart || 0;
-            src.loopEnd = Math.max(0.1, buf.duration - (opts.loopEndOffset || 0));
+            src.loopStart = clampNum(opts.loopStart || 0, 0, Math.max(0, buf.duration - 0.1));
+            src.loopEnd = clampNum(
+                opts.loopEnd != null ? opts.loopEnd : (buf.duration - (opts.loopEndOffset || 0)),
+                Math.min(buf.duration, src.loopStart + 0.1),
+                buf.duration
+            );
         }
 
         const type = opts.type === 'music' ? 'music' : 'effects';
@@ -148,7 +161,7 @@ class SoundsEngineClass {
         const vol = Math.max(0, (opts.volume ?? 1) * baseGain * (this.normGain[id] ?? 1));
 
         const g = ctx.createGain();
-        g.gain.value = vol;
+        g.gain.setValueAtTime(Math.max(0.0001, vol), t0);
         src.connect(g);
         let node = g;
 
@@ -213,6 +226,7 @@ class SoundsEngineClass {
         this._chains.set(src, rec);
         this.activeSounds.add(src);
         src.addEventListener('ended', () => {
+            rec.stopped = true;
             this.activeSounds.delete(src);
             try { g.disconnect(); } catch (e) {}
         });
@@ -226,9 +240,10 @@ class SoundsEngineClass {
     stop(src) {
         if (!src) return;
         const rec = this._chains.get(src);
+        if (rec) rec.stopped = true;
         const t = this.ctx ? this.ctx.currentTime : 0;
         try {
-            if (rec) rampParam(rec.g.gain, 0.0001, t, 0.04);
+            if (rec && rec.g && rec.g.gain) rampParam(rec.g.gain, 0.0001, t, 0.04);
             src.loop = false;
             src.stop(t + 0.06);
         } catch (e) {}

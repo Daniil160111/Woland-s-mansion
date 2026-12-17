@@ -1,17 +1,18 @@
 // Блоки/menu.js
 // ============================================================================
-// Woland's Mansion — Главное меню. СТИЛЬ LUIGI'S MANSION 2 HD.
+// Woland's Mansion — Главное меню. СТИЛЬ LUIGI'S MANSION 2 HD (ScareScraper).
 // ----------------------------------------------------------------------------
-// КНОПКИ (1:1 с видео LM2 HD):
-//   • Прямоугольные, компактные (не огромные).
-//   • У ВЕРХНЕЙ кнопки правая сторона длиннее левой (скошен правый верхний угол).
-//   • У НИЖНЕЙ кнопки левая сторона длиннее правой (скошен левый нижний угол).
-//   • При выборе/наведении: фон БЕЛЫЙ, текст ТЁМНЫЙ, жёлтые L-скобки [ ] по углам.
-//   • Анимации: появление (fade+slide), наведение (подъём+свечение),
-//     нажатие (вдавливание), исчезновение (fade+slide-down).
+// КНОПКИ:
+//   • Покой: тёмно-фиолетовый фон (rgba 90%), светло-фиолетовая обводка.
+//   • Выбор/наведение: БЕЛЫЙ фон, прозрачно-белая обводка 40%, жёлтые L-скобки
+//     [ ] по четырём углам.
+//   • Форма: НЕ ровные прямоугольники — правая сторона ВЫШЕ левой (наклон
+//     основания вверх-вправо), как на фото ScareScraper. Реализовано через
+//     clip-path с разными Y для левого и правого краёв.
 // ----------------------------------------------------------------------------
-// ЛОГОТИП (возврат к старой логике):
-//   • При переходе титул → меню: логотип ЕДЕТ ВВЕРХ и УВЕЛИЧИВАЕТСЯ (scale 1.4).
+// ЛОГОТИП:
+//   • При переходе титул → меню: логотип ЕДЕТ ВВЕРХ (top: 45% → 3vh) и
+//     УВЕЛИЧИВАЕТСЯ (scale 1 → 1.4).
 //   • При возврате меню → титул: логотип УМЕНЬШАЕТСЯ и ИСЧЕЗАЕТ (scaleY(0)).
 //   • Появление: растяжение от нижней кромки (scaleY(0)→1).
 // ----------------------------------------------------------------------------
@@ -167,7 +168,9 @@ export const Menu = {
   },
 
   _introColor(opts) {
-    if (opts && (opts.veil === 'white' || opts.veil === 'black')) return opts.veil === 'white' ? '#ffffff' : '#000000';
+    if (opts && (opts.veil === 'white' || opts.veil === 'black')) {
+      return opts.veil === 'white' ? '#ffffff' : '#000000';
+    }
     try {
       const wo = document.getElementById('white-overlay');
       if (wo && parseFloat(getComputedStyle(wo).opacity) > 0.35) return '#ffffff';
@@ -284,15 +287,15 @@ export const Menu = {
         .woland-menu__shade{position:absolute;inset:0;z-index:1;background:rgba(0,0,0,.3);transition:background 1.5s ease;}
         .woland-menu.menu-mode .woland-menu__shade{background:rgba(0,0,0,.7);}
 
-        /* ЛОГОТИП: езда + масштаб */
+        /* ЛОГОТИП: езда + масштаб при титул ↔ меню */
         .wm-logo-slot{position:absolute;top:45%;left:50%;transform:translate(-50%,-50%);z-index:9999;width:100%;
           display:flex;justify-content:center;pointer-events:none;
           transition:top ${T_TRAVEL}ms cubic-bezier(.25,1,.5,1),transform ${T_TRAVEL}ms cubic-bezier(.25,1,.5,1);}
-        .woland-menu.menu-mode .wm-logo-slot{top:-14vh;}
+        .woland-menu.menu-mode .wm-logo-slot{top:3vh;}
 
         .wm-logo-scale{transform:scale(1);transform-origin:center center;
           transition:transform ${T_TRAVEL}ms cubic-bezier(.25,1,.5,1);will-change:transform;}
-        .woland-menu.menu-mode .wm-logo-scale{transform:scale(1.35);}
+        .woland-menu.menu-mode .wm-logo-scale{transform:scale(1.4);}
 
         /* Появление/исчезновение логотипа */
         .wm-logo-unroll{position:relative;width:min(97.5vw,346px);opacity:0;transform:scaleY(0);
@@ -321,69 +324,72 @@ export const Menu = {
         .woland-menu__content{display:flex;flex-direction:column;gap:14px;width:100%;max-width:420px;
           margin-top:20vh;position:relative;padding:0 16px;}
 
-        /* ============ КНОПКИ LM2 HD ============ */
+        /* ============ КНОПКИ LM2 HD: наклонные трапеции ============ */
         .btn-folder{
           position:relative;
           display:flex;align-items:center;justify-content:center;
-          min-height:46px;padding:10px 24px;
+          min-height:52px;padding:12px 32px;
           border:0;cursor:pointer;text-align:center;
-          font-family:inherit;font-size:clamp(14px,2.2vh,17px);font-weight:800;
+          font-family:inherit;font-size:clamp(15px,2.4vh,19px);font-weight:800;
           letter-spacing:.06em;
-          color:#1a1014;
-          background:linear-gradient(180deg,#ffffff 0%,#f0e8d8 50%,#e0d4b8 100%);
-          border-radius:4px;
+          color:#e8d4ff;
+          /* тёмно-фиолетовый фон, прозрачность 90% */
+          background:rgba(42,20,68,.90);
+          /* НАКЛОН: правая сторона выше левой на 8px */
+          clip-path:polygon(0 8px, 100% 0, 100% calc(100% - 8px), 0 100%);
+          /* светло-фиолетовая обводка через box-shadow (clip-path обрезает border) */
           box-shadow:
-            0 4px 14px rgba(0,0,0,.55),
-            inset 0 1px 0 rgba(255,255,255,.9),
-            inset 0 -2px 3px rgba(0,0,0,.12);
+            inset 0 0 0 2px rgba(180,140,255,.55),
+            0 6px 18px rgba(0,0,0,.55);
           transition:transform .18s cubic-bezier(.2,.8,.2,1),
+                     background .22s ease,
+                     color .22s ease,
                      box-shadow .22s ease,
-                     filter .22s ease,
                      opacity .35s ease;
           transform:translateZ(0);
         }
-        /* Жёлтые L-скобки по углам */
+        /* жёлтые L-скобки [ ] — скрыты по умолчанию */
         .btn-folder::before,.btn-folder::after{
-          content:'';position:absolute;width:12px;height:12px;
+          content:'';position:absolute;width:14px;height:14px;
           pointer-events:none;
-          border:2.5px solid #d9a441;
+          border:3px solid #f4d488;
           opacity:0;
           transition:opacity .22s ease,transform .22s ease;
         }
-        .btn-folder::before{top:4px;left:4px;border-right:0;border-bottom:0;}
-        .btn-folder::after{bottom:4px;right:4px;border-left:0;border-top:0;}
+        .btn-folder::before{top:6px;left:6px;border-right:0;border-bottom:0;}
+        .btn-folder::after{bottom:6px;right:6px;border-left:0;border-top:0;}
+
+        /* ВЫБОР: белый фон, прозрачно-белая обводка 40%, жёлтые скобки */
+        .btn-folder:not(:disabled):hover,
+        .btn-folder.hovered:not(:disabled),
+        .btn-folder:not(:disabled):active,
+        .btn-folder.hovered:not(:disabled):active{
+          background:rgba(255,255,255,.92);
+          color:#1a1028;
+          box-shadow:
+            inset 0 0 0 2px rgba(255,255,255,.40),
+            0 8px 22px rgba(0,0,0,.65),
+            0 0 18px rgba(255,255,255,.18);
+        }
         .btn-folder:not(:disabled):hover::before,
         .btn-folder.hovered:not(:disabled)::before,
-        .btn-folder:not(:disabled):active::before,
-        .btn-folder.hovered:not(:disabled):active::before{
-          opacity:1;transform:scale(1.05);
-        }
         .btn-folder:not(:disabled):hover::after,
-        .btn-folder.hovered:not(:disabled)::after,
-        .btn-folder:not(:disabled):active::after,
-        .btn-folder.hovered:not(:disabled):active::after{
-          opacity:1;transform:scale(1.05);
+        .btn-folder.hovered:not(:disabled)::after{
+          opacity:1;
+          transform:scale(1.08);
         }
-
         .btn-folder:not(:disabled):hover,
         .btn-folder.hovered:not(:disabled){
           transform:translateY(-2px) scale(1.02);
-          filter:brightness(1.05);
-          box-shadow:
-            0 8px 20px rgba(0,0,0,.65),
-            0 0 18px rgba(217,164,65,.35),
-            inset 0 1px 0 rgba(255,255,255,1),
-            inset 0 -2px 3px rgba(0,0,0,.1);
         }
         .btn-folder:not(:disabled):active{
           transform:translateY(1px) scale(.96);
           box-shadow:
-            0 2px 8px rgba(0,0,0,.65),
-            inset 0 2px 3px rgba(0,0,0,.2);
-          filter:brightness(.95);
+            inset 0 0 0 2px rgba(255,255,255,.40),
+            0 3px 10px rgba(0,0,0,.65);
         }
         .btn-folder:disabled{cursor:default;pointer-events:none;opacity:.45;filter:grayscale(.5);}
-        .btn-folder:focus-visible{outline:2px solid #f4d488;outline-offset:3px;}
+        .btn-folder:focus-visible{outline:2px solid #f4d488;outline-offset:4px;}
 
         /* анимации появления/исчезновения */
         @keyframes btn-in{
@@ -410,7 +416,7 @@ export const Menu = {
           .woland-menu.menu-mode .wm-logo-scale{transform:scale(1.05);}
           .woland-menu.menu-mode .wm-logo-slot{top:0vh;}
           .woland-menu__content{margin-top:22vh;max-width:340px;}
-          .btn-folder{min-height:42px;padding:9px 20px;font-size:14px;}
+          .btn-folder{min-height:46px;padding:10px 24px;font-size:15px;}
         }
         @media (prefers-reduced-motion:reduce){
           .woland-menu__intro,.woland-menu__bg-wrapper,.wm-logo-slot,.wm-logo-scale,.wm-logo-unroll,
@@ -653,7 +659,7 @@ export const Menu = {
         backBtn.style.opacity = '1';
         backBtn.disabled = false;
         this.isTransitioning = false;
-        L('go-to-menu', 'переход в меню: логотип едет вверх + scale(1.35)', ['goToMenu()']);
+        L('go-to-menu', 'переход в меню: логотип едет вверх + scale(1.4)', ['goToMenu()']);
       }, T_TRAVEL);
     };
     titleScreen.onclick = () => goToMenu();
@@ -666,7 +672,7 @@ export const Menu = {
     };
     document.addEventListener('keydown', this._key);
 
-    // ---------- меню → титул: логотип уменьшается + исчезает (scaleY(0)) ----------
+    // ---------- меню → титул: логотип уменьшается + исчезает ----------
     backBtn.onclick = () => {
       if (this.isTransitioning || performance.now() < this._animLock) return;
       this.isTransitioning = true;

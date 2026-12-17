@@ -53,49 +53,43 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .btn{padding:12px 30px;font-size:16px;background:linear-gradient(135deg,#800000,#400000);color:#fff;border:2px solid #f00;border-radius:10px;cursor:pointer;box-shadow:0 0 15px rgba(255,0,0,.4);width:100%;max-width:300px;}
 #footer-credit{position:absolute;bottom:15px;width:100%;text-align:center;font-size:12px;color:#555;}
 #install-btn{display:none;}
+#install-skip{display:none;background:transparent;color:#bbb;border:1.5px solid #555;box-shadow:none;margin-top:6px;}
 [data-i18n]{transition:opacity .25s ease;}
 
+/* ★ ДИСКЛЕЙМЕР: БЕЗ дрожи — только бегущие полосы и виньетка ★ */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease, transform .3s ease;}
 #disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
 @keyframes disc-in{
-  0%{opacity:0;transform:scale(1.10);filter:blur(16px) brightness(2.2);}
-  6%{opacity:.55;}8%{opacity:.12;}11%{opacity:.85;}13%{opacity:.3;}
-  17%{opacity:1;transform:scale(1.03);filter:blur(0) brightness(1.15);}
-  60%{transform:scale(1.008);filter:blur(0) brightness(1);}
+  0%{opacity:0;transform:scale(1.06);filter:blur(14px) brightness(2.0);}
+  10%{opacity:.6;}16%{opacity:1;}
+  60%{transform:scale(1.01);filter:blur(0) brightness(1.05);}
   100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1);}
 }
-#disclaimer-screen.glitch-on #disclaimer-img{
-  animation: disc-in 2.4s cubic-bezier(.2,.7,.2,1) both, disc-glitch 0.4s steps(3) infinite;
-  filter: contrast(1.1) saturate(1.2);
-}
-@keyframes disc-glitch {
-  0%, 100% { transform: translate(0,0); filter: contrast(1.1) saturate(1.2) hue-rotate(0deg); }
-  25% { transform: translate(-2px,1px); filter: contrast(1.3) saturate(1.4) hue-rotate(-5deg); }
-  50% { transform: translate(2px,-1px); filter: contrast(1.1) saturate(1.2) hue-rotate(5deg); }
-  75% { transform: translate(-1px,-2px); filter: contrast(1.2) saturate(1.3) hue-rotate(-3deg); }
-}
+/* glitch-on: только лёгкий фильтр на картинке, БЕЗ translate/дрожания */
+#disclaimer-screen.glitch-on #disclaimer-img{filter:contrast(1.08) saturate(1.15);}
+/* бегущие полосы (scanlines) — остаются */
 #disclaimer-screen.glitch-on::before{
   content:'';position:absolute;inset:0;z-index:2;pointer-events:none;
-  background:repeating-linear-gradient(0deg, rgba(255,255,255,.08) 0 1px, transparent 1px 3px);
-  opacity:.6;animation: disc-scanlines 0.15s steps(2) infinite;mix-blend-mode: overlay;
+  background:repeating-linear-gradient(0deg, rgba(255,255,255,.09) 0 1px, transparent 1px 3px);
+  opacity:.55;animation: disc-scanlines 0.18s steps(2) infinite;mix-blend-mode: overlay;
 }
 @keyframes disc-scanlines { 0% { transform: translateY(0); } 100% { transform: translateY(3px); } }
+/* виньетка — остаётся */
 #disclaimer-screen.glitch-on::after{
   content:'';position:absolute;inset:0;z-index:3;pointer-events:none;
-  background:radial-gradient(ellipse at center, transparent 30%, rgba(0,0,0,.6) 100%);
+  background:radial-gradient(ellipse at center, transparent 32%, rgba(0,0,0,.55) 100%);
   animation: disc-vignette 2.4s ease both;
 }
-@keyframes disc-vignette { 0% { opacity: 0; } 20% { opacity: .8; } 100% { opacity: .6; } }
+@keyframes disc-vignette { 0% { opacity: 0; } 25% { opacity: .85; } 100% { opacity: .6; } }
 .disc-scan{position:absolute;inset:0;pointer-events:none;opacity:.16;z-index:3;background:repeating-linear-gradient(0deg,rgba(255,255,255,.14) 0 1px,transparent 1px 3px);}
 #disclaimer-screen.active .disc-scan{animation:disc-scan 2.4s linear both;}
 @keyframes disc-scan{0%{transform:translateY(-3%);opacity:.3;}100%{transform:translateY(3%);opacity:.12;}}
 #disclaimer-screen.out #disclaimer-img{transition:filter .3s ease,transform .3s ease;filter:blur(6px) brightness(1.5);transform:scale(1.04);}
 #disclaimer-screen.out .disc-scan{opacity:0!important;transition:opacity .2s ease;}
 
-#pixel-canvas{position:fixed;inset:0;z-index:150;display:none;width:100%;height:100%;background:transparent;}
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
-#white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;transition:opacity 1s cubic-bezier(.4,0,.2,1);}
+#white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;}
 
 #loading-screen{background:#000;z-index:90;padding:0;overflow:hidden;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
 #loading-screen.active{opacity:1;}
@@ -166,7 +160,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 @media (prefers-reduced-motion:reduce){
   #disclaimer-screen.active #disclaimer-img,.disc-scan{animation:none!important;}
   #disclaimer-screen.active #disclaimer-img{opacity:1;transform:none;filter:none;}
-  #disclaimer-screen.glitch-on #disclaimer-img{animation:disc-in 2.4s both !important;}
   #disclaimer-screen.glitch-on::before,#disclaimer-screen.glitch-on::after{animation:none !important;opacity:0;}
 }
 </style>
@@ -184,7 +177,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
     <div class="install-card"><strong>iPhone / iPad (Safari)</strong><span data-i18n="ios_text">Поделиться → На экран "Домой"</span></div>
     <div class="install-card"><strong>Android (Chrome / Samsung)</strong><span data-i18n="android_text">Меню (⋮) → Установить приложение</span></div>
     <button id="install-btn" class="btn" data-i18n="install_btn">Установить приложение</button>
-    <button id="install-skip" class="btn btn-ghost" style="display:none;background:transparent;color:#bbb;border:1.5px solid #555;box-shadow:none;margin-top:6px;">Пропустить</button>
+    <button id="install-skip" class="btn">Пропустить</button>
     <div class="lang-switch">
       <button class="lang-btn active" data-lang="ru">RU</button><button class="lang-btn" data-lang="en">EN</button><button class="lang-btn" data-lang="fr">FR</button><button class="lang-btn" data-lang="es">ES</button><button class="lang-btn" data-lang="it">IT</button>
     </div>
@@ -360,7 +353,6 @@ function isMobile() { return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.u
 let deferredPrompt = null;
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault(); deferredPrompt = e; $('install-btn').style.display = 'inline-block';
-  // если prompt есть — пользователь может установить, но также показываем «Пропустить»
   $('install-skip').style.display = 'inline-block';
   L('install-prompt', 'доступна установка PWA', ["addEventListener('beforeinstallprompt')"]);
 });
@@ -370,7 +362,6 @@ $('install-btn').addEventListener('click', async () => {
     $('install-btn').style.display = 'none';
     L('install-click', 'установка запущена', ['deferredPrompt.prompt()']);
   }
-  // продолжаем загрузку после попытки установки
   continueAfterInstall();
 });
 $('install-skip').addEventListener('click', () => {
@@ -378,13 +369,11 @@ $('install-skip').addEventListener('click', () => {
   sessionStorage.setItem('wm_skip_install', '1');
   continueAfterInstall();
 });
-// если prompt не пришёл за 4 секунды — показываем «Пропустить» автоматически
 let installPromptTimer = null;
 
 function continueAfterInstall() {
   if (installPromptTimer) { clearTimeout(installPromptTimer); installPromptTimer = null; }
   activateScreen(null);
-  // запускаем остальную последовательность
   runAfterInstall();
 }
 
@@ -464,12 +453,14 @@ async function safeInitAudio() {
       if (!eng.loadedBuffers) eng.loadedBuffers = {};
       if (!eng.normGain) eng.normGain = {};
       return !!eng.ctx;
-    } catch (e2) { return false; }
+    } catch (e2) {
+      return false;
+    }
   }
 }
 
 // ============================================================================
-// ★ IndexedDB: кэш исходных байт (БЕЗ конвертации в WAV — просто blob) ★
+// ★ IndexedDB: кэш исходных байт (БЕЗ конвертации в WAV) ★
 // ============================================================================
 const DB_NAME = 'woland_assets';
 const DB_VER = 1;
@@ -479,14 +470,10 @@ let db = null;
 function initDB() {
   return new Promise((resolve, reject) => {
     if (db) { resolve(); return; }
-    let rq;
-    try { rq = indexedDB.open(DB_NAME, DB_VER); }
-    catch (e) { reject(e); return; }
+    let rq; try { rq = indexedDB.open(DB_NAME, DB_VER); } catch (e) { reject(e); return; }
     rq.onupgradeneeded = e => {
       const d = e.target.result;
-      if (!d.objectStoreNames.contains(STORE_NAME)) {
-        d.createObjectStore(STORE_NAME, { keyPath: 'id' });
-      }
+      if (!d.objectStoreNames.contains(STORE_NAME)) d.createObjectStore(STORE_NAME, { keyPath: 'id' });
     };
     rq.onsuccess = () => {
       db = rq.result;
@@ -499,59 +486,11 @@ function initDB() {
     rq.onblocked = () => reject(new Error('IDB blocked'));
   });
 }
-function getAsset(id) {
-  return new Promise(res => {
-    if (!db) return res(null);
-    try {
-      const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(id);
-      q.onsuccess = () => res(q.result || null);
-      q.onerror = () => res(null);
-    } catch (e) { res(null); }
-  });
-}
-function putAsset(rec) {
-  return new Promise((res, rej) => {
-    if (!db) return rej(new Error('no db'));
-    try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(rec);
-      tx.oncomplete = () => res(true);
-      tx.onerror = () => rej(tx.error || new Error('IDB write'));
-      tx.onabort = () => rej(tx.error || new Error('IDB abort'));
-    } catch (e) { rej(e); }
-  });
-}
-function deleteAsset(id) {
-  return new Promise(res => {
-    if (!db) return res(false);
-    try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(id);
-      tx.oncomplete = () => res(true);
-      tx.onerror = () => res(false);
-    } catch (e) { res(false); }
-  });
-}
-function allKeys() {
-  return new Promise(res => {
-    if (!db) return res([]);
-    try {
-      const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys();
-      q.onsuccess = () => res(q.result || []);
-      q.onerror = () => res([]);
-    } catch (e) { res([]); }
-  });
-}
-function allRecords() {
-  return new Promise(res => {
-    if (!db) return res([]);
-    try {
-      const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll();
-      q.onsuccess = () => res(q.result || []);
-      q.onerror = () => res([]);
-    } catch (e) { res([]); }
-  });
-}
+function getAsset(id) { return new Promise(res => { if (!db) return res(null); try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(id); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (e) { res(null); } }); }
+function putAsset(rec) { return new Promise((res, rej) => { if (!db) return rej(new Error('no db')); try { const tx = db.transaction(STORE_NAME, 'readwrite'); tx.objectStore(STORE_NAME).put(rec); tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error || new Error('IDB write')); tx.onabort = () => rej(tx.error || new Error('IDB abort')); } catch (e) { rej(e); } }); }
+function deleteAsset(id) { return new Promise(res => { if (!db) return res(false); try { const tx = db.transaction(STORE_NAME, 'readwrite'); tx.objectStore(STORE_NAME).delete(id); tx.oncomplete = () => res(true); tx.onerror = () => res(false); } catch (e) { res(false); } }); }
+function allKeys() { return new Promise(res => { if (!db) return res([]); try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); } catch (e) { res([]); } }); }
+function allRecords() { return new Promise(res => { if (!db) return res([]); try { const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); } catch (e) { res([]); } }); }
 
 // ============================================================================
 // ★ buildQueue читает load.json из корня репозитория ★
@@ -645,7 +584,6 @@ async function runPrecheck() {
     for (const it of queue) {
       (keys.has(it.id) ? cached : missing).push(it);
     }
-    // удаляем устаревшие ключи
     const keep = new Set(queue.map(q => q.id));
     let purged = 0;
     for (const k of keys) if (!keep.has(k)) { await deleteAsset(k); purged++; }
@@ -692,7 +630,7 @@ function enterImmersive() {
 }
 
 // ============================================================================
-// ★ 3D ТУННЕЛЬ ( WebGL )
+// ★ 3D ТУННЕЛЬ ( WebGL ) ★
 // ============================================================================
 const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
 void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
@@ -949,7 +887,10 @@ function createTunnel(canvasId) {
       this.errFrom = this.errCurrent; this.errTarget = on ? 1 : 0; this.errStart = performance.now();
       this.speedFrom = this.speedCurrent; this.speedTarget = on ? 0.6 : 1.0; this.speedStart = performance.now();
     },
-    boost() { this.speedFrom = this.speedCurrent; this.speedTarget = 1.5; this.speedStart = performance.now(); },
+    boost() {
+      this.speedFrom = this.speedCurrent; this.speedTarget = 3.5; this.speedStart = performance.now();
+      L('tunnel-boost', 'туннель ускорен ×3.5 к финалу', ['tunnel.boost()']);
+    },
     recover() {
       this.errFrom = this.errCurrent; this.errTarget = 0; this.errStart = performance.now();
       this.speedFrom = this.speedCurrent; this.speedTarget = 1.5; this.speedStart = performance.now();
@@ -964,7 +905,7 @@ function createTunnel(canvasId) {
         if (k >= 1) this.errCurrent = this.errTarget;
       }
       if (this.speedCurrent !== this.speedTarget) {
-        const k = Math.min(1, (now - this.speedStart) / 1500), e = k * k * (3 - 2 * k);
+        const k = Math.min(1, (now - this.speedStart) / 1200), e = k * k * (3 - 2 * k);
         this.speedCurrent = this.speedFrom + (this.speedTarget - this.speedFrom) * e;
         if (k >= 1) this.speedCurrent = this.speedTarget;
       }
@@ -1027,7 +968,9 @@ function playLoadSegment(offset, startVol, targetVol, xfSec) {
       fadeSrcGain(src, targetVol, xfSec);
     }
     return src;
-  } catch (e) { return null; }
+  } catch (e) {
+    return null;
+  }
 }
 
 async function ensureLoadMusicReady() {
@@ -1049,7 +992,6 @@ async function ensureLoadMusicReady() {
         await deleteAsset(LOAD_MUSIC_ID);
       }
     }
-    // скачиваем
     const m = await fetchManifest();
     const info = m.sounds?.[LOAD_MUSIC_ID];
     if (!info) return false;
@@ -1349,11 +1291,12 @@ function uiSet(key, val) {
 async function applyCached(items) {
   window.GameAssets = window.GameAssets || {};
   const eng = window.SoundsEngine;
-  let broken = 0, okSound = 0;
+  let broken = 0, okSound = 0, okTex = 0;
   const needFix = [];
+  let cachedBytes = 0;
 
   for (const it of items) {
-    if (LOAD_FAILED) return needFix;
+    if (LOAD_FAILED) return { needFix, cachedBytes };
     const rec = await getAsset(it.id);
     if (!rec || !rec.blob) { needFix.push(it); continue; }
     const blob = rec.blob;
@@ -1361,10 +1304,11 @@ async function applyCached(items) {
     if (it.kind === 'image' || it.kind === 'video') {
       if (blob.size < 16) { broken++; await deleteAsset(it.id); needFix.push(it); continue; }
       window.GameAssets[it.id] = URL.createObjectURL(blob);
+      okTex++;
+      cachedBytes += (it.size || blob.size);
       continue;
     }
 
-    // звук: декодируем напрямую (никакой конвертации в WAV)
     try {
       if (eng?.ctx) {
         const buf = await eng.ctx.decodeAudioData(await blob.arrayBuffer());
@@ -1372,6 +1316,7 @@ async function applyCached(items) {
         if (!eng.normGain) eng.normGain = {};
         eng.normGain[it.id] = 1;
         okSound++;
+        cachedBytes += (it.size || blob.size);
       }
     } catch (e) {
       broken++; await deleteAsset(it.id); needFix.push(it);
@@ -1379,8 +1324,8 @@ async function applyCached(items) {
     }
     await new Promise(r => requestAnimationFrame(() => setTimeout(r, 6)));
   }
-  L('phase1-done', 'из кэша: звуков ' + okSound + ', битых ' + broken + ', докачать ' + needFix.length, ['applyCached']);
-  return needFix;
+  L('phase1-done', 'из кэша: звуков ' + okSound + ', текстур ' + okTex + ', битых ' + broken + ', докачать ' + needFix.length, ['applyCached']);
+  return { needFix, cachedBytes };
 }
 
 async function verifyAll(queue) {
@@ -1402,12 +1347,20 @@ async function loadAssets(pre) {
   if (pre.fatal) { showLoadError(classifyError(pre.fatal)); return; }
 
   uiSet('line1', 'Проверка...');
-  const needFix = await applyCached(pre.cached);
+  const { needFix, cachedBytes } = await applyCached(pre.cached);
   if (LOAD_FAILED) return;
 
   const totalBytes = pre.queue.reduce((s, i) => s + (i.size || 0), 0);
-  let loadedBytes = pre.cached.reduce((s, i) => s + (i.size || 0), 0);
-  const mb = () => uiSet('line2', (loadedBytes / 1048576).toFixed(1) + ' / ' + (totalBytes / 1048576).toFixed(1) + ' МБ');
+
+  // ★ ИСПРАВЛЕНО: completedBytes считает только ЗАВЕРШЁННЫЕ файлы.
+  //   Прогресс текущего файла показывается отдельно через fileReceived.
+  //   Раньше байты добавлялись И в колбэке fetch, И после завершения — двойной счёт.
+  let completedBytes = cachedBytes;
+
+  const mb = (displayBytes) => {
+    const shown = displayBytes != null ? displayBytes : completedBytes;
+    uiSet('line2', (Math.min(totalBytes, shown) / 1048576).toFixed(1) + ' / ' + (totalBytes / 1048576).toFixed(1) + ' МБ');
+  };
   mb();
 
   const todo = [...pre.missing, ...needFix];
@@ -1422,7 +1375,8 @@ async function loadAssets(pre) {
     return;
   }
 
-  etaStart(totalBytes, loadedBytes);
+  etaStart(totalBytes, completedBytes);
+  L('eta-start', 'таймер запущен, всего ' + (totalBytes / 1048576).toFixed(1) + ' МБ', ['setInterval(etaTick, 1000)']);
   uiSet('line1', 'Скачивание...');
   const totalCount = pre.queue.length;
   let doneCount = totalCount - todo.length;
@@ -1440,10 +1394,15 @@ async function loadAssets(pre) {
     const it = todo[i];
     uiSet('line1', 'Загрузка: ' + it.type + ' [' + (doneCount + 1) + '/' + totalCount + ']');
 
+    // ★ fileReceived — байты ТЕКУЩЕГО файла (сбрасывается для каждого нового файла)
+    let fileReceived = 0;
     let blob = null;
     try { blob = await fetchWithRetry(it.url, n => {
-      loadedBytes = Math.min(totalBytes, loadedBytes + n);
-      mb(); etaFeed(loadedBytes);
+      fileReceived += n;
+      // показываем: завершённые + текущий скачанный кусок
+      const displayBytes = Math.min(totalBytes, completedBytes + fileReceived);
+      mb(displayBytes);
+      etaFeed(displayBytes);
     }); }
     catch (e) {
       failedCount++;
@@ -1454,7 +1413,11 @@ async function loadAssets(pre) {
     }
     if (!blob) { failedCount++; continue; }
 
-    loadedBytes += (it.size || blob.size); doneCount++; mb(); etaFeed(loadedBytes);
+    // ★ файл скачан — добавляем его ПОЛНЫЙ размер к completedBytes ОДИН РАЗ
+    completedBytes += (it.size || blob.size);
+    doneCount++;
+    mb();
+    etaFeed(completedBytes);
 
     // сохраняем исходный blob в кэш
     try {
@@ -1463,6 +1426,8 @@ async function loadAssets(pre) {
 
     if (it.kind === 'image' || it.kind === 'video') {
       window.GameAssets[it.id] = URL.createObjectURL(blob);
+      L('asset-ok', it.id + ' (' + it.kind + ', ' + Math.round(blob.size / 1024) + ' КБ)', ['dbPut({id,blob})'], null, 'debug');
+      await new Promise(r => requestAnimationFrame(() => setTimeout(r, 2)));
       continue;
     }
 
@@ -1475,6 +1440,7 @@ async function loadAssets(pre) {
         eng.normGain[it.id] = 1;
         decodedAudioCount++;
         uiSet('line4', 'Декодировано аудио: ' + decodedAudioCount + '/' + totalNeedDecode);
+        L('asset-cached', it.id + ' → кэш (' + Math.round(blob.size / 1024) + ' КБ, исходник)', ['dbPut({id,blob})'], null, 'debug');
       }
     } catch (e) {
       failedCount++;
@@ -1483,7 +1449,7 @@ async function loadAssets(pre) {
       continue;
     }
 
-    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 4)));
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 2)));
   }
 
   if (LOAD_FAILED) return;
@@ -1495,10 +1461,10 @@ async function loadAssets(pre) {
 
   uiSet('line1', 'Готово!');
   mb(); etaStop();
-  L('load-assets-done', 'загрузка завершена, целых ' + v.ok + '/' + pre.queue.length, ['verifyAll']);
+  L('load-assets-done', 'загрузка завершена, целых ' + v.ok + '/' + pre.queue.length + ', пропусков ' + v.bad, ['verifyAll']);
 }
 
-// ==================== ПИКСЕЛЬНЫЙ ПЕРЕХОД ====================
+// ==================== ПИКСЕЛЬНЫЙ ПЕРЕХОД (больше не используется, но оставлен) ====================
 function pixelTransition() {
   return new Promise(resolve => {
     const cv = $('pixel-canvas'), ctx = cv.getContext('2d'), ps = 30;
@@ -1525,7 +1491,7 @@ function pixelTransition() {
   });
 }
 
-// ==================== ИСКАЖЕНИЕ ДИСКЛЕЙМЕРА ====================
+// ==================== ИСКАЖЕНИЕ ДИСКЛЕЙМЕРА (только полосы, БЕЗ дрожи) ====================
 function startDisclaimerDistortion() {
   const el = $('disclaimer-screen'); if (!el) return;
   el.classList.add('glitch-on');
@@ -1737,7 +1703,6 @@ function runAfterInstall() {
 }
 
 async function bootSequence() {
-  const imgL1 = $('img-l1');
   const fade = $('fade-overlay');
 
   // ===== Immersive + разблокировка аудио =====
@@ -1802,13 +1767,23 @@ async function bootSequence() {
 
   if (LOAD_FAILED) return;
 
-  await pause(900);
+  await pause(600);
 
-  stopLoadMusic(1200);
+  // ===== ФИНАЛ: музыка затихает 1.5с + туннель ускоряется + экран белеет 1.5с =====
+  stopLoadMusic(1500);
+  if (tunnel) tunnel.boost();
+
+  const wo = $('white-overlay');
+  wo.style.transition = 'opacity 1.5s cubic-bezier(.4,0,.2,1)';
+  wo.style.opacity = '1';
+  L('finish-white', 'экран белеет 1.5с, музыка затихает, туннель ускорен',
+    ['stopLoadMusic(1500)', 'white-overlay.opacity = 1', 'tunnel.boost()']);
+
+  await new Promise(r => setTimeout(r, 1500));
+
+  // экран полностью белый — останавливаем туннель
   if (tunnel) { tunnel.stop(); tunnel = null; }
-
-  // ===== Пиксельный переход → игра =====
-  await pixelTransition();
+  L('tunnel-stop', 'туннель остановлен', ['cancelAnimationFrame(raf)']);
 
   activateScreen(null);
   const gameContainer = $('game-container');
@@ -1816,21 +1791,27 @@ async function bootSequence() {
 
   L('boot-complete', 'загрузка завершена успешно', ['bootSequence() complete']);
 
-  // ===== Меню =====
+  // ===== Меню: передаём veil='white' чтобы меню знало что переход от белого =====
   try {
     const mod = await import('./Блоки/menu.js');
     if (mod?.Menu) {
-      await mod.Menu.start('title');
-      L('menu-started', 'меню запущено', ["import('./Блоки/menu.js')", 'Menu.start(title)']);
+      await mod.Menu.start('title', { veil: 'white' });
+      // убираем белый оверлей index — меню уже отрисовано под своей вуалью
+      wo.style.transition = 'none';
+      wo.style.opacity = '0';
+      L('menu-started', 'меню запущено (переход от белого)',
+        ["import('./Блоки/menu.js')", "Menu.start('title', {veil:'white'})"]);
     }
   } catch (e) {
+    wo.style.transition = 'none';
+    wo.style.opacity = '0';
     L('menu-fail', 'меню не стартовало', ["import('./Блоки/menu.js')"], e, 'error');
     if (window.WError?.blockLoad) WError.blockLoad('menu.js', e);
   }
 }
 
 async function startApp() {
-  L('start-app', 'старт последовательности', ['startApp()']);
+  L('start-app', 'старт последовательности (L1 мгновенно -> затемнение 1.5с -> дисклеймер 0.3с -> загрузка)', ['startApp()']);
 
   if (sessionStorage.getItem('wm_boot_recovery') === '1') {
     sessionStorage.removeItem('wm_boot_recovery');
@@ -1841,25 +1822,42 @@ async function startApp() {
     return;
   }
 
-  // ===== L1 =====
+  if (isMobile() && !isPWA()) {
+    activateScreen('install-screen'); setLanguage('ru', true);
+    // автопоказ «Пропустить» через 4с, если beforeinstallprompt не пришёл
+    installPromptTimer = setTimeout(() => {
+      if (!deferredPrompt) {
+        $('install-skip').style.display = 'inline-block';
+        L('install-no-prompt', 'beforeinstallprompt не пришёл, показан «Пропустить»', ['setTimeout(4000)'], null, 'warn');
+      }
+    }, 4000);
+    return;
+  }
+
   const imgL1 = $('img-l1');
-  const screenL1 = $('screen-l1');
+  const fade = $('fade-overlay');
+
+  // ===== Мгновенное появление L1 =====
   if (imgL1) {
     imgL1.style.pointerEvents = 'auto';
     imgL1.style.transition = 'none';
     imgL1.style.opacity = '1';
     imgL1.classList.add('visible');
   }
-  activateScreen('screen-l1');
 
-  // ===== Ожидание тапа по L1 (с детектором 7 тапов) =====
+  // ===== Ожидание первого тапа по L1 (с детектором 7 тапов) =====
+  const screenL1 = $('screen-l1');
+  const l1Target = screenL1 || imgL1;
+
   await new Promise(resolve => {
-    let proceedTimer = null, resolved = false;
+    let proceedTimer = null;
+    let resolved = false;
     const finish = () => {
       if (resolved) return;
       resolved = true;
       resolve();
     };
+
     const onTap = () => {
       registerDevTap();
       if (devTapCount >= DEV_TAPS) return;
@@ -1873,6 +1871,7 @@ async function startApp() {
         }
       }, 400);
     };
+
     const onKey = e => {
       if ((e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') && !FROZEN) {
         document.removeEventListener('keydown', onKey);
@@ -1880,28 +1879,12 @@ async function startApp() {
         finish();
       }
     };
-    const target = screenL1 || imgL1;
-    if (target) target.addEventListener('pointerdown', onTap);
+
+    if (l1Target) l1Target.addEventListener('pointerdown', onTap);
     document.addEventListener('keydown', onKey);
   });
 
   if (FROZEN) return;
-
-  // ===== install-screen (если нужно) =====
-  const skipped = sessionStorage.getItem('wm_skip_install') === '1';
-  if (isMobile() && !isPWA() && !skipped) {
-    activateScreen('install-screen');
-    setLanguage('ru', true);
-    // автопоказ «Пропустить» через 4с, если beforeinstallprompt не пришёл
-    installPromptTimer = setTimeout(() => {
-      if (!deferredPrompt) {
-        $('install-skip').style.display = 'inline-block';
-        L('install-no-prompt', 'beforeinstallprompt не пришёл, показан «Пропустить»', ['setTimeout(4000)'], null, 'warn');
-      }
-    }, 4000);
-    // ждём продолжения от install-btn/install-skip
-    return;
-  }
 
   // ===== иначе сразу в boot-последовательность =====
   await bootSequence();

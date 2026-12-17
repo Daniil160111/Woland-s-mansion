@@ -1,6 +1,5 @@
 {
   "sounds": {
-    "menu_loading":               { "url": "./Звуки/Меню/Загрузка.opus",            "size": 201901 },
     "menu_theme":                 { "url": "./Звуки/Меню/Меню.opus",                "size": 1234673 },
     "menu_settings_theme":        { "url": "./Звуки/Меню/Настройки.opus",           "size": 1006938 },
     "menu_game_settings_theme":   { "url": "./Звуки/Меню/Настройка игры.opus",      "size": 1278441 },
@@ -152,6 +151,7 @@
     "menu_disclaimer":            { "url": "./Текстуры/Меню/Дисклеймер.jpg",        "size": 618496 },
     "menu_l1":                    { "url": "./Текстуры/Меню/L1-1.jpg",              "size": 550912 },
     "game_bg":                    { "url": "./Текстуры/Игра/Фон.png",               "size": 352256 },
+    "good_night":                 { "url": "./Текстуры/Игра/Good night!.png",       "size": 191488 },
     "lmtv":                       { "url": "./Текстуры/Игра/LMtv.mp4",              "size": 4645458 },
     "health":                     { "url": "./Текстуры/Здоровье/Здоровье.png",      "size": 2278298 },
     "health_bg":                  { "url": "./Текстуры/Здоровье/Здоровье фон.png",  "size": 864256 },

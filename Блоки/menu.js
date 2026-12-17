@@ -2,24 +2,27 @@
 // ============================================================================
 // Woland's Mansion — Главное меню. ПОЛНАЯ ВЕРСИЯ.
 // ----------------------------------------------------------------------------
-// ★ МУЛЬТИПЛЕЕР УБРАН: «Играть» ведёт сразу на экран «Сюжет / ENDLESS».
-// ★ КНОПКИ ПЕРЕРАБОТАНЫ: лакированная готическая плашка со скошенными
-//   углами, золотая внутренняя рамка, гранёный самоцвет слева, стрелка
-//   справа, световой проход по hover, объёмная тень и свечение — никаких
-//   «плоских папок из символов».
-// ★ КНОПКИ ПОДНЯТЫ: контент меню начинается выше (margin-top 20vh), до
-//   ссылки «Титульный экран» остаётся воздушный зазор.
-// ★ ЛОГОТИП: стоит НА МЕСТЕ с первой до последней кадры — появление идёт
-//   клип-маской снизу вверх (clip-path inset), без scaleY и без «выезда
-//   снизу». Позиция и размер меняются ТОЛЬКО при переходе титул ↔ меню
-//   (езда слота + равномерный scale).
+// СТИЛЬ КНОПОК: Luigi's Mansion 2 HD
+//   • Прямоугольные плашки с золотыми уголками-скобками по краям.
+//   • Активная кнопка — белая с тёмным текстом, неактивная — фиолетовая.
+//   • Анимации:
+//       – появление: fade + slide-up (каскадом)
+//       – наведение: лёгкий подъём + свечение уголков
+//       – нажатие: вдавливание scale(0.96)
+//       – зажатие: пульсация свечения
+//       – исчезновение: fade + slide-down
 // ----------------------------------------------------------------------------
-// ПЕРЕХОДЫ: из index вуаль БЕЛАЯ, из блоков ЧЁРНАЯ, обе 1.5 c.
-// ПОСЛЕДОВАТЕЛЬНОСТЬ: 0 c вуаль уходит и фон виден; 0.7 c маска логотипа +
-//   музыка; 1.5 c вибрация [45,90,45] + «Нажмите на экран!».
+// ЛОГОТИП: чистая гармошка
+//   • Стоит на месте с самого начала (позиция фиксирована).
+//   • Появление: scaleY(0) → scaleY(1) от НИЖНЕЙ кромки.
+//   • Верхняя кромка тянется вверх до нормального размера.
+//   • НИКАКИХ translate, езды, смены transform-origin.
+//   • При переходе титул ↔ меню логотип НЕ перезапускает растяжение —
+//     он остаётся развёрнутым, меняется только позиция слота и scale.
+// ----------------------------------------------------------------------------
+// ПЕРЕХОДЫ: из index — вуаль БЕЛАЯ, из блоков — ЧЁРНАЯ.
 // ВВОД: кнопки заблокированы на время анимаций (disabled + _animLock).
-// ЗВУК: stereo; гром = storm_1..9 + эхо; множители живут в шинах.
-// ОШИБКИ: несуществующий блок → WError.blockLoad, меню не восстанавливается.
+// ЗВУК: stereo, гром = storm_1..9 + эхо, множитель в шине.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -32,8 +35,8 @@ const T_LOGO = 700;
 const T_READY = 1500;
 const T_TRAVEL = 1500;
 
-const BTN_IN_MS = 500, BTN_IN_STEP = 110;
-const BTN_OUT_MS = 400, BTN_OUT_STEP = 50;
+const BTN_IN_MS = 420, BTN_IN_STEP = 90;
+const BTN_OUT_MS = 320, BTN_OUT_STEP = 40;
 
 const THUNDER_SOUNDS = [
   'storm_1', 'storm_2', 'storm_3', 'storm_4', 'storm_5',
@@ -60,7 +63,7 @@ export const Menu = {
   currentState: 'title',
   isTransitioning: false,
   currentScreen: 'main',
-  gameMode: 'one',
+  gameMode: null,
   duck: 1,
   _titleReady: false,
   _animLock: 0,
@@ -71,7 +74,6 @@ export const Menu = {
   _vis: null,
   _key: null,
 
-  // ★ мультиплеера больше нет: play → сразу type ★
   buttonsConfig: {
     main: [
       { id: 'btn-play', text: 'Играть', action: 'goto-type', sound: 'btn_click' },
@@ -92,8 +94,6 @@ export const Menu = {
   },
   _baseMusic() { const b = Settings.bases && Settings.bases.music; return typeof b === 'number' ? b : 0.85; },
   _baseEffects() { const b = Settings.bases && Settings.bases.effects; return typeof b === 'number' ? b : 1.25; },
-  getMusicVolume(base = 1.0) { return base * this._lin(Settings.current.masterVolume ?? 100); },
-  getEffectsVolume(base = 1.0) { return base * this._lin(Settings.current.effectsVolume ?? 115); },
   _busMusic() { return this._baseMusic() * this._lin(Settings.current.masterVolume ?? 100) * (this.duck ?? 1); },
   _busEffects() { return this._baseEffects() * this._lin(Settings.current.effectsVolume ?? 115); },
 
@@ -166,13 +166,15 @@ export const Menu = {
         try { e.setMasterVolume('music', vol); } catch (x) {}
       }, 50);
       try { e.setMasterVolume('effects', this._busEffects()); } catch (x) {}
-      L('music-start', 'музыка меню: шина=' + target.toFixed(3) + ', stereo', ["SoundsEngine.play('menu_theme')", 'fadeIn setInterval']);
+      L('music-start', 'музыка меню: шина=' + target.toFixed(3) + ', stereo', ["SoundsEngine.play('menu_theme')"]);
     };
     if (delayMs > 0) this._later(run, delayMs); else run();
   },
 
   _introColor(opts) {
-    if (opts && (opts.veil === 'white' || opts.veil === 'black')) return opts.veil === 'white' ? '#ffffff' : '#000000';
+    if (opts && (opts.veil === 'white' || opts.veil === 'black')) {
+      return opts.veil === 'white' ? '#ffffff' : '#000000';
+    }
     try {
       const wo = document.getElementById('white-overlay');
       if (wo && parseFloat(getComputedStyle(wo).opacity) > 0.35) return '#ffffff';
@@ -213,7 +215,6 @@ export const Menu = {
     this.currentState = 'title';
     this.isTransitioning = false;
     this.currentScreen = 'main';
-    this.gameMode = 'one';
     this.duck = 1;
     this._titleReady = false;
     this._animLock = 0;
@@ -245,10 +246,8 @@ export const Menu = {
         </div>
 
         <div class="wm-logo-slot">
-          <div class="wm-logo-scale">
-            <div class="wm-logo-unroll" data-kind="dark">
-              <img class="wm-logo-img" src="${logo}" alt="Woland's Mansion" draggable="false" onerror="this.style.display='none'">
-            </div>
+          <div class="wm-logo-unroll" data-kind="dark">
+            <img class="wm-logo-img" src="${logo}" alt="Woland's Mansion" draggable="false" onerror="this.style.display='none'">
           </div>
         </div>
 
@@ -277,6 +276,7 @@ export const Menu = {
         .wm-defs{position:absolute;width:0;height:0;overflow:hidden;}
 
         .woland-menu{position:absolute;inset:0;overflow:hidden;background:#000;opacity:1;}
+
         .woland-menu__intro{position:absolute;inset:0;z-index:100000;pointer-events:none;opacity:1;
           transition:opacity ${T_INTRO}ms cubic-bezier(.4,0,.2,1);}
         .woland-menu__intro.gone{opacity:0;}
@@ -289,21 +289,16 @@ export const Menu = {
         .woland-menu__shade{position:absolute;inset:0;z-index:1;background:rgba(0,0,0,.3);transition:background 1.5s ease;}
         .woland-menu.menu-mode .woland-menu__shade{background:rgba(0,0,0,.7);}
 
-        /* 1) СЛОТ — только езда */
+        /* ★ ЛОГОТИП: стоит на месте, позиция фиксирована с самого начала ★ */
         .wm-logo-slot{position:absolute;top:45%;left:50%;transform:translate(-50%,-50%);z-index:9999;width:100%;
-          display:flex;justify-content:center;pointer-events:none;
-          transition:top ${T_TRAVEL}ms cubic-bezier(.25,1,.5,1),transform ${T_TRAVEL}ms cubic-bezier(.25,1,.5,1);}
-        .woland-menu.menu-mode .wm-logo-slot{top:-14vh;transform:translate(-50%,0);}
-        /* 2) МАСШТАБ — только размер */
-        .wm-logo-scale{transform:scale(1);transform-origin:center center;
-          transition:transform ${T_TRAVEL}ms cubic-bezier(.25,1,.5,1);will-change:transform;}
-        .woland-menu.menu-mode .wm-logo-scale{transform:scale(1.35);}
-        /* 3) ПОЯВЛЕНИЕ: логотип УЖЕ стоит на месте, открывается клип-маской
-              снизу вверх — без scaleY и без выездов */
-        .wm-logo-unroll{position:relative;width:min(97.5vw,346px);
-          clip-path:inset(100% -14% -14% -14%);opacity:0;
-          transition:clip-path 1.5s cubic-bezier(.22,.9,.24,1),opacity .35s ease;will-change:clip-path;}
-        .wm-logo-unroll.in{clip-path:inset(-14% -14% -14% -14%);opacity:1;}
+          display:flex;justify-content:center;pointer-events:none;}
+        .woland-menu.menu-mode .wm-logo-slot{top:-14vh;}
+
+        /* ★ ГАРМОШКА: scaleY(0) → scaleY(1) от нижней кромки, без translate ★ */
+        .wm-logo-unroll{position:relative;width:min(97.5vw,346px);opacity:0;transform:scaleY(0);
+          transform-origin:bottom center;
+          transition:transform 1.5s cubic-bezier(0,.5,.3,1),opacity .4s ease;will-change:transform;}
+        .wm-logo-unroll.in{opacity:1;transform:scaleY(1);}
         .wm-logo-img{display:block;width:100%;height:auto;max-height:52.8vh;object-fit:contain;
           user-select:none;-webkit-user-drag:none;}
         .wm-logo-unroll[data-kind="dark"] .wm-logo-img{filter:url(#wm-logo-key) ${GLOW};}
@@ -323,80 +318,96 @@ export const Menu = {
           align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;
           transition:opacity 1.5s ease,visibility 1.5s;}
         .woland-menu.menu-mode .woland-menu__buttons-screen{opacity:1;visibility:visible;pointer-events:auto;}
-        /* ★ кнопки подняты: 20vh вместо 34vh — вдали от «Титульный экран» ★ */
-        .woland-menu__content{display:flex;flex-direction:column;gap:12px;width:100%;max-width:380px;
-          margin-top:20vh;position:relative;transition:margin-top 1.2s cubic-bezier(.25,1,.5,1);}
+        .woland-menu__content{display:flex;flex-direction:column;gap:14px;width:100%;max-width:420px;
+          margin-top:20vh;position:relative;padding:0 16px;}
 
-        /* ============ НОВЫЕ КНОПКИ: готическая лакированная плашка ============ */
+        /* ============ КНОПКИ В СТИЛЕ LUIGI'S MANSION 2 HD ============ */
         .btn-folder{
-          position:relative;display:flex;align-items:center;gap:14px;
-          min-height:52px;padding:11px 22px 11px 16px;
-          border:0;cursor:pointer;text-align:left;
-          background:
-            radial-gradient(120% 90% at 50% -20%, rgba(255,120,60,.18), transparent 55%),
-            linear-gradient(180deg,#4a1219 0%,#2a0a10 38%,#16050a 62%,#2b0c12 100%);
-          clip-path:polygon(16px 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%,0 16px);
-          filter:drop-shadow(0 8px 18px rgba(0,0,0,.85)) drop-shadow(0 0 12px rgba(200,31,46,.16));
-          transition:transform .18s cubic-bezier(.2,.8,.2,1),filter .25s ease,background .3s ease,opacity .4s ease;
+          position:relative;
+          display:flex;align-items:center;justify-content:center;
+          min-height:54px;padding:12px 28px;
+          border:0;cursor:pointer;text-align:center;
+          font-family:inherit;font-size:clamp(15px,2.4vh,19px);font-weight:800;
+          letter-spacing:.08em;
+          color:#1a1014;
+          background:linear-gradient(180deg,#ffffff 0%,#f0e8d8 50%,#e0d4b8 100%);
+          border-radius:6px;
+          box-shadow:
+            0 6px 18px rgba(0,0,0,.6),
+            inset 0 1px 0 rgba(255,255,255,.9),
+            inset 0 -2px 4px rgba(0,0,0,.15);
+          transition:transform .18s cubic-bezier(.2,.8,.2,1),
+                     box-shadow .22s ease,
+                     filter .22s ease,
+                     opacity .35s ease;
           transform:translateZ(0);
         }
-        /* золотая внутренняя рамка */
-        .btn-folder::before{
-          content:'';position:absolute;inset:3px;pointer-events:none;
-          border:1px solid rgba(244,212,136,.40);
-          clip-path:polygon(13px 0,100% 0,100% calc(100% - 13px),calc(100% - 13px) 100%,0 100%,0 13px);
-          transition:border-color .25s ease;
+        /* золотые уголки-скобки */
+        .btn-folder::before,.btn-folder::after{
+          content:'';position:absolute;top:50%;width:10px;height:28px;
+          transform:translateY(-50%);pointer-events:none;
+          background:linear-gradient(180deg,#f4d488,#d9a441 50%,#8a6420);
+          border-radius:2px;
+          box-shadow:0 0 8px rgba(217,164,65,.5);
+          transition:box-shadow .22s ease,transform .22s ease;
         }
-        /* световой проход */
-        .btn-folder::after{
-          content:'';position:absolute;inset:0;pointer-events:none;
-          background:linear-gradient(115deg,transparent 32%,rgba(255,236,200,.20) 48%,rgba(255,255,255,.32) 52%,transparent 68%);
+        .btn-folder::before{left:6px;border-radius:3px 2px 2px 3px;}
+        .btn-folder::after{right:6px;border-radius:2px 3px 3px 2px;}
+        /* световой проход по hover */
+        .btn-folder .bf-shine{
+          position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:6px;
+          background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.55) 50%,transparent 70%);
           transform:translateX(-130%);
-          transition:transform .65s cubic-bezier(.3,.7,.2,1);
+          transition:transform .55s cubic-bezier(.3,.7,.2,1);
         }
-        .btn-folder:not(:disabled):hover::after,
-        .btn-folder.hovered:not(:disabled)::after{transform:translateX(130%);}
+        .btn-folder:not(:disabled):hover .bf-shine,
+        .btn-folder.hovered:not(:disabled) .bf-shine{transform:translateX(130%);}
+
         .btn-folder:not(:disabled):hover,
         .btn-folder.hovered:not(:disabled){
-          background:
-            radial-gradient(120% 90% at 50% -20%, rgba(255,150,70,.34), transparent 60%),
-            linear-gradient(180deg,#6d1a24 0%,#3d0e16 40%,#200710 65%,#3d1016 100%);
-          transform:translateY(-2px) scale(1.02);
-          filter:drop-shadow(0 12px 22px rgba(0,0,0,.9)) drop-shadow(0 0 18px rgba(255,74,82,.35));
+          transform:translateY(-3px) scale(1.03);
+          filter:brightness(1.08);
+          box-shadow:
+            0 10px 24px rgba(0,0,0,.7),
+            0 0 22px rgba(217,164,65,.45),
+            inset 0 1px 0 rgba(255,255,255,1),
+            inset 0 -2px 4px rgba(0,0,0,.12);
         }
         .btn-folder:not(:disabled):hover::before,
-        .btn-folder.hovered:not(:disabled)::before{border-color:rgba(255,236,180,.8);}
-        .btn-folder:not(:disabled):active{
-          transform:translateY(1px) scale(.985);
-          filter:drop-shadow(0 5px 12px rgba(0,0,0,.85)) drop-shadow(0 0 10px rgba(255,74,82,.25));
+        .btn-folder.hovered:not(:disabled)::before,
+        .btn-folder:not(:disabled):hover::after,
+        .btn-folder.hovered:not(:disabled)::after{
+          box-shadow:0 0 14px rgba(244,212,136,.85);
+          transform:translateY(-50%) scaleY(1.08);
         }
-        .btn-folder:disabled{cursor:default;pointer-events:none;opacity:.5;filter:grayscale(.4);}
+        .btn-folder:not(:disabled):active{
+          transform:translateY(1px) scale(.96);
+          box-shadow:
+            0 3px 10px rgba(0,0,0,.7),
+            inset 0 2px 4px rgba(0,0,0,.25);
+          filter:brightness(.96);
+        }
+        /* зажатие — пульсация свечения */
+        .btn-folder.pressed:not(:disabled){
+          animation:btn-pulse .7s ease-in-out infinite;
+        }
+        @keyframes btn-pulse{
+          0%,100%{box-shadow:0 10px 24px rgba(0,0,0,.7),0 0 22px rgba(217,164,65,.45),inset 0 1px 0 rgba(255,255,255,1),inset 0 -2px 4px rgba(0,0,0,.12);}
+          50%{box-shadow:0 10px 24px rgba(0,0,0,.7),0 0 34px rgba(244,212,136,.85),inset 0 1px 0 rgba(255,255,255,1),inset 0 -2px 4px rgba(0,0,0,.12);}
+        }
+        .btn-folder:disabled{cursor:default;pointer-events:none;opacity:.45;filter:grayscale(.5);}
         .btn-folder:focus-visible{outline:2px solid #f4d488;outline-offset:4px;}
-        /* гранёный самоцвет */
-        .bf-gem{flex:0 0 auto;width:14px;height:14px;transform:rotate(45deg);
-          background:radial-gradient(circle at 35% 30%,#ffe9b0,#d9a441 45%,#7a4d12 75%,#3a2408 100%);
-          border:1px solid rgba(255,236,180,.65);
-          box-shadow:0 0 10px rgba(217,164,65,.55),inset 0 0 4px rgba(255,240,200,.8);
-          transition:box-shadow .25s ease,transform .25s ease;}
-        .btn-folder:not(:disabled):hover .bf-gem,
-        .btn-folder.hovered:not(:disabled) .bf-gem{
-          box-shadow:0 0 16px rgba(255,196,77,.9),inset 0 0 6px rgba(255,246,220,.95);
-          transform:rotate(45deg) scale(1.15);}
-        /* надпись с тиснением */
-        .bf-label{flex:1 1 auto;font-size:clamp(14px,2.2vh,18px);font-weight:700;
-          letter-spacing:.14em;text-transform:uppercase;color:#f4e3c8;
-          text-shadow:0 1px 0 #1a0508,0 2px 6px rgba(0,0,0,.9),0 0 14px rgba(255,150,80,.18);}
-        /* стрелка */
-        .bf-arrow{flex:0 0 auto;width:9px;height:9px;
-          border-top:2px solid rgba(244,212,136,.75);border-right:2px solid rgba(244,212,136,.75);
-          transform:rotate(45deg);opacity:.5;transition:opacity .25s ease,transform .25s ease,border-color .25s ease;}
-        .btn-folder:not(:disabled):hover .bf-arrow,
-        .btn-folder.hovered:not(:disabled) .bf-arrow{
-          opacity:1;transform:rotate(45deg) translate(3px,-3px);border-color:#ffe9b0;}
 
-        @keyframes drop-in{0%{opacity:0;transform:translateY(-70px)}60%{opacity:1;transform:translateY(4px)}
-          80%{transform:translateY(-2px)}100%{opacity:1;transform:translateY(0)}}
-        @keyframes fall-down{0%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(90px)}}
+        /* анимации появления/исчезновения */
+        @keyframes btn-in{
+          0%{opacity:0;transform:translateY(22px) scale(.94);filter:blur(2px);}
+          60%{opacity:1;transform:translateY(-3px) scale(1.02);filter:blur(0);}
+          100%{opacity:1;transform:translateY(0) scale(1);filter:blur(0);}
+        }
+        @keyframes btn-out{
+          0%{opacity:1;transform:translateY(0) scale(1);}
+          100%{opacity:0;transform:translateY(30px) scale(.92);filter:blur(1px);}
+        }
 
         .woland-menu__bottom{position:absolute;bottom:10px;left:0;width:100%;display:flex;flex-direction:column;
           align-items:center;gap:5px;z-index:10;}
@@ -405,21 +416,20 @@ export const Menu = {
           transition:color .3s,opacity 1s ease;}
         .btn-link:not(:disabled):hover{color:#ff4d4d;}
         .btn-link:disabled{cursor:default;pointer-events:none;}
-        .btn-link:focus-visible{outline:2px solid #ff8a8a;outline-offset:3px;}
         .woland-menu__footer{color:#666;font-size:11px;letter-spacing:1px;transition:opacity ${T_INTRO}ms ease;}
 
         @media (max-width:600px){
           .wm-logo-unroll{width:min(92vw,320px);}
-          .woland-menu.menu-mode .wm-logo-scale{transform:scale(1.05);}
           .woland-menu.menu-mode .wm-logo-slot{top:0vh;}
-          .woland-menu__content{margin-top:24vh;max-width:320px;}
-          .btn-folder{min-height:48px;padding:9px 16px 9px 13px;gap:11px;}
+          .woland-menu__content{margin-top:22vh;max-width:340px;}
+          .btn-folder{min-height:48px;padding:10px 22px;font-size:15px;}
         }
         @media (prefers-reduced-motion:reduce){
-          .woland-menu__intro,.woland-menu__bg-wrapper,.wm-logo-slot,.wm-logo-scale,.wm-logo-unroll,
+          .woland-menu__intro,.woland-menu__bg-wrapper,.wm-logo-slot,.wm-logo-unroll,
           .woland-menu__shade,.woland-menu__buttons-screen,.woland-menu__content,.btn-folder,.btn-link,
-          .woland-menu__footer,.btn-folder::after{transition-duration:.001s;}
+          .woland-menu__footer{transition-duration:.001s;}
           .woland-menu__press-to-continue.show{animation:none;opacity:1;}
+          .btn-folder.pressed:not(:disabled){animation:none;}
         }
       </style>`;
 
@@ -436,23 +446,25 @@ export const Menu = {
     this._adaptLogo(logoEl);
     L('start', 'меню отрисовано, mode=' + mode +
       ', вуаль=' + (veil === '#ffffff' ? 'БЕЛАЯ (index)' : 'ЧЁРНАЯ (блок)'),
-      ['container.innerHTML = ...', 'this.isMounted = true']);
+      ['container.innerHTML', 'this.isMounted = true']);
 
     this._stopOtherMusic();
     this._engine();
 
     footerEl.style.opacity = '1';
-    requestAnimationFrame(() => requestAnimationFrame(() => { introEl.classList.add('gone'); }));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      introEl.classList.add('gone');
+    }));
     this._later(() => { if (introEl.isConnected) introEl.remove(); }, T_INTRO + 120);
 
-    // 0.7 c — маска логотипа открывается снизу вверх (логотип стоит на месте) + музыка
+    // 0.7 c — логотип растягивается ОТ НИЖНЕЙ КРОМКИ ВВЕРХ, стоит на месте
     this._later(() => {
       if (!unrollEl.isConnected) return;
       unrollEl.classList.add('in');
       this._ensureMusic(0);
     }, T_LOGO);
 
-    // 1.5 c — вибрация, надпись, разблокировка
+    // 1.5 c — вибрация + надпись
     this._later(() => {
       if (!pressText.isConnected) return;
       pressText.style.opacity = '1';
@@ -478,7 +490,6 @@ export const Menu = {
           e.play(s2, { type: 'effects', pan: pan > 0 ? -0.9 : 0.9, volume: vol * 0.4, reverb: true });
         }, Math.random() * 600 + 200);
       }
-      L('thunder', 'гром: ' + s + ' vol=' + vol.toFixed(3), ['playThunder()']);
     };
     const triggerLightning = () => {
       const el = container.querySelector('.woland-menu__lightning');
@@ -498,7 +509,6 @@ export const Menu = {
         this._later(run, steps[i - 1].d);
       };
       run();
-      L('lightning', 'вспышка молнии', ['triggerLightning()']);
     };
     const scheduleLightning = () => {
       this.lightningTimeout = setTimeout(() => {
@@ -522,9 +532,9 @@ export const Menu = {
         this._animLock = Math.max(this._animLock, performance.now() + total);
         old.forEach((btn, index) => {
           btn.disabled = true;
-          btn.classList.remove('hovered');
-          btn.style.animation = 'none'; void btn.offsetWidth;
-          btn.style.animation = `fall-down ${BTN_OUT_MS}ms cubic-bezier(.4,0,1,1) ${(old.length - 1 - index) * BTN_OUT_STEP}ms forwards`;
+          btn.classList.remove('hovered', 'pressed');
+          btn.style.animation = `btn-out ${BTN_OUT_MS}ms cubic-bezier(.4,0,1,1) ${(old.length - 1 - index) * BTN_OUT_STEP}ms forwards`;
+          btn.style.pointerEvents = 'none';
         });
         this._later(resolve, total);
       });
@@ -540,24 +550,32 @@ export const Menu = {
           btn.className = 'btn-folder';
           btn.id = info.id;
           btn.type = 'button';
-          btn.innerHTML = `<i class="bf-gem" aria-hidden="true"></i><span class="bf-label">${info.text}</span><i class="bf-arrow" aria-hidden="true"></i>`;
+          btn.innerHTML = `<span class="bf-shine" aria-hidden="true"></span><span>${info.text}</span>`;
           box.appendChild(btn);
 
           const unlock = () => { if (btn.isConnected && btn.disabled) btn.disabled = false; };
+
           if (animateIn) {
             btn.disabled = true;
             btn.style.opacity = '0';
             const d = index * BTN_IN_STEP;
-            btn.style.animation = `drop-in ${BTN_IN_MS}ms cubic-bezier(.2,.8,.2,1) ${d}ms forwards`;
+            btn.style.animation = `btn-in ${BTN_IN_MS}ms cubic-bezier(.22,.9,.24,1) ${d}ms forwards`;
             btn.addEventListener('animationend', unlock, { once: true });
             this._later(unlock, BTN_IN_MS + d + 80);
-          } else { btn.style.opacity = '1'; btn.disabled = false; }
+          } else {
+            btn.style.opacity = '1';
+            btn.disabled = false;
+          }
 
           btn.addEventListener('pointerenter', () => { if (!btn.disabled) btn.classList.add('hovered'); });
-          btn.addEventListener('pointerleave', () => btn.classList.remove('hovered'));
-          btn.addEventListener('pointerdown', () => { if (btn.disabled) return; btn.classList.add('hovered'); this._vibrate(8); });
-          btn.addEventListener('pointerup', () => btn.classList.remove('hovered'));
-          btn.addEventListener('pointercancel', () => btn.classList.remove('hovered'));
+          btn.addEventListener('pointerleave', () => { btn.classList.remove('hovered', 'pressed'); });
+          btn.addEventListener('pointerdown', () => {
+            if (btn.disabled) return;
+            btn.classList.add('hovered', 'pressed');
+            this._vibrate(8);
+          });
+          btn.addEventListener('pointerup', () => btn.classList.remove('pressed'));
+          btn.addEventListener('pointercancel', () => btn.classList.remove('pressed'));
           btn.onclick = () => {
             if (btn.disabled || this.isTransitioning) return;
             if (performance.now() < this._animLock) return;
@@ -570,7 +588,7 @@ export const Menu = {
         if (!box.isConnected) return;
         renderNew();
         this.currentScreen = screenName;
-        L('render-screen', 'экран: ' + screenName, ['renderScreen()', 'disabled на время анимации']);
+        L('render-screen', 'экран: ' + screenName, ['renderScreen()', 'LM2-style buttons']);
       });
     };
 
@@ -626,7 +644,6 @@ export const Menu = {
             this.isTransitioning = false;
             if (window.WError?.blockLoad) WError.blockLoad(modFile, err);
             else if (window.WError?.runtime) WError.runtime('missing module: ' + modFile, err);
-            else console.error('missing module:', modFile, err);
           }
         }, 1500);
       }
@@ -649,7 +666,7 @@ export const Menu = {
         backBtn.style.opacity = '1';
         backBtn.disabled = false;
         this.isTransitioning = false;
-        L('go-to-menu', 'переход в меню: езда + рост ×1.35, duck=0.5', ['goToMenu()']);
+        L('go-to-menu', 'переход в меню', ['goToMenu()']);
       }, T_TRAVEL);
     };
     titleScreen.onclick = () => goToMenu();
@@ -662,7 +679,7 @@ export const Menu = {
     };
     document.addEventListener('keydown', this._key);
 
-    // ---------- меню → титул (маска НЕ перезапускается) ----------
+    // ---------- меню → титул (логотип НЕ перезапускает растяжение) ----------
     backBtn.onclick = () => {
       if (this.isTransitioning || performance.now() < this._animLock) return;
       this.isTransitioning = true;
@@ -691,7 +708,7 @@ export const Menu = {
         this._titleReady = true;
         this.isTransitioning = false;
         this._vibrate([45, 90, 45]);
-        L('back-to-title', 'возврат на титул: езда + уменьшение, маска не перезапускается', ['backBtn.onclick']);
+        L('back-to-title', 'возврат на титул, логотип не перезапускается', ['backBtn.onclick']);
       }, T_TRAVEL);
     };
 

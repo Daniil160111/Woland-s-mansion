@@ -1753,111 +1753,149 @@ async function startApp() {
 
   if (isMobile() && !isPWA()) { activateScreen('install-screen'); setLanguage('ru', true); return; }
 
-  const imgL1 = $('img-l1'), fade = $('fade-overlay');
+  const imgL1 = $('img-l1');
+  const fade = $('fade-overlay');
+
+  // ===== Мгновенное появление L1 =====
   if (imgL1) {
     imgL1.style.pointerEvents = 'auto';
     imgL1.style.transition = 'none';
     imgL1.style.opacity = '1';
     imgL1.classList.add('visible');
-    imgL1.addEventListener('pointerdown', registerDevTap);
   }
 
-  recoveryReturnScreen = 'screen-l1';
-  fade.style.transition = 'none';
-  fade.style.opacity = '0';
-  activateScreen('screen-l1');
-  await pause(3500);
+  // ===== Ожидание первого тапа по L1 (с детектором 7 тапов) =====
+  const screenL1 = $('screen-l1');
+  const l1Target = screenL1 || imgL1;
 
-  // L1 затемняется 1.5 секунды
-  fade.style.transition = 'opacity 1.5s cubic-bezier(.4,0,.2,1)';
-  fade.style.opacity = '1';
+  await new Promise(resolve => {
+    let proceedTimer = null;
+    let resolved = false;
+    const finish = () => {
+      if (resolved) return;
+      resolved = true;
+      resolve();
+    };
+
+    const onTap = () => {
+      registerDevTap();
+      if (devTapCount >= DEV_TAPS) return; // recovery открывается сам
+      clearTimeout(proceedTimer);
+      proceedTimer = setTimeout(() => {
+        proceedTimer = null;
+        if (!FROZEN && devTapCount < DEV_TAPS) {
+          devTapCount = 0;
+          clearTimeout(devTapTimer);
+          finish();
+        }
+      }, 400);
+    };
+
+    const onKey = e => {
+      if ((e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') && !FROZEN) {
+        document.removeEventListener('keydown', onKey);
+        clearTimeout(proceedTimer);
+        finish();
+      }
+    };
+
+    if (l1Target) l1Target.addEventListener('pointerdown', onTap);
+    document.addEventListener('keydown', onKey);
+  });
+
+  if (FROZEN) return;
+
+  // ===== Immersive + разблокировка аудио по жесту =====
+  enterImmersive();
+  safeInitAudio().catch(() => {});
+
+  // ===== Затемнение 1.5с =====
+  if (fade) {
+    fade.style.transition = 'opacity 1.5s ease-in-out';
+    fade.style.opacity = '1';
+  }
   await pause(1500);
+  if (FROZEN) return;
 
-  // 0.3 секунды появляется дисклеймер плавно
-  if (imgL1) imgL1.classList.remove('visible');
-  recoveryReturnScreen = 'disclaimer-screen';
-  fade.style.transition = 'opacity .3s ease';
-  fade.style.opacity = '0';
+  // ===== Дисклеймер =====
   activateScreen('disclaimer-screen');
+  await pause(300);   // появление
+  await pause(2400);  // интро-анимация (disc-in)
+  if (FROZEN) return;
+
   startDisclaimerDistortion();
-  L('disclaimer-show', 'дисклеймер показан после затемнения L1 (1.5с -> 0.3с)', ['activateScreen(disclaimer-screen)']);
-}
+  await pause(400);   // лёгкий глитч
 
-let disclaimerBusy = false;
+  // Закрытие дисклеймера — по тапу или через 4с
+  await new Promise(resolve => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      document.removeEventListener('pointerdown', finish);
+      document.removeEventListener('keydown', finish);
+      resolve();
+    };
+    document.addEventListener('pointerdown', finish);
+    document.addEventListener('keydown', finish);
+    setTimeout(finish, 4000);
+  });
 
-$('disclaimer-screen').addEventListener('click', async () => {
-  if (FROZEN || disclaimerBusy) return;
-  disclaimerBusy = true;
-  LOAD_FAILED = false;
+  if (FROZEN) return;
+
+  stopDisclaimerDistortion();
+  const dscreen = $('disclaimer-screen');
+  if (dscreen) dscreen.classList.add('out');
+  await pause(350);
+
+  // ===== Экран загрузки =====
+  activateScreen('loading-screen');
+
+  tunnel = createTunnel('load-gl');
+  if (tunnel) tunnel.start();
+
+  startLoadMusic().catch(e => L('load-music-fail', 'музыка загрузки не запущена', ['startLoadMusic()'], e, 'warn'));
 
   try {
-    enterImmersive();
-    stopDisclaimerDistortion();
-
-    const disc = $('disclaimer-screen');
-    disc.classList.add('out');
-    await pixelTransition();
-    disc.classList.remove('active');
-    disc.style.display = 'none';
-    $('pixel-canvas').style.display = 'none';
-
-    if (SettingsModule) {
-      try { SettingsModule.apply(); } catch (e) { L('settings-apply-err', 'ошибка применения настроек', ['SettingsModule.apply()'], e, 'warn'); }
-    }
-    await safeInitAudio();
-
-    precheckPromise = runPrecheck();
     const pre = await precheckPromise;
-
-    recoveryReturnScreen = 'loading-screen';
-    activateScreen('loading-screen');
-    if (tunnel) { try { tunnel.stop(); } catch (e) {} tunnel = null; }
-    tunnel = createTunnel('load-gl');
-    if (tunnel) tunnel.start();
-
-    startLoadMusic();
-    await pause(700);
-    L('loading-shown', 'экран загрузки запущен (в кэше: ' + pre.cached.length + ', не хватает: ' + pre.missing.length + ')', ['startLoadMusic', 'createTunnel']);
-
     await loadAssets(pre);
-
-    if (LOAD_FAILED) {
-      L('boot-halted', 'загрузка остановлена из-за ошибки', ['LOAD_FAILED === true'], null, 'error');
-      disclaimerBusy = false;
-      return;
-    }
-
-    stopLoadMusic(1000);
-    const white = $('white-overlay');
-    white.style.transition = 'opacity 1s cubic-bezier(.4,0,.2,1)';
-    white.style.opacity = '1';
-    L('finish-white', 'экран белеет 1с, музыка затихает 1с', ['stopLoadMusic(1000)', 'white-overlay.opacity = 1']);
-    await pause(1000);
-    if (tunnel) { tunnel.stop(); tunnel = null; }
-    await pause(500);
-
-    const menuModule = await import('./Блоки/menu.js');
-    if (menuModule && menuModule.Menu) await menuModule.Menu.start('title');
-
-    activateScreen(null);
-    $('game-container').classList.add('active');
-
-    const white2 = $('white-overlay');
-    white2.style.transition = 'opacity .6s cubic-bezier(.4,0,.2,1)';
-    white2.style.opacity = '0';
-    const fade2 = $('fade-overlay');
-    fade2.style.opacity = '0';
-
-    L('menu-started', 'меню запущено', ["import('./Блоки/menu.js')", 'Menu.start(title)']);
-  } catch (err) {
-    disclaimerBusy = false;
-    L('boot-fatal', 'критическая ошибка запуска', ['await loadAssets(pre)', 'Menu.start(title)'], err, 'error');
-    if ($('loading-screen').classList.contains('active')) showLoadError(classifyError(err));
-    else if (window.WError) WError.critical('Запуск', 'Не удалось запустить игру', err);
+  } catch (e) {
+    L('load-assets-fatal', 'фатальная ошибка загрузки', ['loadAssets(pre)'], e, 'error');
+    showLoadError(classifyError(e));
+    return;
   }
+
+  if (LOAD_FAILED) return;
+
+  await pause(900);
+
+  stopLoadMusic(1200);
+  if (tunnel) { tunnel.stop(); tunnel = null; }
+
+  // ===== Пиксельный переход → игра =====
+  await pixelTransition();
+
+  activateScreen(null);
+  const gameContainer = $('game-container');
+  if (gameContainer) gameContainer.classList.add('active');
+
+  L('boot-complete', 'загрузка завершена успешно', ['startApp() complete']);
+
+  // Хук для внешней инициализации игры
+  if (typeof window.startWolandGame === 'function') {
+    try { window.startWolandGame(); }
+    catch (e) { L('game-init-error', 'ошибка инициализации игры', ['window.startWolandGame()'], e, 'error'); }
+  } else {
+    L('boot-await-game', 'ожидание внешней инициализации игры', ['window.startWolandGame not defined']);
+  }
+}
+
+startApp().catch(e => {
+  L('start-app-fatal', 'критическая ошибка запуска', ['startApp()'], e, 'error');
+  console.error(e);
+  showToast('Ошибка запуска: ' + (e.message || e), 5000);
 });
 
-startApp();
 </script>
 </body>
 </html>

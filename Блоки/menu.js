@@ -1,8 +1,8 @@
 // Блоки/menu.js
 // ============================================================================
-// Woland's Mansion — Главное меню. СТИЛЬ LUIGI'S MANSION 2 HD (ScareScraper).
+// Woland's Mansion — Главное меню. ПОЛНАЯ ВЕРСИЯ (без сокращений).
 // ----------------------------------------------------------------------------
-// КНОПКИ:
+// СТИЛЬ КНОПОК: Luigi's Mansion 2 HD (ScareScraper)
 //   • Покой: тёмно-фиолетовый фон (rgba 90%), светло-фиолетовая обводка.
 //   • Выбор/наведение: БЕЛЫЙ фон, прозрачно-белая обводка 40%, жёлтые L-скобки
 //     [ ] по четырём углам.
@@ -26,10 +26,10 @@ const MENU_BG = './Текстуры/Меню/Фон.jpg';
 const MENU_LIGHTNING = './Текстуры/Меню/Фон-молния.jpg';
 const MENU_LOGO = './Текстуры/Меню/Название.jpg';
 
-const T_INTRO = 1500;
-const T_LOGO = 700;
-const T_READY = 1500;
-const T_TRAVEL = 1500;
+const T_INTRO = 1500;    // уход вуали + проявление фона/подвала
+const T_LOGO = 700;      // старт растяжения логотипа + музыки
+const T_READY = 1500;    // вибрация + «Нажмите на экран» + разблокировка ввода
+const T_TRAVEL = 1500;   // езда логотипа титул ↔ меню
 
 const BTN_IN_MS = 420, BTN_IN_STEP = 90;
 const BTN_OUT_MS = 320, BTN_OUT_STEP = 40;
@@ -83,6 +83,7 @@ export const Menu = {
     ]
   },
 
+  // ---------- кривая громкости (как в settings-manager) ----------
   _lin(pct) {
     if (Settings.volumeToLinear) return Settings.volumeToLinear(pct);
     const p = clamp(Number(pct) || 0, 0, 150);
@@ -90,6 +91,8 @@ export const Menu = {
   },
   _baseMusic() { const b = Settings.bases && Settings.bases.music; return typeof b === 'number' ? b : 0.85; },
   _baseEffects() { const b = Settings.bases && Settings.bases.effects; return typeof b === 'number' ? b : 1.25; },
+  getMusicVolume(base = 1.0) { return base * this._lin(Settings.current.masterVolume ?? 100); },
+  getEffectsVolume(base = 1.0) { return base * this._lin(Settings.current.effectsVolume ?? 115); },
   _busMusic() { return this._baseMusic() * this._lin(Settings.current.masterVolume ?? 100) * (this.duck ?? 1); },
   _busEffects() { return this._baseEffects() * this._lin(Settings.current.effectsVolume ?? 115); },
 
@@ -205,6 +208,8 @@ export const Menu = {
   },
 
   // ============================================================================
+  // ★ ВХОД В МЕНЮ ★
+  // ============================================================================
   start(mode = 'title', opts = {}) {
     if (mode !== 'title' && mode !== 'menu') mode = 'title';
     this._clearTimers();
@@ -287,7 +292,7 @@ export const Menu = {
         .woland-menu__shade{position:absolute;inset:0;z-index:1;background:rgba(0,0,0,.3);transition:background 1.5s ease;}
         .woland-menu.menu-mode .woland-menu__shade{background:rgba(0,0,0,.7);}
 
-        /* ЛОГОТИП: езда + масштаб при титул ↔ меню */
+        /* ЛОГОТИП: езда + масштаб */
         .wm-logo-slot{position:absolute;top:45%;left:50%;transform:translate(-50%,-50%);z-index:9999;width:100%;
           display:flex;justify-content:center;pointer-events:none;
           transition:top ${T_TRAVEL}ms cubic-bezier(.25,1,.5,1),transform ${T_TRAVEL}ms cubic-bezier(.25,1,.5,1);}

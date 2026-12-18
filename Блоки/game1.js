@@ -1,12 +1,19 @@
 // Блоки/game1.js
 // ============================================================================
 // Woland's Mansion — КЛАССИЧЕСКИЙ РЕЖИМ. Babylon.js + Web Audio (Realitic
-// Atmosphere). Полный особняк по 3 планам, процедурная мебель/текстуры,
-// двери+замки, БУ (Luigi-style), Воланд с тактиками, физика звука, сердце/
-// пульс, GameBoy Horror (верхняя половина), показ особняка, загрузка звуков
-// fallback, смерть/победа/результаты. ★ scene.render() в loop — фикс чёрного.
+// Atmosphere). Особняк по 3 планам (Улица/Ресторан, 2 эт., 3 эт. с балконом и
+// чердаком), процедурная мебель/текстуры, двери+замки (Воланд сам открывает),
+// БУ (Luigi-style: вспышка→оглушение→пылесос→перетягивание→вырывание в стену),
+// Воланд с памятью/фланкированием, физика звука 15/25/5% + эхо, сердце/пульс/
+// скорость/стамина, GameBoy Horror (верхняя половина), показ особняка плавными
+// камерами, загрузка байтовый прогресс+ETA, fallback звуков напрямую, смерть/
+// победа/результаты, привязка к настройкам графики.
+// ★ ФИКС КРАША: объявлен глобальный `let B = null;` и единый `B = await
+//   ensureBabylon()` в start(); убраны голые присваивания и битые строки.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
+
+let B = null; // ★ глобальный Babylon — источник прошлого ReferenceError
 
 const L = (a, m, c, e, lv) => {
   try {
@@ -24,7 +31,7 @@ const pick = a => a[Math.floor(Math.random() * a.length)];
 const d2 = (x1, z1, x2, z2) => Math.hypot(x2 - x1, z2 - z1);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// ==================== BABYLON (fallback источники) ====================
+// ==================== BABYLON (несколько источников) ====================
 const BABYLON_SRCS = [
   './vendor/babylon.js',
   'https://cdn.babylonjs.com/babylon.js',
@@ -58,9 +65,9 @@ const C = {
   INVULN: 1.5, WALK: 3.2,
   WALL_ATT: 0.15, DOOR_ATT: 0.25, FLOOR_ATT: 0.05,
   BOO_HP: [50, 250], BOO_CHASE_ESC: [30, 60], BOO_BREAK: [5, 10], BOO_VOICE: [5, 15],
-  SUCK_DMG: [0, 10], SUCK_PLAYER_DPS: 10, BOO_STUN: 2.5,
+  SUCK_DMG: [0, 10], SUCK_PLAYER_DPS: 10, BOO_STUN: 2.5, BOO_HIT: 15,
   LIGHTNING: [40, 60], SCARY: [30, 45], SCARY_STREAM: 0.4,
-  VOLAND_DELAY: 60, VOLAND_BREAK_CH: 0.2, VOLAND_FLANK_CH: 0.2, VOLAND_SEE: 16,
+  VOLAND_DELAY: 60, VOLAND_BREAK_CH: 0.2, VOLAND_FLANK_CH: 0.2, VOLAND_SEE: 16, VOLAND_HIT: 25,
   SHOWCASE: [0, 2.2, 4.5, 6.5, 8.7, 11.0],
   DOORS_TOTAL: 15, BOO_TOTAL: 10, COIN_TOTAL: 25, KEY_TOTAL: 5,
   ECHO_MIN: 14, ECHO_GAIN: 0.32, ECHO_MS: 120,
@@ -70,67 +77,54 @@ const C = {
   ROOM_NAME: { appear: 0.75, hold: 1.5, fade: 1.5 }
 };
 
-// ==================== FALLBACK ЗВУКИ (не зависим от load.json) ====================
-// В load.json ключи с пробелами → m.sounds undefined → loadedBuffers пуст.
-// Грузаем нужные буферы напрямую по путям.
+// ==================== FALLBACK ЗВУКИ (не зависим от load.json с пробелами) ====
+// В load.json ключи местами с пробелом ("game_bg ", "health " и т.д.), поэтому
+// window.GameAssets/SoundsEngine могут не содержать нужных id. Грузаем буферы
+// напрямую по путям; изображения/видео в HUD имеют fallback на прямой путь.
 const SOUND_URL = {
-  menu_loading:'./Звуки/Меню/Загрузка.opus', menu_theme:'./Звуки/Меню/Меню.opus',
-  mansion_show:'./Звуки/Игра/Показ особняка.mp3', start_theme:'./Звуки/Игра/Начало.opus',
-  end_theme:'./Звуки/Игра/Конец.mp3', danger:'./Звуки/Игра/Опасность.mp3',
-  chase:'./Звуки/Воланд/Погоня.opus', suck_loop:'./Звуки/Игра/Всасывание.mp3',
-  gramophone:'./Звуки/Игра/Грамафон.opus', star:'./Звуки/Игра/Звезда.opus',
-  lose_theme:'./Звуки/Игра/Проигрыш.mp3', win_theme:'./Звуки/Игра/Победа.opus',
-  lose_results:'./Звуки/Игра/Проигрыш результаты.opus', win_results:'./Звуки/Игра/Победа результаты.opus',
-  boss_talk:'./Звуки/Игра/Разговор с боссом.opus', boss_portal:'./Звуки/Игра/Босс портал.opus',
-  boss_defeated:'./Звуки/Игра эффекты/Босс побеждён.mp3',
-  btn_click:'./Звуки/Эффекты/Кнопка.wav', btn_back:'./Звуки/Эффекты/Назад.wav',
-  transition:'./Звуки/Эффекты/Переход.wav', money:'./Звуки/Эффекты/Деньги.wav',
-  message:'./Звуки/Эффекты/Сообщение.wav', reset:'./Звуки/Эффекты/Сброс.mp3',
-  gameboy_message:'./Звуки/GameBoy Horror/Сообщение.opus',
-  boo_suck:'./Звуки/БУ/БУ всасывание.wav', boo_vanish:'./Звуки/БУ/БУ исчез.wav',
-  boo_1:'./Звуки/БУ/БУ1.wav', boo_2:'./Звуки/БУ/БУ2.wav', boo_3:'./Звуки/БУ/БУ3.wav',
-  boo_4:'./Звуки/БУ/БУ4.wav', boo_5:'./Звуки/БУ/БУ5.wav', boo_6:'./Звуки/БУ/БУ6.wav', boo_7:'./Звуки/БУ/БУ7.wav',
-  voland_hit_1:'./Звуки/Воланд/Воланд урон1.wav', voland_hit_2:'./Звуки/Воланд/Воланд урон2.wav',
-  flashlight_on:'./Звуки/Игра эффекты/Фонарик вкл.wav', flashlight_off:'./Звуки/Игра эффекты/Фонарик выкл.wav',
-  damage:'./Звуки/Игра эффекты/Урон.wav', heal:'./Звуки/Игра эффекты/Восстановление здоровья.wav',
-  heart_1:'./Звуки/Игра эффекты/Сердце1.wav', heart_2:'./Звуки/Игра эффекты/Сердце2.wav',
-  heart_jump:'./Звуки/Игра эффекты/Сердце подпрыгивает.wav', heart_appear:'./Звуки/Игра эффекты/Появление сердца.wav',
-  coin:'./Звуки/Игра эффекты/Монета.wav', lock_open:'./Звуки/Игра эффекты/Открытие замка.wav',
-  key_take_1:'./Звуки/Игра эффекты/Подобрали ключ.wav', key_take_2:'./Звуки/Игра эффекты/Подобрали ключ2.mp3',
-  key_exit_take_1:'./Звуки/Игра эффекты/Подобрали ключ от выхода1.wav', key_exit_take_2:'./Звуки/Игра эффекты/Подобрали ключ от выхода2.mp3',
-  key_appear:'./Звуки/Игра эффекты/Появление ключа от выхода.wav', key_drop_1:'./Звуки/Игра эффекты/Ключ выпадает1.wav',
-  key_drop_2:'./Звуки/Игра эффекты/Ключ выпадает2.wav', keys_take:'./Звуки/Игра эффекты/Достаёт ключи.wav',
-  key_show:'./Звуки/Игра эффекты/Достает ключ от выхода.wav',
-  door_open_1:'./Звуки/Игра эффекты/Дверь открылась1.wav', door_close_1:'./Звуки/Игра эффекты/Дверь закрылась1.wav',
-  door_close_2:'./Звуки/Игра эффекты/Дверь закрылась2.wav', door_locked_1:'./Звуки/Игра эффекты/Дверь заперта1.wav',
-  door_locked_2:'./Звуки/Игра эффекты/Дверь заперта2.wav', door_locked_3:'./Звуки/Игра эффекты/Дверь заперта3.wav',
-  door_locked_4:'./Звуки/Игра эффекты/Дверь заперта4.wav', door_unlock_1:'./Звуки/Игра эффекты/Разблокировка двери1.wav',
-  door_unlock_2:'./Звуки/Игра эффекты/Разблокировка двери2.wav', door_unlock_3:'./Звуки/Игра эффекты/Разблокировка двери3.wav',
-  wind_hall_1:'./Звуки/Игра эффекты/Ветер холл1.wav', wind_hall_2:'./Звуки/Игра эффекты/Ветер холл2.wav',
-  wind_hall_3:'./Звуки/Игра эффекты/Ветер холл3.wav', wind_hall_4:'./Звуки/Игра эффекты/Ветер холл4.wav',
-  wind_1:'./Звуки/Игра эффекты/Ветер1.wav', wind_2:'./Звуки/Игра эффекты/Ветер2.wav',
-  wind_3:'./Звуки/Игра эффекты/Ветер3.wav', wind_4:'./Звуки/Игра эффекты/Ветер4.wav',
-  noise:'./Звуки/Игра эффекты/Шум.mp3',
-  storm_1:'./Звуки/Игра эффекты/Гроза1.mp3', storm_2:'./Звуки/Игра эффекты/Гроза2.mp3', storm_3:'./Звуки/Игра эффекты/Гроза3.mp3',
-  storm_4:'./Звуки/Игра эффекты/Гроза4.mp3', storm_5:'./Звуки/Игра эффекты/Гроза5.mp3', storm_6:'./Звуки/Игра эффекты/Гроза6.mp3',
-  storm_7:'./Звуки/Игра эффекты/Гроза7.mp3', storm_8:'./Звуки/Игра эффекты/Гроза8.mp3', storm_9:'./Звуки/Игра эффекты/Гроза9.mp3',
-  break_1:'./Звуки/Игра эффекты/Что-то разбилось1.wav', crash:'./Звуки/Игра эффекты/Что-то рухнуло.wav', fall:'./Звуки/Игра эффекты/Что-то упало.wav',
-  step_wood_1:'./Звуки/Игра эффекты/Шаг дерево1.wav', step_wood_2:'./Звуки/Игра эффекты/Шаг дерево2.wav',
-  step_carpet_1:'./Звуки/Игра эффекты/Шаг ковер1.wav', step_carpet_2:'./Звуки/Игра эффекты/Шаг ковер2.wav',
-  step_floor_1:'./Звуки/Игра эффекты/Шаг пол1.wav', step_floor_2:'./Звуки/Игра эффекты/Шаг пол2.wav', step_floor_3:'./Звуки/Игра эффекты/Шаг пол3.wav',
-  floor_sink_1:'./Звуки/Игра эффекты/Пол просел1.wav', floor_sink_2:'./Звуки/Игра эффекты/Пол просел2.wav',
-  item_fly:'./Звуки/Игра эффекты/Предмет летит.wav', throw:'./Звуки/Игра эффекты/Кидает.wav',
-  puzzle_solved:'./Звуки/Игра эффекты/Секрет разгадан.mp3',
-  radio_1:'./Звуки/Радио/Радио1.opus', radio_2:'./Звуки/Радио/Радио2.opus', radio_3:'./Звуки/Радио/Радио3.opus',
-  radio_4:'./Звуки/Радио/Радио4.opus', radio_5:'./Звуки/Радио/Радио5.opus',
-  scary_1:'./Звуки/Страшные звуки/1.mp3', scary_2:'./Звуки/Страшные звуки/2.mp3', scary_3:'./Звуки/Страшные звуки/3.mp3',
-  scary_4:'./Звуки/Страшные звуки/4.mp3', scary_5:'./Звуки/Страшные звуки/5.mp3', scary_6:'./Звуки/Страшные звуки/6.mp3',
-  scary_7:'./Звуки/Страшные звуки/7.mp3', scary_8:'./Звуки/Страшные звуки/8.mp3', scary_9:'./Звуки/Страшные звуки/9.mp3',
-  scary_10:'./Звуки/Страшные звуки/10.mp3', scary_11:'./Звуки/Страшные звуки/11.mp3',
-  king_dialog_1:'./Звуки/Король БУ/Король БУ диалог1.wav', king_dialog_2:'./Звуки/Король БУ/Король БУ диалог2.wav',
-  king_dialog_3:'./Звуки/Король БУ/Король Бу диалог3.wav', king_banish:'./Звуки/Король БУ/Король БУ прогоняет.mp3',
-  king_laugh_1:'./Звуки/Король БУ/Король БУ смеётся1.wav', king_laugh_2:'./Звуки/Король БУ/Король БУ смеётся2.wav',
-  king_not_all:'./Звуки/Король БУ/Не все БУ собраны.mp3'
+  mansion_show: './Звуки/Игра/Показ особняка.mp3', start_theme: './Звуки/Игра/Начало.opus',
+  danger: './Звуки/Игра/Опасность.mp3', suck_loop: './Звуки/Игра/Всасывание.mp3',
+  gramophone: './Звуки/Игра/Грамафон.opus',
+  lose_theme: './Звуки/Игра/Проигрыш.mp3', win_theme: './Звуки/Игра/Победа.opus',
+  lose_results: './Звуки/Игра/Проигрыш результаты.opus', win_results: './Звуки/Игра/Победа результаты.opus',
+  gameboy_message: './Звуки/GameBoy Horror/Сообщение.opus',
+  boo_suck: './Звуки/БУ/БУ всасывание.wav', boo_vanish: './Звуки/БУ/БУ исчез.wav',
+  boo_1: './Звуки/БУ/БУ1.wav', boo_2: './Звуки/БУ/БУ2.wav', boo_3: './Звуки/БУ/БУ3.wav',
+  boo_4: './Звуки/БУ/БУ4.wav', boo_5: './Звуки/БУ/БУ5.wav', boo_6: './Звуки/БУ/БУ6.wav', boo_7: './Звуки/БУ/БУ7.wav',
+  voland_hit_1: './Звуки/Воланд/Воланд урон1.wav', voland_hit_2: './Звуки/Воланд/Воланд урон2.wav',
+  flashlight_on: './Звуки/Игра эффекты/Фонарик вкл.wav', flashlight_off: './Звуки/Игра эффекты/Фонарик выкл.wav',
+  damage: './Звуки/Игра эффекты/Урон.wav', heal: './Звуки/Игра эффекты/Восстановление здоровья.wav',
+  heart_1: './Звуки/Игра эффекты/Сердце1.wav', heart_2: './Звуки/Игра эффекты/Сердце2.wav',
+  heart_jump: './Звуки/Игра эффекты/Сердце подпрыгивает.wav',
+  coin: './Звуки/Игра эффекты/Монета.wav', money: './Звуки/Эффекты/Деньги.wav',
+  message: './Звуки/Эффекты/Сообщение.wav',
+  lock_open: './Звуки/Игра эффекты/Открытие замка.wav',
+  key_take_1: './Звуки/Игра эффекты/Подобрали ключ.wav', key_take_2: './Звуки/Игра эффекты/Подобрали ключ2.mp3',
+  key_exit_take_1: './Звуки/Игра эффекты/Подобрали ключ от выхода1.wav', key_exit_take_2: './Звуки/Игра эффекты/Подобрали ключ от выхода2.mp3',
+  key_appear: './Звуки/Игра эффекты/Появление ключа от выхода.wav',
+  door_open_1: './Звуки/Игра эффекты/Дверь открылась1.wav', door_close_1: './Звуки/Игра эффекты/Дверь закрылась1.wav',
+  door_close_2: './Звуки/Игра эффекты/Дверь закрылась2.wav',
+  door_locked_1: './Звуки/Игра эффекты/Дверь заперта1.wav', door_locked_2: './Звуки/Игра эффекты/Дверь заперта2.wav',
+  door_locked_3: './Звуки/Игра эффекты/Дверь заперта3.wav', door_locked_4: './Звуки/Игра эффекты/Дверь заперта4.wav',
+  door_unlock_1: './Звуки/Игра эффекты/Разблокировка двери1.wav', door_unlock_2: './Звуки/Игра эффекты/Разблокировка двери2.wav', door_unlock_3: './Звуки/Игра эффекты/Разблокировка двери3.wav',
+  wind_hall_1: './Звуки/Игра эффекты/Ветер холл1.wav', wind_hall_2: './Звуки/Игра эффекты/Ветер холл2.wav',
+  wind_hall_3: './Звуки/Игра эффекты/Ветер холл3.wav', wind_hall_4: './Звуки/Игра эффекты/Ветер холл4.wav',
+  wind_1: './Звуки/Игра эффекты/Ветер1.wav', wind_2: './Звуки/Игра эффекты/Ветер2.wav',
+  wind_3: './Звуки/Игра эффекты/Ветер3.wav', wind_4: './Звуки/Игра эффекты/Ветер4.wav',
+  noise: './Звуки/Игра эффекты/Шум.mp3',
+  storm_1: './Звуки/Игра эффекты/Гроза1.mp3', storm_2: './Звуки/Игра эффекты/Гроза2.mp3', storm_3: './Звуки/Игра эффекты/Гроза3.mp3',
+  storm_4: './Звуки/Игра эффекты/Гроза4.mp3', storm_5: './Звуки/Игра эффекты/Гроза5.mp3', storm_6: './Звуки/Игра эффекты/Гроза6.mp3',
+  storm_7: './Звуки/Игра эффекты/Гроза7.mp3', storm_8: './Звуки/Игра эффекты/Гроза8.mp3', storm_9: './Звуки/Игра эффекты/Гроза9.mp3',
+  break_1: './Звуки/Игра эффекты/Что-то разбилось1.wav', crash: './Звуки/Игра эффекты/Что-то рухнуло.wav', fall: './Звуки/Игра эффекты/Что-то упало.wav',
+  step_wood_1: './Звуки/Игра эффекты/Шаг дерево1.wav', step_wood_2: './Звуки/Игра эффекты/Шаг дерево2.wav',
+  step_carpet_1: './Звуки/Игра эффекты/Шаг ковер1.wav', step_carpet_2: './Звуки/Игра эффекты/Шаг ковер2.wav',
+  step_floor_1: './Звуки/Игра эффекты/Шаг пол1.wav', step_floor_2: './Звуки/Игра эффекты/Шаг пол2.wav', step_floor_3: './Звуки/Игра эффекты/Шаг пол3.wav',
+  radio_1: './Звуки/Радио/Радио1.opus', radio_2: './Звуки/Радио/Радио2.opus', radio_3: './Звуки/Радио/Радио3.opus',
+  radio_4: './Звуки/Радио/Радио4.opus', radio_5: './Звуки/Радио/Радио5.opus',
+  scary_1: './Звуки/Страшные звуки/1.mp3', scary_2: './Звуки/Страшные звуки/2.mp3', scary_3: './Звуки/Страшные звуки/3.mp3',
+  scary_4: './Звуки/Страшные звуки/4.mp3', scary_5: './Звуки/Страшные звуки/5.mp3', scary_6: './Звуки/Страшные звуки/6.mp3',
+  scary_7: './Звуки/Страшные звуки/7.mp3', scary_8: './Звуки/Страшные звуки/8.mp3', scary_9: './Звуки/Страшные звуки/9.mp3',
+  scary_10: './Звуки/Страшные звуки/10.mp3', scary_11: './Звуки/Страшные звуки/11.mp3'
 };
 async function ensureSounds(ids) {
   const eng = window.SoundsEngine;
@@ -153,6 +147,7 @@ async function ensureSounds(ids) {
 const GAME_SOUNDS = Object.keys(SOUND_URL);
 
 // ==================== КАРТА (по 3 планам) ====================
+// x→восток, z→юг. side: n/s/e/w — сторона стены с проёмом. pos: 0..1 вдоль стены.
 const MAP = {
   spawn: { room: '1-zal', x: 2.5, z: 21, yaw: Math.PI },
   exit: { room: '1-zal', x: 2.5, z: 23.5 },
@@ -272,9 +267,8 @@ const MAP = {
 };
 const ALL_ROOMS = [];
 for (const fk of Object.keys(MAP.floors)) for (const r of MAP.floors[fk].rooms) ALL_ROOMS.push({ r, floor: parseInt(fk) });
-function roomById(id) { return ALL_ROOMS.find(o => o.r.id === id); }
 
-// ==================== ФИЗИКА ЗВУКА ====================
+// ==================== ФИЗИКА ЗВУКА (Realitic Atmosphere) ====================
 class Atmosphere {
   constructor() { this.loops = new Map(); }
   roomAt(x, z, floor) {
@@ -291,7 +285,7 @@ class Atmosphere {
     const rF = this.roomAt(from.x, from.z, from.floor);
     const rT = this.roomAt(to.x, to.z, to.floor);
     if (rF && rT && rF.id !== rT.id) {
-      const door = (rF.doors || []).find(dd => dd.to === rT.id);
+      const door = (rF.doors || []).find(x => x.to === rT.id);
       const st = door && Game1.doors.get(rF.id + '|' + rT.id);
       if (st && !st.closed) { att *= C.DOOR_ATT; oc = 0.5; }
       else { att *= C.WALL_ATT; oc = 1; }
@@ -346,7 +340,7 @@ class Atmosphere {
   }
 }
 
-// ==================== ЗДОРОВЬЕ / ПУЛЬС ====================
+// ==================== ЗДОРОВЬЕ / ПУЛЬС / СКОРОСТЬ / СТАМИНА ====================
 class HealthSystem {
   constructor() {
     this.hp = C.HP_MAX; this.cap = C.HP_MAX;
@@ -393,13 +387,14 @@ class HealthSystem {
   getSpeed() { return this.speedMul * (this.running && this.stamina > 0 ? C.SPEED.run : 1); }
 }
 
-// ==================== ПРОЦЕДУРНЫЕ ТЕКСТУРЫ ====================
+// ==================== ПРОЦЕДУРНЫЕ ТЕКСТУРЫ (без сети) ====================
 function makeTex(scene, key, size, draw) {
   const t = new B.DynamicTexture(key, { width: size, height: size }, scene, true);
   const c = t.getContext();
   draw(c, size);
   t.update();
   t.uScale = 4; t.vScale = 4;
+  t.wrapU = t.wrapV = B.Texture.WRAP_ADDRESSMODE;
   return t;
 }
 function buildMaterials(scene) {
@@ -410,10 +405,9 @@ function buildMaterials(scene) {
     mm.specularColor = new B.Color3(opts.spec ?? 0.06, opts.spec ?? 0.06, opts.spec ?? 0.08);
     if (opts.emis) mm.emissiveColor = B.Color3.FromHexString(opts.emis);
     if (opts.alpha != null) mm.alpha = opts.alpha;
-    if (opts.tex) { mm.diffuseTexture = opts.tex; mm.emissiveTexture = opts.tex; }
+    if (opts.tex) { mm.diffuseTexture = opts.tex; }
     return mm;
   };
-  // обои
   const wallTex = makeTex(scene, 'wallTex', 256, (c, s) => {
     c.fillStyle = '#4a3a2e'; c.fillRect(0, 0, s, s);
     c.strokeStyle = 'rgba(120,90,70,.35)'; c.lineWidth = 2;
@@ -443,7 +437,7 @@ function buildMaterials(scene) {
   const stoneTex = makeTex(scene, 'stoneTex', 256, (c, s) => {
     c.fillStyle = '#2e2e33'; c.fillRect(0, 0, s, s);
     c.strokeStyle = 'rgba(10,10,14,.6)'; c.lineWidth = 2;
-    for (let y = 0; y < s; y += 32) for (let x = 0; x < s; x += 48) { c.strokeRect(x + (y / 32 % 2 ? 24 : 0), y, 48, 32); }
+    for (let y = 0; y < s; y += 32) for (let x = 0; x < s; x += 48) c.strokeRect(x + (Math.floor(y / 32) % 2 ? 24 : 0), y, 48, 32);
   });
   const woodTex = makeTex(scene, 'woodTex', 256, (c, s) => {
     c.fillStyle = '#4a2f1d'; c.fillRect(0, 0, s, s);
@@ -470,36 +464,35 @@ function buildMaterials(scene) {
   m.lamp = std('lamp', '#ffe6b0', { emis: '#ff9a40' });
   m.boo = std('boo', '#eef6ff', { emis: '#bfe8ff', alpha: 0.82 });
   m.vol = std('vol', '#0a0a0e', { emis: '#050508' });
-  m.volEye = std('volEye', '#000', { emis: '#ff1010' });
+  m.volEye = std('volEye', '#000000', { emis: '#ff1010' });
   m.glass = std('glass', '#9fc4d8', { alpha: 0.32, spec: 0.8 });
   m.sky = std('sky', '#0a0c18', { emis: '#10142a' });
-  m.tv = std('tv', '#111', { emis: '#223' });
+  m.tv = std('tv', '#111111', { emis: '#222244' });
   m.rug = std('rug', '#5a2030', { tex: carpetTex });
   m.book = std('book', '#7a5a3a');
   m.plant = std('plant', '#2a5a2a');
   m.frame = std('frame', '#3a2a1a');
   m.paint = std('paint', '#5a4a6a', { emis: '#1a1420' });
-  m.mirror = std('mirror', '#cfe0e8', { spec: 0.9, emis: '#223' });
+  m.mirror = std('mirror', '#cfe0e8', { spec: 0.9, emis: '#222233' });
   return m;
 }
 
-// ==================== МЕБЕЛЬ (детально) ====================
-function furnitureFactories(B, scene, m, interactables, lights) {
+// ==================== МЕБЕЛЬ (детально из примитивов) ====================
+function furnitureFactories(Bb, scene, m, interactables, lights) {
   const box = (nm, w, h, d, mat, x, y, z, p, ry) => {
-    const b = B.MeshBuilder.CreateBox(nm, { width: w, height: h, depth: d }, scene);
+    const b = Bb.MeshBuilder.CreateBox(nm, { width: w, height: h, depth: d }, scene);
     b.material = mat; b.position.set(x, y, z); if (p) b.parent = p; if (ry) b.rotation.y = ry;
     b.receiveShadows = true; return b;
   };
   const cyl = (nm, dt, dh, h, mat, x, y, z, p, t = 12) => {
-    const c = B.MeshBuilder.CreateCylinder(nm, { diameterTop: dt, diameterBottom: dh, height: h, tessellation: t }, scene);
+    const c = Bb.MeshBuilder.CreateCylinder(nm, { diameterTop: dt, diameterBottom: dh, height: h, tessellation: t }, scene);
     c.material = mat; c.position.set(x, y, z); if (p) c.parent = p; return c;
   };
   const sph = (nm, d, mat, x, y, z, p) => {
-    const s = B.MeshBuilder.CreateSphere(nm, { diameter: d, segments: 10 }, scene);
+    const s = Bb.MeshBuilder.CreateSphere(nm, { diameter: d, segments: 10 }, scene);
     s.material = mat; s.position.set(x, y, z); if (p) s.parent = p; return s;
   };
-  const grp = (nm, p, x, z, ry) => { const g = new B.TransformNode(nm, scene); g.parent = p; g.position.set(x, 0, z); g.rotation.y = ry || 0; return g; };
-
+  const grp = (nm, p, x, z, ry) => { const g = new Bb.TransformNode(nm, scene); g.parent = p; g.position.set(x, 0, z); g.rotation.y = ry || 0; return g; };
   return {
     bed(r, p, x, z, ry) {
       const g = grp('bed', p, x, z, ry);
@@ -525,7 +518,7 @@ function furnitureFactories(B, scene, m, interactables, lights) {
       box('wb', 1.1, 2.2, 0.6, m.wood, 0, 1.1, 0, g);
       const dl = box('wdl', 0.52, 2.0, 0.06, m.woodD, -0.27, 1.1, 0.33, g);
       const dr = box('wdr', 0.52, 2.0, 0.06, m.woodD, 0.27, 1.1, 0.33, g);
-      dl.setPivotPoint(new B.Vector3(0.26, 0, 0)); dr.setPivotPoint(new B.Vector3(-0.26, 0, 0));
+      dl.setPivotPoint(new Bb.Vector3(0.26, 0, 0)); dr.setPivotPoint(new Bb.Vector3(-0.26, 0, 0));
       cyl('wh1', 0.05, 0.05, 0.18, m.gold, -0.08, 1.1, 0.38, g, 6);
       cyl('wh2', 0.05, 0.05, 0.18, m.gold, 0.08, 1.1, 0.38, g, 6);
       box('wc', 1.3, 0.1, 0.8, m.gold, 0, 2.35, 0, g);
@@ -536,7 +529,7 @@ function furnitureFactories(B, scene, m, interactables, lights) {
       const g = grp('chest', p, x, z, ry);
       box('cb', 0.9, 0.45, 0.55, m.woodD, 0, 0.24, 0, g);
       const lid = box('cl', 0.94, 0.16, 0.58, m.wood, 0, 0.55, 0, g);
-      lid.setPivotPoint(new B.Vector3(0, -0.08, -0.29));
+      lid.setPivotPoint(new Bb.Vector3(0, -0.08, -0.29));
       box('cb1', 0.95, 0.06, 0.56, m.metal, 0, 0.3, 0, g);
       box('cb2', 0.95, 0.06, 0.56, m.metal, 0, 0.12, 0, g);
       box('clk', 0.12, 0.14, 0.06, m.gold, 0, 0.42, 0.29, g);
@@ -559,10 +552,9 @@ function furnitureFactories(B, scene, m, interactables, lights) {
       const g = grp('lamp', p, x, z, ry);
       cyl('lb', 0.3, 0.34, 0.06, m.metal, 0, 0.03, 0, g, 10);
       cyl('lp', 0.06, 0.06, 1.5, m.metal, 0, 0.78, 0, g, 8);
-      const sh = cyl('ls', 0.3, 0.6, 0.4, m.lamp, 0, 1.65, 0, g, 14);
-      sh.material = m.lamp;
-      const li = new B.PointLight('lampL' + Math.random(), new B.Vector3(x, 1.55, z), scene);
-      li.diffuse = new B.Color3(1, 0.78, 0.5); li.intensity = 0.9; li.range = 8; lights.push(li);
+      cyl('ls', 0.3, 0.6, 0.4, m.lamp, 0, 1.65, 0, g, 14);
+      const li = new Bb.PointLight('lampL' + Math.random(), new Bb.Vector3(x, 1.55, z), scene);
+      li.diffuse = new Bb.Color3(1, 0.78, 0.5); li.intensity = 0.9; li.range = 8; lights.push(li);
     },
     gramophone(r, p, x, z, ry) {
       const g = grp('gram', p, x, z, ry);
@@ -638,34 +630,26 @@ function furnitureFactories(B, scene, m, interactables, lights) {
       const scr = box('tvs', 1.2, 0.85, 0.03, m.tv, 0, 0.75, 0.14, g);
       box('tvd', 1.5, 0.1, 0.4, m.woodD, 0, 0.1, 0, g);
       interactables.push({ kind: 'tv', node: g, screen: scr, x, z, room: r.id, video: null });
-    },
-    fireplace(r, p, x, z, ry) {
-      const g = grp('fire', p, x, z, ry);
-      box('fm', 1.6, 1.4, 0.5, m.stone || m.woodD, 0, 0.7, 0, g);
-      box('fh', 1.2, 0.8, 0.4, m.dark, 0, 0.5, 0.1, g);
-      box('fman', 1.8, 0.12, 0.6, m.wood, 0, 1.45, 0, g);
-      const li = new B.PointLight('fireL' + Math.random(), new B.Vector3(x, 0.6, z + 0.2), scene);
-      li.diffuse = new B.Color3(1, 0.5, 0.2); li.intensity = 0.6; li.range = 6; lights.push(li);
     }
   };
 }
 
 // ==================== СБОРКА МИРА ====================
-function buildWorld(B, scene, mats, quality) {
-  const root = new B.TransformNode('world', scene);
+function buildWorld(Bb, scene, mats, quality) {
+  const root = new Bb.TransformNode('world', scene);
   const interactables = [];
   const lights = [];
   const doors = new Map();
   const windows = [];
-  const F = furnitureFactories(B, scene, mats, interactables, lights);
+  const F = furnitureFactories(Bb, scene, mats, interactables, lights);
   const BUILD = {
     bed: F.bed, bed2: F.bed2, wardrobe: F.wardrobe, chest: F.chest, table: F.table, chair: F.chair,
     lamp: F.lamp, gramophone: F.gramophone, radio: F.radio, counter: F.counter, sink: F.sink,
     toilet: F.toilet, bookshelf: F.bookshelf, painting: F.painting, mirror: F.mirror, rug: F.rug,
-    plant: F.plant, tv: F.tv, fireplace: F.fireplace
+    plant: F.plant, tv: F.tv
   };
   const box = (nm, w, h, d, mat, x, y, z, p, ry) => {
-    const b = B.MeshBuilder.CreateBox(nm, { width: w, height: h, depth: d }, scene);
+    const b = Bb.MeshBuilder.CreateBox(nm, { width: w, height: h, depth: d }, scene);
     b.material = mat; b.position.set(x, y, z); if (p) b.parent = p; if (ry) b.rotation.y = ry;
     b.receiveShadows = true; b.checkCollisions = true; return b;
   };
@@ -674,10 +658,9 @@ function buildWorld(B, scene, mats, quality) {
     const floor = MAP.floors[fk];
     const yBase = (parseInt(fk) - 1) * 4;
     for (const r of floor.rooms) {
-      const g = new B.TransformNode('room' + r.id, scene); g.parent = root; g.position.y = yBase;
+      const g = new Bb.TransformNode('room' + r.id, scene); g.parent = root; g.position.y = yBase;
       const fm = r.type === 'lux' ? mats.floorC : (r.type === 'toilet' || r.type === 'balcony' || r.type === 'attic' || r.type === 'stairs') ? mats.floorS : mats.floorW;
-      const fl = box('fl', r.w, 0.2, r.d, fm, r.x + r.w / 2, -0.1, r.z + r.d / 2, g);
-      fl.checkCollisions = true;
+      box('fl', r.w, 0.2, r.d, fm, r.x + r.w / 2, -0.1, r.z + r.d / 2, g);
       if (r.type !== 'balcony') box('cl', r.w, 0.15, r.d, mats.wall2, r.x + r.w / 2, WALL_H + 0.07, r.z + r.d / 2, g);
       const wm = r.type === 'hall' ? mats.wall2 : mats.wall;
       const openings = (r.doors || []).map(d => ({ side: d.side, pos: d.pos }));
@@ -717,7 +700,6 @@ function buildWorld(B, scene, mats, quality) {
         sky.checkCollisions = false; sky.isPickable = false;
         windows.push({ x: wx, z: wz, floor: parseInt(fk), side: wn, mesh: sky });
       }
-      // расстановка мебели
       const spots = [];
       if (r.type === 'room' || r.type === 'lux') {
         spots.push({ x: r.x + r.w - 1.4, z: r.z + 1.2, ry: 0 }, { x: r.x + r.w - 1.4, z: r.z + r.d - 1.2, ry: Math.PI },
@@ -737,7 +719,6 @@ function buildWorld(B, scene, mats, quality) {
         BUILD[f](r, g, sp.x, sp.z, sp.ry);
       });
     }
-    // двери
     for (const r of floor.rooms) {
       for (const d of (r.doors || [])) {
         const key = r.id + '|' + d.to;
@@ -745,9 +726,9 @@ function buildWorld(B, scene, mats, quality) {
         const horiz = d.side === 'n' || d.side === 's';
         const dx = horiz ? r.x + d.pos * r.w : (d.side === 'w' ? r.x : r.x + r.w);
         const dz = horiz ? (d.side === 'n' ? r.z : r.z + r.d) : r.z + d.pos * r.d;
-        const dg = new B.TransformNode('door' + key, scene); dg.parent = root; dg.position.set(dx, yBase, dz);
+        const dg = new Bb.TransformNode('door' + key, scene); dg.parent = root; dg.position.set(dx, yBase, dz);
         const panel = box('dp', horiz ? 1.2 : 0.1, WALL_H - 0.4, horiz ? 0.1 : 1.2, mats.woodD, 0, (WALL_H - 0.4) / 2, 0, dg);
-        panel.setPivotPoint(new B.Vector3(horiz ? -0.6 : 0, 0, horiz ? 0 : -0.6));
+        panel.setPivotPoint(new Bb.Vector3(horiz ? -0.6 : 0, 0, horiz ? 0 : -0.6));
         box('dk', 0.07, 0.07, 0.07, mats.gold, horiz ? 0.5 : 0.08, 1.1, horiz ? 0.08 : 0.5, dg);
         box('dpl', horiz ? 1.0 : 0.06, 1.2, horiz ? 0.06 : 1.0, mats.wood, 0, 1.0, horiz ? 0.06 : 0, dg);
         panel.isPickable = true; panel.metadata = { type: 'door', key };
@@ -758,13 +739,13 @@ function buildWorld(B, scene, mats, quality) {
   return { root, interactables, lights, doors, windows };
 }
 
-// ==================== МОНЕТЫ / КЛЮЧИ ====================
+// ==================== МОНЕТЫ / КЛЮЧИ (физика + сон) ====================
 class Coin {
-  constructor(B, scene, x, z, floor, mat) {
+  constructor(Bb, scene, x, z, floor, mat) {
     this.floor = floor; this.collected = false; this.sleep = false; this.sleepT = 0;
     this.x = x; this.y = 0.7; this.z = z;
     this.vx = rnd(-1.6, 1.6); this.vy = rnd(2.4, 4.4); this.vz = rnd(-1.6, 1.6);
-    this.mesh = B.MeshBuilder.CreateCylinder('coin', { diameter: 0.22, height: 0.04, tessellation: 14 }, scene);
+    this.mesh = Bb.MeshBuilder.CreateCylinder('coin', { diameter: 0.22, height: 0.04, tessellation: 14 }, scene);
     this.mesh.material = mat; this.mesh.isPickable = false;
   }
   update(dt, game) {
@@ -786,9 +767,9 @@ class Coin {
   }
 }
 class KeyItem {
-  constructor(B, scene, x, z, floor, mat) {
-    this.floor = floor; this.collected = false; this.x = x; this.z = z; this.y = 0.15;
-    this.mesh = B.MeshBuilder.CreateBox('key', { width: 0.32, height: 0.05, depth: 0.12 }, scene);
+  constructor(Bb, scene, x, z, floor, mat) {
+    this.floor = floor; this.collected = false; this.x = x; this.z = z;
+    this.mesh = Bb.MeshBuilder.CreateBox('key', { width: 0.32, height: 0.05, depth: 0.12 }, scene);
     this.mesh.material = mat; this.mesh.isPickable = true; this.mesh.metadata = { type: 'key', ref: this };
     this.mesh.position.set(x, (floor - 1) * 4 + 0.15, z);
     this.bob = rnd(0, 6);
@@ -801,21 +782,21 @@ class KeyItem {
   }
 }
 
-// ==================== БУ ====================
+// ==================== БУ (Luigi's Mansion style) ====================
 class Boo {
-  constructor(B, scene, mats, id, room, floor) {
+  constructor(Bb, scene, mats, id, room, floor) {
     this.id = id; this.room = room; this.floor = floor;
     const r = MAP.floors[floor].rooms.find(x => x.id === room);
     this.x = r.x + r.w / 2; this.z = r.z + r.d / 2; this.y = 1.4;
     this.hp = rnd(...C.BOO_HP); this.maxHp = this.hp;
     this.state = 'idle'; this.chaseT = 0; this.voiceT = rnd(...C.BOO_VOICE);
     this.suckT = 0; this.stunT = 0; this.wobble = rnd(0, 6.28); this.spin = 0;
-    const g = new B.TransformNode('boo' + id, scene);
-    const head = B.MeshBuilder.CreateSphere('bh', { diameter: 0.7, segments: 12 }, scene); head.material = mats.boo; head.position.y = 0.3; head.parent = g;
-    const body = B.MeshBuilder.CreateCylinder('bb', { diameterTop: 0.6, diameterBottom: 0.04, height: 0.95, tessellation: 12 }, scene); body.material = mats.boo; body.position.y = -0.28; body.parent = g;
-    const e1 = B.MeshBuilder.CreateSphere('be1', { diameter: 0.13 }, scene); e1.material = mats.dark; e1.position.set(-0.16, 0.4, 0.28); e1.parent = g;
-    const e2 = B.MeshBuilder.CreateSphere('be2', { diameter: 0.13 }, scene); e2.material = mats.dark; e2.position.set(0.16, 0.4, 0.28); e2.parent = g;
-    const mouth = B.MeshBuilder.CreateSphere('bm', { diameter: 0.18 }, scene); mouth.material = mats.dark; mouth.position.set(0, 0.18, 0.3); mouth.parent = g;
+    const g = new Bb.TransformNode('boo' + id, scene);
+    const head = Bb.MeshBuilder.CreateSphere('bh', { diameter: 0.7, segments: 12 }, scene); head.material = mats.boo; head.position.y = 0.3; head.parent = g;
+    const body = Bb.MeshBuilder.CreateCylinder('bb', { diameterTop: 0.6, diameterBottom: 0.04, height: 0.95, tessellation: 12 }, scene); body.material = mats.boo; body.position.y = -0.28; body.parent = g;
+    const e1 = Bb.MeshBuilder.CreateSphere('be1', { diameter: 0.13 }, scene); e1.material = mats.dark; e1.position.set(-0.16, 0.4, 0.28); e1.parent = g;
+    const e2 = Bb.MeshBuilder.CreateSphere('be2', { diameter: 0.13 }, scene); e2.material = mats.dark; e2.position.set(0.16, 0.4, 0.28); e2.parent = g;
+    const mouth = Bb.MeshBuilder.CreateSphere('bm', { diameter: 0.18 }, scene); mouth.material = mats.dark; mouth.position.set(0, 0.18, 0.3); mouth.parent = g;
     this.mesh = g;
   }
   update(dt, p, game) {
@@ -850,7 +831,7 @@ class Boo {
         if (this.voiceT <= 0) { this.voiceT = rnd(...C.BOO_VOICE); game.atm.playAt('boo_' + rndi(1, 7), { x: this.x, z: this.z, floor: this.floor }, { volume: 0.9 }); }
         if (this.chaseT > rnd(...C.BOO_CHASE_ESC) && dd > 6) { this.escape(game); break; }
         if (sameFloor && dd < 2.8 && p.vacuumOn && this.stunT > 0) { this.state = 'suck'; this.suckT = 0; game.atm.playAt('boo_suck', { x: this.x, z: this.z, floor: this.floor }, { volume: 1 }); }
-        if (sameFloor && dd < 1.4 && p.health.invuln <= 0) { if (p.health.takeDamage(15)) { game.onDamage(); p.health.applyFear(1); } }
+        if (sameFloor && dd < 1.4 && p.health.invuln <= 0) { if (p.health.takeDamage(C.BOO_HIT)) { game.onDamage(); p.health.applyFear(1); } }
         break;
       case 'stunned':
         if (sameFloor && dd < 2.8 && p.vacuumOn) { this.state = 'suck'; this.suckT = 0; game.atm.playAt('boo_suck', { x: this.x, z: this.z, floor: this.floor }, { volume: 1 }); }
@@ -892,17 +873,17 @@ class Boo {
 
 // ==================== ВОЛАНД ====================
 class Voland {
-  constructor(B, scene, mats) {
+  constructor(Bb, scene, mats) {
     this.floor = 3; this.x = 12; this.z = 12; this.state = 'patrol';
     this.target = null; this.lastSeen = null; this.memT = 0; this.chaseT = 0;
     this.doorT = 0; this.spawned = false; this.flankT = 0; this.curRoom = '3-st';
-    const g = new B.TransformNode('voland', scene);
-    const body = B.MeshBuilder.CreateCylinder('vb', { diameterTop: 0.6, diameterBottom: 1.0, height: 1.9, tessellation: 14 }, scene); body.material = mats.vol; body.position.y = 0.95; body.parent = g;
-    const head = B.MeshBuilder.CreateSphere('vh', { diameter: 0.5, segments: 12 }, scene); head.material = mats.vol; head.position.y = 2.1; head.parent = g;
-    const hat = B.MeshBuilder.CreateCylinder('vht', { diameter: 0.55, height: 0.5, tessellation: 12 }, scene); hat.material = mats.vol; hat.position.y = 2.5; hat.parent = g;
-    const brim = B.MeshBuilder.CreateCylinder('vbr', { diameter: 0.9, height: 0.06, tessellation: 14 }, scene); brim.material = mats.vol; brim.position.y = 2.3; brim.parent = g;
-    const e1 = B.MeshBuilder.CreateSphere('ve1', { diameter: 0.1 }, scene); e1.material = mats.volEye; e1.position.set(-0.12, 2.15, 0.22); e1.parent = g;
-    const e2 = B.MeshBuilder.CreateSphere('ve2', { diameter: 0.1 }, scene); e2.material = mats.volEye; e2.position.set(0.12, 2.15, 0.22); e2.parent = g;
+    const g = new Bb.TransformNode('voland', scene);
+    const body = Bb.MeshBuilder.CreateCylinder('vb', { diameterTop: 0.6, diameterBottom: 1.0, height: 1.9, tessellation: 14 }, scene); body.material = mats.vol; body.position.y = 0.95; body.parent = g;
+    const head = Bb.MeshBuilder.CreateSphere('vh', { diameter: 0.5, segments: 12 }, scene); head.material = mats.vol; head.position.y = 2.1; head.parent = g;
+    const hat = Bb.MeshBuilder.CreateCylinder('vht', { diameter: 0.55, height: 0.5, tessellation: 12 }, scene); hat.material = mats.vol; hat.position.y = 2.5; hat.parent = g;
+    const brim = Bb.MeshBuilder.CreateCylinder('vbr', { diameter: 0.9, height: 0.06, tessellation: 14 }, scene); brim.material = mats.vol; brim.position.y = 2.3; brim.parent = g;
+    const e1 = Bb.MeshBuilder.CreateSphere('ve1', { diameter: 0.1 }, scene); e1.material = mats.volEye; e1.position.set(-0.12, 2.15, 0.22); e1.parent = g;
+    const e2 = Bb.MeshBuilder.CreateSphere('ve2', { diameter: 0.1 }, scene); e2.material = mats.volEye; e2.position.set(0.12, 2.15, 0.22); e2.parent = g;
     this.mesh = g; this.mesh.setEnabled(false);
   }
   pickTarget(game) {
@@ -943,7 +924,7 @@ class Voland {
         if (same && dd < 14) { this.lastSeen = { x: p.x, z: p.z }; this.memT = 0;
           const a = Math.atan2(p.z - this.z, p.x - this.x);
           this.x += Math.cos(a) * 2.7 * dt; this.z += Math.sin(a) * 2.7 * dt;
-          if (dd < 1.6 && p.health.invuln <= 0) { if (p.health.takeDamage(25)) { game.onDamage(); p.health.applyFear(2); } this.x -= Math.cos(a) * 2; this.z -= Math.sin(a) * 2; }
+          if (dd < 1.6 && p.health.invuln <= 0) { if (p.health.takeDamage(C.VOLAND_HIT)) { game.onDamage(); p.health.applyFear(2); } this.x -= Math.cos(a) * 2; this.z -= Math.sin(a) * 2; }
         } else {
           if (this.lastSeen) { const a = Math.atan2(this.lastSeen.z - this.z, this.lastSeen.x - this.x);
             this.x += Math.cos(a) * 2.2 * dt; this.z += Math.sin(a) * 2.2 * dt; }
@@ -968,9 +949,8 @@ class GameBoyHorror {
   constructor() { this.canvas = null; this.ctx = null; }
   build(host) {
     const wrap = document.createElement('div'); wrap.id = 'wm-gb';
-    // полная высота корпуса ~ width*1.37; показываем верхнюю половину (низ за экраном)
     wrap.style.cssText = 'position:absolute;right:12px;bottom:-96px;width:172px;height:236px;pointer-events:auto;cursor:pointer;filter:drop-shadow(0 6px 16px rgba(0,0,0,.85));';
-    wrap.innerHTML = `<img src="${window.GameAssets?.gameboy || './Текстуры/gameboy/gameboy.png'}" style="width:100%;height:100%;object-fit:contain;pointer-events:none;" alt="">
+    wrap.innerHTML = `<img src="${window.GameAssets?.gameboy || './Текстуры/gameboy/gameboy.png'}" style="width:100%;height:100%;object-fit:contain;pointer-events:none;" alt="" onerror="this.style.display='none'">
       <canvas id="wm-gb-screen" width="128" height="80" style="position:absolute;left:27px;top:21px;width:118px;height:74px;background:#9bbc0f;border:2px solid #0f380f;border-radius:3px;image-rendering:pixelated;"></canvas>`;
     host.appendChild(wrap);
     this.canvas = wrap.querySelector('#wm-gb-screen');
@@ -991,6 +971,20 @@ class GameBoyHorror {
   }
 }
 
+// ==================== ЗАГРУЗЧИК (как в index: байтовый прогресс + ETA) ========
+function updateLoader(g, pct, status, bytes, total) {
+  const b = $('wm-ld-bar'), s = $('wm-ld-status'), by = $('wm-ld-bytes'), et = $('wm-ld-eta');
+  if (b) b.style.width = pct + '%';
+  if (s && status) s.textContent = status;
+  if (by) by.textContent = (bytes || 0).toLocaleString('ru') + ' / ' + (total || 0).toLocaleString('ru') + ' байт';
+  if (et) {
+    if (!g._ldT0) g._ldT0 = performance.now();
+    const el = (performance.now() - g._ldT0) / 1000;
+    if (pct > 2) { const left = Math.max(0, el / (pct / 100) - el); et.textContent = 'Осталось ~' + Math.ceil(left) + ' с'; }
+    else et.textContent = '';
+  }
+}
+
 // ==================== ГЛАВНЫЙ ОБЪЕКТ ====================
 export const Game1 = {
   B: null, engine: null, scene: null, camera: null, canvas: null, container: null,
@@ -1002,7 +996,7 @@ export const Game1 = {
   timers: { lightning: rnd(...C.LIGHTNING), scary: rnd(...C.SCARY), voland: C.VOLAND_DELAY },
   volandSpawned: false, showcaseT: 0, deathT: 0, deathPhase: 0,
   lastRoom: '', roomNameT: 0, roomNameState: 'hidden',
-  lastT: 0, _flashPrev: false, _listeners: [], _jv: { x: 0, y: 0 }, _keys: {},
+  lastT: 0, _flashPrev: false, _listeners: [], _jv: { x: 0, y: 0 }, _keys: {}, _ldT0: 0, _ctrlOn: false,
   flash: null, flashCone: null, hemi: null, amb: null, dirLight: null, shadowGen: null,
   heartFill: null, hpEl: null, stamFill: null, roomEl: null, useEl: null, stuckEl: null, stuckFill: null, dmgEl: null,
 
@@ -1014,32 +1008,30 @@ export const Game1 = {
     this.container.style.filter = '';
     const loader = this.createLoader();
     try {
-      // полностью глушим музыку select-экрана
       try { window.SoundsEngine?.stopAll(); } catch (e) {}
       try { Settings.init(); if (Settings.apply) Settings.apply(); } catch (e) {}
       try { window.SoundsEngine?.init(); } catch (e) {}
       updateLoader(this, 5, 'Загрузка звуков...', 0, 1);
       await ensureSounds(GAME_SOUNDS);
       updateLoader(this, 20, 'Загрузка движка...', 0, 1);
-      this.B = window.BABYLON; B = window.BABYLON;
-      await ensureBabylon();
-      this.B = window.BABYLON; B = window.BABYLON;
+      B = await ensureBabylon();   // ★ ЕДИНСТВЕННОЕ присваивание глобального B
+      this.B = B;                  // ★ и в объект — для методов, пишущих this.B
       updateLoader(this, 35, 'Создание сцены...', 0, 1);
       await this.initScene();
       updateLoader(this, 55, 'Генерация особняка...', 0, 1);
       await sleep(60);
       const m = buildMaterials(this.scene);
       this.mats = m;
-      const w = buildWorld(this.B, this.scene, m, Settings.current);
+      const w = buildWorld(B, this.scene, m, Settings.current);
       this.interactables = w.interactables; this.doors = w.doors; this.windows = w.windows; this.lights = w.lights;
+      this.applyGraphics();        // ★ повторно — чтобы лампы ограничились по quality
       updateLoader(this, 75, 'Расселение призраков...', 0, 1);
       await sleep(60);
       this.spawnBoos();
-      this.voland = new Voland(this.B, this.scene, m);
-      // стартовые монеты/ключи в случайных комнатах
+      this.voland = new Voland(B, this.scene, m);
       const roomPool = ALL_ROOMS.filter(o => o.r.type !== 'stairs' && o.r.type !== 'attic');
-      for (let i = 0; i < 8; i++) { const o = pick(roomPool); this.coins.push(new Coin(this.B, this.scene, o.r.x + rnd(1, o.r.w - 1), o.r.z + rnd(1, o.r.d - 1), o.floor, m.gold)); }
-      for (let i = 0; i < 3; i++) { const o = pick(roomPool); this.keys.push(new KeyItem(this.B, this.scene, o.r.x + rnd(1, o.r.w - 1), o.r.z + rnd(1, o.r.d - 1), o.floor, m.gold)); }
+      for (let i = 0; i < 8; i++) { const o = pick(roomPool); this.coins.push(new Coin(B, this.scene, o.r.x + rnd(1, o.r.w - 1), o.r.z + rnd(1, o.r.d - 1), o.floor, m.gold)); }
+      for (let i = 0; i < 3; i++) { const o = pick(roomPool); this.keys.push(new KeyItem(B, this.scene, o.r.x + rnd(1, o.r.w - 1), o.r.z + rnd(1, o.r.d - 1), o.floor, m.gold)); }
       updateLoader(this, 90, 'Появление Воланда...', 0, 1);
       await sleep(60);
       this.player = { x: MAP.spawn.x, z: MAP.spawn.z, floor: 1, yaw: MAP.spawn.yaw, pitch: 0,
@@ -1073,8 +1065,10 @@ export const Game1 = {
         <div id="wm-ld-status" style="font-size:13px;margin-bottom:10px;color:#f4d488;">Инициализация...</div>
         <div style="width:300px;height:16px;background:rgba(40,10,15,.6);border:1px solid #a33;border-radius:8px;overflow:hidden;margin:0 auto;">
           <div id="wm-ld-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#800000,#d9a441);transition:width .25s;"></div></div>
-        <div id="wm-ld-bytes" style="font-size:11px;margin-top:8px;color:#999;"></div></div>`;
+        <div id="wm-ld-bytes" style="font-size:11px;margin-top:8px;color:#999;"></div>
+        <div id="wm-ld-eta" style="font-size:11px;margin-top:4px;color:#777;"></div></div>`;
     this.container.appendChild(el);
+    this._ldT0 = performance.now();
     return el;
   },
 
@@ -1106,7 +1100,7 @@ export const Game1 = {
     this.camera.inertia = 0; this.camera.angularSensibility = 1e9; this.camera.speed = 0;
     this.camera.inputs.clear();
     this.scene.activeCamera = this.camera;
-    // ОСВЕЩЕНИЕ — чтобы мир был виден без фонарика
+    // ОСВЕЩЕНИЕ — мир виден без фонарика (fix «пусто/темно»)
     this.amb = new BB.HemisphericLight('amb', new BB.Vector3(0, 1, 0), this.scene);
     this.amb.intensity = 0.55; this.amb.diffuse = new BB.Color3(0.5, 0.48, 0.62);
     this.amb.groundColor = new BB.Color3(0.12, 0.1, 0.16);
@@ -1121,8 +1115,8 @@ export const Game1 = {
     this.flash = new BB.SpotLight('flash', new BB.Vector3(0, 0, 0), new BB.Vector3(0, 0, 1), 0.95, 18, this.scene);
     this.flash.diffuse = new BB.Color3(1, 0.96, 0.84); this.flash.specular = new BB.Color3(1, 0.97, 0.88);
     this.flash.intensity = 0; this.flash.range = 24;
-    // видимый конус луча фонарика
-    this.flashCone = BB.MeshBuilder.CreateCylinder('cone', { diameterTop: 0.1, diameterBottom: 3.2, height: 9, tessellation: 16 }, this.scene);
+    // видимый конус луча (широкий конец впереди)
+    this.flashCone = BB.MeshBuilder.CreateCylinder('cone', { diameterTop: 3.2, diameterBottom: 0.12, height: 9, tessellation: 16 }, this.scene);
     const coneM = new BB.StandardMaterial('coneM', this.scene);
     coneM.emissiveColor = new BB.Color3(1, 0.92, 0.7); coneM.alpha = 0.06; coneM.disableLighting = true; coneM.backFaceCulling = false;
     this.flashCone.material = coneM; this.flashCone.isPickable = false; this.flashCone.setEnabled(false);
@@ -1152,7 +1146,7 @@ export const Game1 = {
   buildHUD() {
     const st = document.createElement('style');
     st.textContent = `
-      #wm-hud{position:absolute;inset:0;pointer-events:none;z-index:50;font-family:'WolandFont',monospace;}
+      #wm-hud{position:absolute;inset:0;pointer-events:none;z-index:50;font-family:'WolandFont',monospace;transition:opacity .5s;}
       #wm-room{position:absolute;top:14px;left:14px;font-size:22px;color:#fff;opacity:0;text-shadow:0 2px 8px #000;letter-spacing:1px;}
       #wm-heart{position:absolute;left:18px;bottom:18px;width:84px;height:84px;}
       #wm-heart-bg{position:absolute;inset:0;background:url('${window.GameAssets?.health_bg || './Текстуры/Здоровье/Здоровье фон.png'}') center/contain no-repeat;opacity:.85;}
@@ -1200,9 +1194,9 @@ export const Game1 = {
         <div class="wm-btn" id="wm-b-run" style="right:20px;bottom:196px;">БЕГ</div>
         <div class="wm-btn" id="wm-b-use" style="right:96px;bottom:64px;">ИСП</div>
       </div>
-      <div id="wm-streamer"><img src="${window.GameAssets?.voland_portrait || './Текстуры/Воланд/Воланд.png'}" alt=""></div>
+      <div id="wm-streamer"><img src="${window.GameAssets?.voland_portrait || './Текстуры/Воланд/Воланд.png'}" alt="" onerror="this.style.display='none'"></div>
       <div id="wm-fade"></div>
-      <div id="wm-lose"><img src="${window.GameAssets?.good_night || './Текстуры/Игра/Good night!.png'}" alt=""></div>
+      <div id="wm-lose"><img src="${window.GameAssets?.good_night || './Текстуры/Игра/Good night!.png'}" alt="" onerror="this.style.display='none'"></div>
       <div id="wm-results"><h2></h2><div class="rs"></div><div class="rs"></div><div class="rs"></div><div class="rs"></div><div class="rs"></div><button id="wm-res-btn">В меню</button></div>`;
     this.container.appendChild(hud);
     this.hud = hud;
@@ -1292,7 +1286,7 @@ export const Game1 = {
     try { window.SoundsEngine?.play(this.player.vacuumOn ? 'flashlight_on' : 'flashlight_off', { type: 'effects', volume: 0.6 }); } catch (e) {}
   },
 
-  // ==================== КОЛЛИЗИИ ====================
+  // ==================== КОЛЛИЗИИ (строгие: стены + закрытые двери) ===========
   roomAt(x, z, floor) {
     const fl = MAP.floors[floor]; if (!fl) return null;
     return fl.rooms.find(r => x >= r.x && x <= r.x + r.w && z >= r.z && z <= r.z + r.d) || null;
@@ -1347,7 +1341,7 @@ export const Game1 = {
         if (cur && it.room !== cur.id) continue;
         const dd = d2(it.x, it.z, p.x, p.z); if (dd < bd) { bd = dd; target = { kind: it.kind, ref: it }; }
       }
-      for (const [k, d] of this.doors) {
+      for (const [, d] of this.doors) {
         const dd = d2(d.node.position.x, d.node.position.z, p.x, p.z);
         if (dd < bd) { bd = dd; target = { kind: 'door', ref: d }; }
       }
@@ -1396,11 +1390,11 @@ export const Game1 = {
   // ==================== ПОКАЗ ОСОБНЯКА (плавные камеры) ====================
   showcaseViews() {
     return [
-      { x: 7, z: 3, y: 2.2, ry: 0.6, rx: 0.1 },     // 0 сек — комната 107
-      { x: 20, z: 4, y: 2.2, ry: -0.8, rx: 0.1 },   // 2.2 — комната 108
-      { x: 2.5, z: 20, y: 3.5, ry: 1.2, rx: 0.25 }, // 4.5 — холл ракурс 1
-      { x: 2.5, z: 8, y: 4.5, ry: 0.4, rx: 0.5 },   // 6.5 — холл ракурс 2
-      { x: this.player.x, z: this.player.z, y: 1.6, ry: this.player.yaw, rx: 0 } // 8.7 — персонаж
+      { x: 7, z: 3, y: 2.2, ry: 0.6, rx: 0.1 },
+      { x: 20, z: 4, y: 2.2, ry: -0.8, rx: 0.1 },
+      { x: 2.5, z: 20, y: 3.5, ry: 1.2, rx: 0.25 },
+      { x: 2.5, z: 8, y: 4.5, ry: 0.4, rx: 0.5 },
+      { x: this.player.x, z: this.player.z, y: 1.6, ry: this.player.yaw, rx: 0 }
     ];
   },
   updateShowcase(dt) {
@@ -1427,7 +1421,6 @@ export const Game1 = {
       this.player.x = MAP.spawn.x; this.player.z = MAP.spawn.z; this.player.yaw = MAP.spawn.yaw;
       const r = this.roomAt(this.player.x, this.player.z, 1);
       this.showRoomName(r ? r.name : 'ЗАЛ'); this.lastRoom = r ? r.id : '';
-      // скрытый таймер 1 мин + музыка «Начало»
       try { this.startMusicSrc = window.SoundsEngine?.play('start_theme', { type: 'music', volume: 0.9 }); } catch (e) {}
       this.timers.voland = C.VOLAND_DELAY;
     }
@@ -1450,7 +1443,7 @@ export const Game1 = {
       if (this.gb) this.gb.render(this.stats);
       this.updateRoomName(dt);
     } catch (e) { L('loop-err', 'ошибка цикла', ['loop()'], e, 'error'); }
-    // ★ ГЛАВНЫЙ ФИКС: рендер сцены каждый кадр ★
+    // ★ рендер сцены каждый кадр (runRenderLoop дёргает только колбэк) ★
     try { this.scene.render(); } catch (e) { L('render-err', 'scene.render', [], e, 'error'); }
   },
   syncCamera() {
@@ -1472,8 +1465,8 @@ export const Game1 = {
       if (p.flashlightOn) {
         this.flashCone.position.copyFrom(this.camera.position);
         this.flashCone.rotation.copyFrom(this.camera.rotation);
-        this.flashCone.rotate(this.B.Axis.X, Math.PI / 2, this.B.Space.LOCAL);
-        this.flashCone.translate(this.B.Axis.Z, 4.5, this.B.Space.LOCAL);
+        this.flashCone.rotate(BB.Axis.X, Math.PI / 2, BB.Space.LOCAL);
+        this.flashCone.translate(BB.Axis.Z, 4.5, BB.Space.LOCAL);
       }
     }
   },
@@ -1483,8 +1476,7 @@ export const Game1 = {
     this.player.health.update(dt);
     for (const [, d] of this.doors) {
       d.angle = lerp(d.angle, d.target, dt * 5);
-      d.mesh.rotation.y = d.horiz ? d.angle * 1.6 : 0;
-      d.mesh.rotation.z = d.horiz ? 0 : d.angle * 1.6;
+      if (d.horiz) d.mesh.rotation.y = d.angle * 1.6; else d.mesh.rotation.z = d.angle * 1.6;
     }
     for (const c of this.coins) {
       c.update(dt, this);
@@ -1500,7 +1492,6 @@ export const Game1 = {
     this.suckPull = lerp(this.suckPull, pulling ? clamp(this.player.pitch / 1.2, 0, 1) : 0, dt * 6);
     if (this.stuckEl) this.stuckEl.style.display = this.suckPull > 0.01 ? 'block' : 'none';
     if (this.stuckFill) this.stuckFill.style.width = (this.suckPull * 100) + '%';
-    // таймер Воланда
     if (!this.volandSpawned) {
       this.timers.voland -= dt;
       if (this.timers.voland <= 0) {
@@ -1579,7 +1570,6 @@ export const Game1 = {
     this.stopDanger();
     const ctrl = $('wm-controls'); if (ctrl) ctrl.classList.remove('on');
     if (this.hud) this.hud.style.opacity = '0';
-    // effects -70%, музыка проигрыша 100%
     try {
       const eng = window.SoundsEngine;
       if (eng) { eng.setMasterVolume('effects', (eng.volumes?.effects || 1) * 0.3); eng.setMasterVolume('music', 1.0); }
@@ -1638,11 +1628,5 @@ export const Game1 = {
     L('stop', 'игра остановлена', ['Game1.stop()']);
   }
 };
-function updateLoader(g, pct, status, bytes, total) {
-  const b = $('wm-ld-bar'), s = $('wm-ld-status'), by = $('wm-ld-bytes');
-  if (b) b.style.width = pct + '%';
-  if (s && status) s.textContent = status;
-  if (by) by.textContent = bytes ? (bytes).toLocaleString('ru') + ' / ' + (total).toLocaleString('ru') + ' байт' : '';
-}
 window.Game1 = Game1;
 export default Game1;

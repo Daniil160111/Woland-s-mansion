@@ -1,6 +1,5 @@
 {
   "sounds": {
-    "menu_loading":               { "url": "./Звуки/Меню/Загрузка.opus",            "size": 201901 },
     "menu_theme":                 { "url": "./Звуки/Меню/Меню.opus",                "size": 1234673 },
     "menu_settings_theme":        { "url": "./Звуки/Меню/Настройки.opus",           "size": 1006938 },
     "menu_game_settings_theme":   { "url": "./Звуки/Меню/Настройка игры.opus",      "size": 1278441 },
@@ -40,7 +39,7 @@
     "start_theme":                { "url": "./Звуки/Игра/Начало.opus",              "size": 1279263 },
     "danger":                     { "url": "./Звуки/Игра/Опасность.mp3",            "size": 199680 },
     "win_results":                { "url": "./Звуки/Игра/Победа результаты.opus",   "size": 627712 },
-    "win_theme":                  { "url": "./Звуки/: "url": "./Звуки/Игра/Победа.opus",              "size": 48190 },
+    "win_theme":                  { "url": "./Звуки/Игра/Победа.opus",              "size": 48190 },
     "mansion_show":               { "url": "./Звуки/Игра/Показ особняка.mp3",       "size": 491520 },
     "lose_results":               { "url": "./Звуки/Игра/Проигрыш результаты.opus", "size": 59126 },
     "lose_theme":                 { "url": "./Звуки/Игра/Проигрыш.mp3",             "size": 294912 },

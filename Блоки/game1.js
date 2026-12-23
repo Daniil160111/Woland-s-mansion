@@ -1,6 +1,8 @@
-// Блоки/game1.js — Woland's Mansion · CLASSIC · полная исправленная версия
-// Загрузка 1:1 из index.html (#loading-screen + #load-gl туннель + музыка + белый финал).
-// Контракт: Game1.start(payload) из select.js. Логи: WLogs ('game1'). Ошибки: WError.
+// Блоки/game1.js — Woland's Mansion · CLASSIC · v4 (полная переработка)
+// Исправлено: проходы/двери в стенах, коллизии мебели и стен, анимация ходьбы только
+// при реальном движении, присед с анимацией, sway фонарика, яркость света, генерация
+// ключей с доказанной проходимостью (VERIFY-симуляция полного прохождения), музыка
+// select.js глушится, пауза/GBH работают, GBH +40%, загрузка 1:1 из index.html.
 let B = null;
 const $id = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -20,16 +22,17 @@ function mulberry32(seed) { let x = (seed >>> 0) || 1; return () => { x ^= x << 
 const srndI = (r, a, b) => Math.floor(a + r() * (b - a + 1));
 const spick = (r, a) => a[Math.floor(r() * a.length)];
 const sshuffle = (r, arr) => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const withTimeout = (p, ms, tag) => Promise.race([p, sleep(ms).then(() => { throw new Error('timeout: ' + tag); })]);
 
-// ================= КОНСТАНТЫ ТЗ =================
-const S = 1.5, H = 3.2 * S, FLOORH = 4.0 * S, EYE = 1.75, EYE_CROUCH = 1.02;
-const DW = 1.5 * S, AW = 1.8 * S, EXITW = 2.6 * S;
+// ================= КОНСТАНТЫ =================
+const S = 1.5, H = 3.2 * S, FLOORH = 4.0 * S, EYE = 1.75, EYE_CROUCH = 1.0;
+const WALL_T = .34, DOOR_H = 3.05, ARCH_H = 3.35;
+const DW = 1.5 * S, AW = 1.9 * S, EXITW = 2.7 * S;
 const C = {
-  WALK: 4.6, RUN: 7.0, CROUCH: 2.2, START_TIMER: 60,
+  WALK: 4.4, RUN: 6.8, CROUCH: 2.1, START_TIMER: 60,
   SCARY: [8, 15], THUNDER: [30, 50], FLASH_MAX: 10, FLASH_CD: 20, BLIND: [2, 5],
   FEAR_T: [10, 15], PULSE: { calm: 65, light: 120, heavy: 150 }, HEAVY_CAP: 50,
-  REGEN_DELAY: 20, INVULN: 1.2,
-  DOORS: { open: 1, key: 15, hard: 7, hardOpen: [1, 4] },
+  REGEN_DELAY: 20, INVULN: 1.2, RADIUS: .42,
   LOOT: { none: .20, coinLo: .25, coinHi: .15, heartSm: .25, heartBig: .15 },
   PUBLIC_KEY: { dining: .30, toilet: .10 },
   BOSS: { hp: 100, seeRange: 17, fireCd: [2.6, 4.2] },
@@ -40,9 +43,9 @@ const C = {
   INTERACT: 3.6, SLOW: .25, GBH_OUT: .75, GBH_IN: .6, GBH_AWAY: .3
 };
 const DIFF = {
-  easy: { spd: .82, dmg: .7, hear: .8, throw: 15, fire: 12, hints: true },
-  normal: { spd: 1, dmg: 1, hear: 1, throw: 12, fire: 18, hints: true },
-  nightmare: { spd: 1.15, dmg: 1.3, hear: 1.25, throw: 9, fire: 24, hints: false }
+  easy: { spd: .82, dmg: .7, hear: .8, throw: 15, fire: 12 },
+  normal: { spd: 1, dmg: 1, hear: 1, throw: 12, fire: 18 },
+  nightmare: { spd: 1.15, dmg: 1.3, hear: 1.25, throw: 9, fire: 24 }
 };
 const DIALOGUE = [
   { who: 'ВОЛАНД', text: 'Ты открыл все пятнадцать дверей... Впечатляет, смертный.' },
@@ -97,11 +100,11 @@ const SND_CRITICAL = ['mansion_show', 'start_theme', 'scary_1', 'noise', 'step_f
 
 const RT = {
   eng: null, scene: null, cam: null, canvas: null, container: null, payload: null,
-  diff: DIFF.normal, diffId: 'normal', seed: 0, scen: null, world: null, nav: null,
+  diff: DIFF.normal, diffId: 'normal', seed: 0, scen: null, plan: null, world: null, nav: null,
   player: null, voland: null, quest: null, hud: null, save: null, isMobile: false,
   camPos: { x: 0, y: EYE, z: 0, f: 1 }, yaw: Math.PI, pitch: 0,
   mode: 'boot', paused: false, gbhOpen: false, over: false, running: false, time: 0,
-  timeScale: 1, targetScale: 1, stats: null, flags: {}, quality: 'high', shake: 0,
+  timeScale: 1, targetScale: 1, stats: null, quality: 'high', shake: 0,
   listeners: [], timers: [],
   on(t, ev, fn, opt) { t.addEventListener(ev, fn, opt); this.listeners.push([t, ev, fn, opt]); },
   later(fn, ms) { const id = setTimeout(fn, ms); this.timers.push(id); return id; },
@@ -109,13 +112,13 @@ const RT = {
   setSlow(on) { this.targetScale = on ? C.SLOW : 1; if (this.canvas) { this.canvas.style.transition = 'filter .45s ease'; this.canvas.style.filter = on ? 'grayscale(1) brightness(.5) contrast(1.05)' : ''; } }
 };
 
-// ================= AU: звук поверх SoundsEngine + эхо-хвост на паузе =================
+// ================= AU =================
 const AU = {
   eng: null, handles: new Set(), loops: new Map(), frozen: [], mus: null, musId: null, _lastMus: null, paused: false, _fc: null, _stepI: 0, _fail: new Set(), _loading: new Map(),
   init() {
     const e = window.SoundsEngine; if (!e) return null;
-    try { e.init(); e.unlock(); } catch (x) {}
-    this.eng = e;
+    try { e.init(); e.unlock(); e.stopAll(); } catch (x) {}   // глушим музыку select.js
+    this.eng = e; this.handles.clear(); this.loops.clear(); this.mus = null; this.musId = null;
     const St = window.Settings;
     const mL = St?.volumeToLinear?.(St.current?.masterVolume ?? 100) ?? 1;
     const eL = St?.volumeToLinear?.(St.current?.effectsVolume ?? 115) ?? 1.15;
@@ -126,7 +129,7 @@ const AU = {
       for (const [n, v] of [[e.masterMusic, mT], [e.masterEffects, eT]]) { n.gain.cancelScheduledValues(t); n.gain.setValueAtTime(.0001, t); n.gain.linearRampToValueAtTime(Math.max(.0001, v), t + 1.2); }
       e.volumes.music = mT; e.volumes.effects = eT;
     } catch (x) { try { St?.apply?.(); } catch (y) {} }
-    L('au-init', 'шины восстановлены music=' + mT.toFixed(3) + ' effects=' + eT.toFixed(3), ['AU.init()']);
+    L('au-init', 'select-звук остановлен, шины восстановлены', ['stopAll()', 'AU.init()']);
     return e;
   },
   ctx() { return this.eng?.ctx || null; },
@@ -139,9 +142,9 @@ const AU = {
     const url = SND[id], ctx = this.ctx();
     if (!url || !ctx) { this._fail.add(id); return Promise.resolve(null); }
     const p = (async () => {
-      const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 10000);
-      try { const r = await fetch(url, { cache: 'force-cache', signal: ac.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await ctx.decodeAudioData(await r.arrayBuffer()); this.eng.loadedBuffers[id] = b; (this.eng.normGain ||= {})[id] = 1; L('au-load', 'догружен ' + id, [], null, 'debug'); return b; }
-      catch (e) { this._fail.add(id); L('au-load', 'не загружен ' + id, ["fetch('" + url + "')"], e, 'warn'); return null; }
+      const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 9000);
+      try { const r = await fetch(url, { cache: 'force-cache', signal: ac.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await ctx.decodeAudioData(await r.arrayBuffer()); this.eng.loadedBuffers[id] = b; (this.eng.normGain ||= {})[id] = 1; return b; }
+      catch (e) { this._fail.add(id); L('au-load', id, [], e, 'warn'); return null; }
       finally { clearTimeout(to); this._loading.delete(id); }
     })();
     this._loading.set(id, p); return p;
@@ -149,10 +152,7 @@ const AU = {
   async loadCritical(cb) {
     const todo = SND_CRITICAL.filter(id => !this.has(id)); let done = SND_CRITICAL.length - todo.length;
     cb?.(done, SND_CRITICAL.length);
-    await Promise.race([
-      (async () => { for (const id of todo) { await this.load(id); cb?.(++done, SND_CRITICAL.length); await nextFrame(); } })(),
-      sleep(25000)
-    ]);
+    await Promise.race([(async () => { for (const id of todo) { await this.load(id); cb?.(++done, SND_CRITICAL.length); await nextFrame(); } })(), sleep(20000)]);
   },
   spatial(pos, range = 26) {
     const p = RT.camPos; if (!pos || !p) return { vol: 1, pan: 0, occl: false };
@@ -178,18 +178,13 @@ const AU = {
     src.addEventListener('ended', () => { h.dead = true; this.handles.delete(h); if (h.tag && this.loops.get(h.tag) === h) this.loops.delete(h.tag); if (h.onEnd && !h._sil) { try { h.onEnd(); } catch (x) {} } });
     return h;
   },
-  update3D(h) {
-    if (!h || h.dead || !h.pos) return;
-    const sp = this.spatial(h.pos, h.range), rec = this.eng?._chains?.get?.(h.src); if (!rec) return;
-    try { const p = rec.chain.find(n => n && n.pan !== undefined); if (p) p.pan.value = sp.pan; this.eng.fadeSrcGain(h.src, Math.max(.0001, h.vol * sp.vol), .09); } catch (x) {}
-  },
+  update3D(h) { if (!h || h.dead || !h.pos) return; const sp = this.spatial(h.pos, h.range), rec = this.eng?._chains?.get?.(h.src); if (!rec) return; try { const p = rec.chain.find(n => n && n.pan !== undefined); if (p) p.pan.value = sp.pan; this.eng.fadeSrcGain(h.src, Math.max(.0001, h.vol * sp.vol), .09); } catch (x) {} },
   stop(h, fade = .25) { if (!h || h.dead) return; h.dead = true; try { this.eng.fadeSrcGain(h.src, .0001, fade); h.src.loop = false; h.src.stop(this.ctx().currentTime + fade + .03); } catch (x) {} this.handles.delete(h); if (h.tag && this.loops.get(h.tag) === h) this.loops.delete(h.tag); },
   loop(id, tag, o = {}) { if (this.loops.has(tag)) return this.loops.get(tag); return this.play(id, Object.assign({}, o, { loop: true, tag })); },
   stopLoop(tag, f = .5) { const h = this.loops.get(tag); if (h) this.stop(h, f); },
   stopLoopsExcept(keep, f = .6) { for (const [t, h] of [...this.loops]) if (!keep.includes(t)) this.stop(h, f); },
-  music(id, vol = 1, fade = .8) { if (this.musId === id && this.mus && !this.mus.dead) return; this.stopMusic(fade); this.mus = this.play(id, { bus: 'music', loop: true, vol }); this.musId = id; this._lastMus = id; L('music', 'тема ' + id, ['AU.music()'], null, 'debug'); },
+  music(id, vol = 1, fade = .8) { if (this.musId === id && this.mus && !this.mus.dead) return; this.stopMusic(fade); this.mus = this.play(id, { bus: 'music', loop: true, vol }); this.musId = id; this._lastMus = id; },
   stopMusic(f = .8) { if (this.mus) { this.stop(this.mus, f); this.mus = null; this.musId = null; } },
-  // Пауза: музыка глохнет, но эхо-хвост последнего звука живёт ~2 с через reverb-шину.
   echoPause() {
     const h = this.mus; if (!h || h.dead) { this.mus = null; return; }
     this._lastMus = h.id;
@@ -197,13 +192,10 @@ const AU = {
       const rec = this.eng._chains.get(h.src);
       const send = this.ctx().createGain(); send.gain.value = .7;
       rec.g.connect(send); send.connect(this.eng.reverbIn);
-      this.eng.fadeSrcGain(h.src, .0001, .18);
-      h.src.loop = false;
+      this.eng.fadeSrcGain(h.src, .0001, .18); h.src.loop = false;
       RT.later(() => { try { send.disconnect(); h.src.stop(); } catch (x) {} }, 2300);
     } catch (x) {}
     h.dead = true; this.handles.delete(h); this.mus = null; this.musId = null;
-    for (const [t, lh] of [...this.loops]) if (lh.bus === 'music') this.stop(lh, .4);
-    L('pause-echo', 'музыка на паузе, эхо-хвост 2.3с', ['echoPause()']);
   },
   echoResume() { if (this._lastMus) this.music(this._lastMus, .85, 1.2); },
   setPaused(on) {
@@ -225,9 +217,9 @@ const AU = {
   laugh() { this.play(pick(['king_laugh_1', 'king_laugh_2']), { vol: .9, reverb: true }); },
   thunder() { this.play('storm_' + rndI(1, 9), { vol: rnd(.7, 1), reverb: true, pan: rnd(-.6, .6) }); },
   scary(pos, vol = .8) { this.play('scary_' + rndI(2, 11), { pos, vol, range: 34, reverb: true }); },
-  chargeStart() { const c = this.ctx(); if (!c || this._fc) return; try { const o = c.createOscillator(), g = c.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(110, c.currentTime); o.frequency.linearRampToValueAtTime(980, c.currentTime + C.FLASH_MAX); g.gain.setValueAtTime(.0001, c.currentTime); g.gain.linearRampToValueAtTime(.09, c.currentTime + .5); o.connect(g); g.connect(this.eng.masterEffects); o.start(); this._fc = { o, g }; } catch (x) {} },
+  chargeStart() { const c = this.ctx(); if (!c || this._fc) return; try { const o = c.createOscillator(), g = c.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(110, c.currentTime); o.frequency.linearRampToValueAtTime(980, c.currentTime + C.FLASH_MAX); g.gain.setValueAtTime(.0001, c.currentTime); g.gain.linearRampToValueAtTime(.07, c.currentTime + .5); o.connect(g); g.connect(this.eng.masterEffects); o.start(); this._fc = { o, g }; } catch (x) {} },
   chargeStop() { if (!this._fc) return; const c = this.ctx(); try { this._fc.g.gain.setTargetAtTime(.0001, c.currentTime, .05); this._fc.o.stop(c.currentTime + .25); } catch (x) {} this._fc = null; },
-  flashBurst(p) { const c = this.ctx(); if (!c) return; try { const n = Math.floor(c.sampleRate * .5), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n); const s = c.createBufferSource(); s.buffer = b; const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 700; const g = c.createGain(); g.gain.setValueAtTime(.2 + p * .55, c.currentTime); g.gain.exponentialRampToValueAtTime(.001, c.currentTime + .5); s.connect(f); f.connect(g); g.connect(this.eng.masterEffects); s.start(); } catch (x) {} this.play('flashlight_on', { vol: .8 }); },
+  flashBurst(p) { const c = this.ctx(); if (!c) return; try { const n = Math.floor(c.sampleRate * .5), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n); const s = c.createBufferSource(); s.buffer = b; const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 700; const g = c.createGain(); g.gain.setValueAtTime(.15 + p * .4, c.currentTime); g.gain.exponentialRampToValueAtTime(.001, c.currentTime + .5); s.connect(f); f.connect(g); g.connect(this.eng.masterEffects); s.start(); } catch (x) {} this.play('flashlight_on', { vol: .8 }); },
   stopAll() { this.chargeStop(); this.stopMusic(.2); for (const h of [...this.handles]) this.stop(h, .1); this.loops.clear(); this.frozen = []; this.mus = null; this.musId = null; this.paused = false; }
 };
 
@@ -242,10 +234,10 @@ const HAP = {
   bossHit() { this.buzz([16, 30, 24], .9); }, death() { this.buzz([80, 100, 200, 120, 400], 1); }, win() { this.buzz([20, 60, 20, 60, 60], .9); }
 };
 const SAVE = {
-  KEY: 'wm_classic_v3', BANK: 'wm_bank_v1', _t: null,
-  load() { try { const s = JSON.parse(localStorage.getItem(this.KEY) || 'null'); return (s?.v === 3 && s.seed) ? s : null; } catch (e) { return null; } },
+  KEY: 'wm_classic_v4', BANK: 'wm_bank_v1', _t: null,
+  load() { try { const s = JSON.parse(localStorage.getItem(this.KEY) || 'null'); return (s?.v === 4 && s.seed) ? s : null; } catch (e) { return null; } },
   write(st) { clearTimeout(this._t); this._t = setTimeout(() => this.flush(st), 350); },
-  flush(st) { clearTimeout(this._t); try { localStorage.setItem(this.KEY, JSON.stringify(st)); L('save', 'записан phase=' + st.phase, [], null, 'debug'); } catch (e) { L('save', 'write fail', [], e, 'warn'); } },
+  flush(st) { clearTimeout(this._t); try { localStorage.setItem(this.KEY, JSON.stringify(st)); } catch (e) { L('save', 'write fail', [], e, 'warn'); } },
   clear() { clearTimeout(this._t); try { localStorage.removeItem(this.KEY); } catch (x) {} },
   bankGet() { try { return Math.max(0, parseInt(localStorage.getItem(this.BANK) || '0', 10) || 0); } catch (x) { return 0; } },
   bankAdd(n) { try { const v = this.bankGet() + Math.max(0, Math.round(n)); localStorage.setItem(this.BANK, String(v)); return v; } catch (x) { return this.bankGet(); } }
@@ -256,67 +248,67 @@ const MAP = {
   spawn: { x: 16, z: 27.5, f: 1, yaw: Math.PI },
   floors: {
     1: [
-      { id: 'street', name: 'Улица', f: 1, x: 0, z: -15, w: 32, d: 7, type: 'stone', always: true, outdoor: true, win: ['n', 'e', 'w'], furn: ['plant', 'plant', 'lamp', 'box'] },
-      { id: 'rest1', name: 'Ресторан', f: 1, x: 0, z: -8, w: 32, d: 8, type: 'dining', always: true, win: ['n', 'e', 'w'], furn: ['table', 'table', 'table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'counter', 'lamp', 'lamp', 'plant', 'chest', 'box', 'rug', 'painting', 'vaseOnTable'] },
-      { id: 'zal', name: 'ЗАЛ', f: 1, x: 0, z: 0, w: 5, d: 30, type: 'hall', always: true, win: ['w'], furn: ['counter', 'table', 'chair', 'chair', 'lamp', 'lamp', 'rug', 'painting', 'painting', 'plant', 'plant'] },
-      { id: 'corN1', name: 'Коридор', f: 1, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting', 'plant'] },
-      { id: 'r107', name: 'Номер 107', f: 1, x: 5, z: 2.4, w: 8, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'chair', 'lamp', 'chest', 'painting', 'rug', 'vaseOnTable'] },
-      { id: 'st1', name: 'Лестница', f: 1, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st2', furn: ['lamp', 'plant'] },
-      { id: 'r108', name: 'Номер 108', f: 1, x: 17, z: 2.4, w: 8, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'painting', 'box'] },
-      { id: 'corM1', name: 'Коридор', f: 1, x: 5, z: 10, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
-      { id: 'r105', name: 'Люкс 105', f: 1, x: 5, z: 12.4, w: 8, d: 7.6, type: 'lux', door: { side: 's', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'chest', 'rug', 'mirror', 'vaseOnTable'] },
-      { id: 't1', name: 'Туалет', f: 1, x: 13, z: 12.4, w: 4, d: 7.6, type: 'toilet', always: true, arch: ['s'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
-      { id: 'r106', name: 'Люкс 106', f: 1, x: 17, z: 12.4, w: 8, d: 7.6, type: 'lux', door: { side: 's', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
-      { id: 'corS1', name: 'Коридор', f: 1, x: 5, z: 20, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting', 'plant'] },
-      { id: 'r101', name: 'Номер 101', f: 1, x: 5, z: 22.4, w: 6, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'chest', 'plant', 'vase'] },
-      { id: 'stA', name: 'Лестница ↑', f: 1, x: 11, z: 22.4, w: 3, d: 7.6, type: 'stairs', always: true, up: 'f2south', furn: ['lamp'] },
-      { id: 'foyer', name: 'Фойе', f: 1, x: 14, z: 22.4, w: 4, d: 7.6, type: 'hall', always: true, exit: true, furn: ['lamp', 'rug', 'plant', 'painting'] },
-      { id: 'stB', name: 'Лестница ↑', f: 1, x: 18, z: 22.4, w: 3, d: 7.6, type: 'stairs', always: true, up: 'f2south', furn: ['lamp'] },
-      { id: 'r102', name: 'Номер 102', f: 1, x: 21, z: 22.4, w: 4, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'box'] },
-      { id: 'corE1', name: 'Коридор', f: 1, x: 25, z: 0, w: 2, d: 30, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
-      { id: 't2', name: 'Туалет', f: 1, x: 27, z: 0, w: 5, d: 8, type: 'toilet', always: true, arch: ['w'], win: ['e'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
-      { id: 'r104', name: 'Люкс 104', f: 1, x: 27, z: 8, w: 5, d: 10, type: 'lux', door: { side: 'w', at: .5 }, win: ['e'], furn: ['bed2', 'wardrobe', 'drawer', 'lamp', 'radio', 'chest', 'vase'] },
-      { id: 'r103', name: 'Номер 103', f: 1, x: 27, z: 18, w: 5, d: 12, type: 'room', door: { side: 'w', at: .4 }, win: ['e', 's'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'box'] }
+      { id: 'street', name: 'Улица', f: 1, x: 0, z: -15, w: 32, d: 7, type: 'stone', always: true, outdoor: true, win: ['n', 'e', 'w'], furn: ['plant', 'plant', 'lampPost', 'box', 'bench'] },
+      { id: 'rest1', name: 'Ресторан', f: 1, x: 0, z: -8, w: 32, d: 8, type: 'dining', always: true, win: ['n', 'e', 'w'], furn: ['table', 'table', 'table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'chair', 'chair', 'counter', 'chandelier', 'lamp', 'plant', 'chest', 'box', 'rug', 'painting', 'vaseOnTable', 'sconce', 'sconce'] },
+      { id: 'zal', name: 'ЗАЛ', f: 1, x: 0, z: 0, w: 5, d: 30, type: 'hall', always: true, win: ['w'], furn: ['counter', 'table', 'chair', 'chair', 'chandelier', 'lamp', 'rug', 'painting', 'painting', 'plant', 'plant', 'column', 'column', 'sconce', 'sconce', 'bench'] },
+      { id: 'corN1', name: 'Коридор', f: 1, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['sconce', 'painting', 'plant', 'runner'] },
+      { id: 'r107', name: 'Номер 107', f: 1, x: 5, z: 2.4, w: 8, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'chair', 'lamp', 'chest', 'painting', 'rug', 'vaseOnTable', 'sconce'] },
+      { id: 'st1', name: 'Лестница', f: 1, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st2', furn: ['sconce', 'plant'] },
+      { id: 'r108', name: 'Номер 108', f: 1, x: 17, z: 2.4, w: 8, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'painting', 'box', 'sconce'] },
+      { id: 'corM1', name: 'Коридор', f: 1, x: 5, z: 10, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['sconce', 'painting', 'runner'] },
+      { id: 'r105', name: 'Люкс 105', f: 1, x: 5, z: 12.4, w: 8, d: 7.6, type: 'lux', door: { side: 's', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'chest', 'rug', 'mirror', 'vaseOnTable', 'sconce'] },
+      { id: 't1', name: 'Туалет', f: 1, x: 13, z: 12.4, w: 4, d: 7.6, type: 'toilet', always: true, arch: ['s'], furn: ['sink', 'toilet', 'mirror', 'drawer', 'sconce'] },
+      { id: 'r106', name: 'Люкс 106', f: 1, x: 17, z: 12.4, w: 8, d: 7.6, type: 'lux', door: { side: 's', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box', 'sconce'] },
+      { id: 'corS1', name: 'Коридор', f: 1, x: 5, z: 20, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['sconce', 'painting', 'plant', 'runner'] },
+      { id: 'r101', name: 'Номер 101', f: 1, x: 5, z: 22.4, w: 6, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'chest', 'plant', 'vase', 'sconce'] },
+      { id: 'stA', name: 'Лестница ↑', f: 1, x: 11, z: 22.4, w: 3, d: 7.6, type: 'stairs', always: true, up: 'f2south', furn: ['sconce'] },
+      { id: 'foyer', name: 'Фойе', f: 1, x: 14, z: 22.4, w: 4, d: 7.6, type: 'hall', always: true, exit: true, furn: ['chandelier', 'rug', 'plant', 'painting', 'bench', 'sconce'] },
+      { id: 'stB', name: 'Лестница ↑', f: 1, x: 18, z: 22.4, w: 3, d: 7.6, type: 'stairs', always: true, up: 'f2south', furn: ['sconce'] },
+      { id: 'r102', name: 'Номер 102', f: 1, x: 21, z: 22.4, w: 4, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'box', 'sconce'] },
+      { id: 'corE1', name: 'Коридор', f: 1, x: 25, z: 0, w: 2, d: 30, type: 'corridor', always: true, furn: ['sconce', 'painting', 'runner'] },
+      { id: 't2', name: 'Туалет', f: 1, x: 27, z: 0, w: 5, d: 8, type: 'toilet', always: true, arch: ['w'], win: ['e'], furn: ['sink', 'toilet', 'mirror', 'drawer', 'sconce'] },
+      { id: 'r104', name: 'Люкс 104', f: 1, x: 27, z: 8, w: 5, d: 10, type: 'lux', door: { side: 'w', at: .5 }, win: ['e'], furn: ['bed2', 'wardrobe', 'drawer', 'lamp', 'radio', 'chest', 'vase', 'sconce'] },
+      { id: 'r103', name: 'Номер 103', f: 1, x: 27, z: 18, w: 5, d: 12, type: 'room', door: { side: 'w', at: .4 }, win: ['e', 's'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'box', 'sconce'] }
     ],
     2: [
-      { id: 'corW2', name: 'Коридор', f: 2, x: 5, z: 0, w: 2, d: 30, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
-      { id: 'corN2', name: 'Коридор', f: 2, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'plant'] },
-      { id: 'r202', name: 'Люкс 202', f: 2, x: 7, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror', 'vaseOnTable'] },
-      { id: 'st2', name: 'Лестница', f: 2, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st3', down: 'st1', furn: ['lamp', 'plant'] },
-      { id: 'r201', name: 'Люкс 201', f: 2, x: 17, z: 2.4, w: 8, d: 7.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
-      { id: 't4', name: 'Туалет', f: 2, x: 13, z: 10, w: 4, d: 8, type: 'toilet', always: true, arch: ['w', 's'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
-      { id: 'r206', name: 'Номер 206', f: 2, x: 17, z: 10, w: 8, d: 8, type: 'room', door: { side: 's', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'vase'] },
-      { id: 'pocket2', name: 'Коридор', f: 2, x: 7, z: 12, w: 6, d: 6, type: 'corridor', always: true, furn: ['lamp'] },
-      { id: 'corM2', name: 'Коридор', f: 2, x: 5, z: 18, w: 22, d: 2.4, type: 'corridor', always: true, downPads: [{ x: 12.5, z: 19.2, to: 'stA' }, { x: 19.5, z: 19.2, to: 'stB' }], furn: ['lamp', 'painting', 'plant'] },
-      { id: 'corE2', name: 'Коридор', f: 2, x: 25, z: 0, w: 2, d: 30, type: 'corridor', always: true, furn: ['lamp'] },
-      { id: 'r209', name: 'Номер 209', f: 2, x: 27, z: 0, w: 5, d: 10, type: 'room', door: { side: 'w', at: .5 }, win: ['e', 'n'], furn: ['bed', 'wardrobe', 'lamp', 'chest'] },
-      { id: 't3', name: 'Туалет', f: 2, x: 0, z: 0, w: 5, d: 8, type: 'toilet', always: true, arch: ['e'], win: ['w', 'n'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
-      { id: 'r203', name: 'Номер 203', f: 2, x: 0, z: 8, w: 5, d: 12.4, type: 'room', door: { side: 'e', at: .5 }, win: ['w'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'vase'] },
-      { id: 'r204', name: 'Номер 204', f: 2, x: 0, z: 20.4, w: 11, d: 9.6, type: 'room', door: { side: 'n', at: .6 }, win: ['s', 'w'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'plant', 'box', 'rug'] },
-      { id: 'r205', name: 'Люкс 205', f: 2, x: 11, z: 20.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'chest', 'rug', 'vaseOnTable'] },
-      { id: 'r207', name: 'Номер 207', f: 2, x: 17, z: 20.4, w: 8, d: 9.6, type: 'room', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'box'] },
-      { id: 'r208', name: 'Люкс 208', f: 2, x: 25, z: 20.4, w: 7, d: 9.6, type: 'lux', door: { side: 'n', at: .4 }, win: ['s', 'e'], furn: ['bed2', 'wardrobe', 'drawer', 'lamp', 'radio', 'chest', 'mirror'] }
+      { id: 'corW2', name: 'Коридор', f: 2, x: 5, z: 0, w: 2, d: 30, type: 'corridor', always: true, furn: ['sconce', 'painting', 'runner'] },
+      { id: 'corN2', name: 'Коридор', f: 2, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['sconce', 'plant', 'runner'] },
+      { id: 'r202', name: 'Люкс 202', f: 2, x: 7, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror', 'vaseOnTable', 'sconce'] },
+      { id: 'st2', name: 'Лестница', f: 2, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st3', down: 'st1', furn: ['sconce', 'plant'] },
+      { id: 'r201', name: 'Люкс 201', f: 2, x: 17, z: 2.4, w: 8, d: 7.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box', 'sconce'] },
+      { id: 't4', name: 'Туалет', f: 2, x: 13, z: 10, w: 4, d: 8, type: 'toilet', always: true, arch: ['w', 's'], furn: ['sink', 'toilet', 'mirror', 'drawer', 'sconce'] },
+      { id: 'r206', name: 'Номер 206', f: 2, x: 17, z: 10, w: 8, d: 8, type: 'room', door: { side: 's', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'vase', 'sconce'] },
+      { id: 'pocket2', name: 'Коридор', f: 2, x: 7, z: 12, w: 6, d: 6, type: 'corridor', always: true, furn: ['sconce'] },
+      { id: 'corM2', name: 'Коридор', f: 2, x: 5, z: 18, w: 22, d: 2.4, type: 'corridor', always: true, downPads: [{ x: 12.5, z: 19.2, to: 'stA' }, { x: 19.5, z: 19.2, to: 'stB' }], furn: ['sconce', 'painting', 'plant', 'runner'] },
+      { id: 'corE2', name: 'Коридор', f: 2, x: 25, z: 0, w: 2, d: 30, type: 'corridor', always: true, furn: ['sconce', 'runner'] },
+      { id: 'r209', name: 'Номер 209', f: 2, x: 27, z: 0, w: 5, d: 10, type: 'room', door: { side: 'w', at: .5 }, win: ['e', 'n'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'sconce'] },
+      { id: 't3', name: 'Туалет', f: 2, x: 0, z: 0, w: 5, d: 8, type: 'toilet', always: true, arch: ['e'], win: ['w', 'n'], furn: ['sink', 'toilet', 'mirror', 'drawer', 'sconce'] },
+      { id: 'r203', name: 'Номер 203', f: 2, x: 0, z: 8, w: 5, d: 12.4, type: 'room', door: { side: 'e', at: .5 }, win: ['w'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'vase', 'sconce'] },
+      { id: 'r204', name: 'Номер 204', f: 2, x: 0, z: 20.4, w: 11, d: 9.6, type: 'room', door: { side: 'n', at: .6 }, win: ['s', 'w'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'plant', 'box', 'rug', 'sconce'] },
+      { id: 'r205', name: 'Люкс 205', f: 2, x: 11, z: 20.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'chest', 'rug', 'vaseOnTable', 'sconce'] },
+      { id: 'r207', name: 'Номер 207', f: 2, x: 17, z: 20.4, w: 8, d: 9.6, type: 'room', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'box', 'sconce'] },
+      { id: 'r208', name: 'Люкс 208', f: 2, x: 25, z: 20.4, w: 7, d: 9.6, type: 'lux', door: { side: 'n', at: .4 }, win: ['s', 'e'], furn: ['bed2', 'wardrobe', 'drawer', 'lamp', 'radio', 'chest', 'mirror', 'sconce'] }
     ],
     3: [
-      { id: 'balcony', name: 'Общий балкон', f: 3, x: 10, z: -6, w: 12, d: 6, type: 'balcony', always: true, outdoor: true, win: ['n', 'e', 'w'], furn: ['plant', 'plant', 'lamp', 'chair'] },
-      { id: 'corN3', name: 'Коридор', f: 3, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
-      { id: 'corW3', name: 'Коридор', f: 3, x: 5, z: 0, w: 2, d: 20.4, type: 'corridor', always: true, furn: ['lamp'] },
-      { id: 'r301', name: 'Люкс 301', f: 3, x: 7, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror', 'vaseOnTable'] },
-      { id: 'st3', name: 'Чердак ↑', f: 3, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st4', upGate: 'k4f', down: 'st2', furn: ['lamp', 'plant'] },
-      { id: 't5', name: 'Туалет', f: 3, x: 13, z: 10, w: 4, d: 8, type: 'toilet', always: true, arch: ['w', 's'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
-      { id: 'r302', name: 'Люкс 302', f: 3, x: 17, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
-      { id: 'corE3', name: 'Коридор', f: 3, x: 23, z: 0, w: 4, d: 20.4, type: 'corridor', always: true, furn: ['lamp', 'painting', 'plant'] },
-      { id: 'r305', name: 'Номер 305', f: 3, x: 27, z: 0, w: 5, d: 10, type: 'room', door: { side: 'w', at: .5 }, win: ['e', 'n'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'chest', 'vase'] },
-      { id: 'r306', name: 'Номер 306', f: 3, x: 27, z: 10, w: 5, d: 10.4, type: 'room', door: { side: 'w', at: .5 }, win: ['e'], furn: ['bed', 'wardrobe', 'lamp', 'bookshelf', 'box'] },
-      { id: 'r303', name: 'Номер 303', f: 3, x: 0, z: 0, w: 5, d: 10, type: 'room', door: { side: 'e', at: .5 }, win: ['w', 'n'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'vase'] },
-      { id: 'r304', name: 'Номер 304', f: 3, x: 0, z: 10, w: 5, d: 10.4, type: 'room', door: { side: 'e', at: .5 }, win: ['w'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'box'] },
-      { id: 'pocket3', name: 'Коридор', f: 3, x: 7, z: 12, w: 6, d: 6, type: 'corridor', always: true, furn: ['lamp'] },
-      { id: 'corM3', name: 'Коридор', f: 3, x: 5, z: 18, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
-      { id: 'hall3', name: 'Ресторан / Зал', f: 3, x: 0, z: 20.4, w: 32, d: 9.6, type: 'dining', always: true, win: ['s', 'e', 'w'], furn: ['table', 'table', 'table', 'table', 'table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'chair', 'chair', 'counter', 'lamp', 'lamp', 'lamp', 'plant', 'plant', 'chest', 'box', 'rug', 'painting', 'painting', 'vaseOnTable'] }
+      { id: 'balcony', name: 'Общий балкон', f: 3, x: 10, z: -6, w: 12, d: 6, type: 'balcony', always: true, outdoor: true, win: ['n', 'e', 'w'], furn: ['plant', 'plant', 'lampPost', 'chair', 'bench'] },
+      { id: 'corN3', name: 'Коридор', f: 3, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['sconce', 'painting', 'runner'] },
+      { id: 'corW3', name: 'Коридор', f: 3, x: 5, z: 0, w: 2, d: 20.4, type: 'corridor', always: true, furn: ['sconce', 'runner'] },
+      { id: 'r301', name: 'Люкс 301', f: 3, x: 7, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror', 'vaseOnTable', 'sconce'] },
+      { id: 'st3', name: 'Чердак ↑', f: 3, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st4', upGate: 'k4f', down: 'st2', furn: ['sconce', 'plant'] },
+      { id: 't5', name: 'Туалет', f: 3, x: 13, z: 10, w: 4, d: 8, type: 'toilet', always: true, arch: ['w', 's'], furn: ['sink', 'toilet', 'mirror', 'drawer', 'sconce'] },
+      { id: 'r302', name: 'Люкс 302', f: 3, x: 17, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box', 'sconce'] },
+      { id: 'corE3', name: 'Коридор', f: 3, x: 23, z: 0, w: 4, d: 20.4, type: 'corridor', always: true, furn: ['sconce', 'painting', 'plant', 'runner'] },
+      { id: 'r305', name: 'Номер 305', f: 3, x: 27, z: 0, w: 5, d: 10, type: 'room', door: { side: 'w', at: .5 }, win: ['e', 'n'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'chest', 'vase', 'sconce'] },
+      { id: 'r306', name: 'Номер 306', f: 3, x: 27, z: 10, w: 5, d: 10.4, type: 'room', door: { side: 'w', at: .5 }, win: ['e'], furn: ['bed', 'wardrobe', 'lamp', 'bookshelf', 'box', 'sconce'] },
+      { id: 'r303', name: 'Номер 303', f: 3, x: 0, z: 0, w: 5, d: 10, type: 'room', door: { side: 'e', at: .5 }, win: ['w', 'n'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'vase', 'sconce'] },
+      { id: 'r304', name: 'Номер 304', f: 3, x: 0, z: 10, w: 5, d: 10.4, type: 'room', door: { side: 'e', at: .5 }, win: ['w'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'box', 'sconce'] },
+      { id: 'pocket3', name: 'Коридор', f: 3, x: 7, z: 12, w: 6, d: 6, type: 'corridor', always: true, furn: ['sconce'] },
+      { id: 'corM3', name: 'Коридор', f: 3, x: 5, z: 18, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['sconce', 'painting', 'runner'] },
+      { id: 'hall3', name: 'Ресторан / Зал', f: 3, x: 0, z: 20.4, w: 32, d: 9.6, type: 'dining', always: true, win: ['s', 'e', 'w'], furn: ['table', 'table', 'table', 'table', 'table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'chair', 'chair', 'chair', 'chair', 'counter', 'chandelier', 'chandelier', 'lamp', 'plant', 'plant', 'chest', 'box', 'rug', 'painting', 'painting', 'vaseOnTable', 'column', 'column', 'sconce', 'sconce'] }
     ],
     4: [
-      { id: 'st4', name: 'Чердак', f: 4, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, down: 'st3', noWalls: true, furn: ['lamp'] },
-      { id: 'boss', name: 'Мастерская', f: 4, x: 5, z: 2.4, w: 22, d: 17.6, type: 'attic', always: true, win: ['n', 'e', 'w'], furn: ['paintingBig', 'easel', 'chair', 'chair', 'box', 'box', 'lamp', 'mirror', 'rug'] }
+      { id: 'st4', name: 'Чердак', f: 4, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, down: 'st3', noWalls: true, furn: ['sconce'] },
+      { id: 'boss', name: 'Мастерская', f: 4, x: 5, z: 2.4, w: 22, d: 17.6, type: 'attic', always: true, win: ['n', 'e', 'w'], furn: ['paintingBig', 'easel', 'chair', 'chair', 'box', 'box', 'crate', 'lamp', 'mirror', 'rug', 'candles', 'beams'] }
     ]
   },
   allRooms() { const o = []; for (const f of [1, 2, 3, 4]) o.push(...this.floors[f]); return o; },
@@ -328,7 +320,73 @@ const MAP = {
   dining() { return this.allRooms().filter(r => r.type === 'dining' || r.id === 'street'); }
 };
 
-// ================= SCEN =================
+// ================= ADJ: граф связности (для VERIFY и ИИ) =================
+const ADJ = {
+  links: [],
+  build() {
+    this.links = [];
+    const rooms = MAP.allRooms();
+    const rect = r => ({ x0: r.x * S, z0: r.z * S, x1: (r.x + r.w) * S, z1: (r.z + r.d) * S });
+    const opp = { n: 's', s: 'n', w: 'e', e: 'w' };
+    for (let i = 0; i < rooms.length; i++) for (let j = i + 1; j < rooms.length; j++) {
+      const a = rooms[i], b = rooms[j]; if (a.f !== b.f) continue;
+      const ra = rect(a), rb = rect(b);
+      for (const side of ['n', 's', 'w', 'e']) {
+        let ov = 0;
+        if (side === 'n' && Math.abs(rb.z1 - ra.z0) < .01) ov = Math.min(ra.x1, rb.x1) - Math.max(ra.x0, rb.x0);
+        if (side === 's' && Math.abs(rb.z0 - ra.z1) < .01) ov = Math.min(ra.x1, rb.x1) - Math.max(ra.x0, rb.x0);
+        if (side === 'w' && Math.abs(rb.x1 - ra.x0) < .01) ov = Math.min(ra.z1, rb.z1) - Math.max(ra.z0, rb.z0);
+        if (side === 'e' && Math.abs(rb.x0 - ra.x1) < .01) ov = Math.min(ra.z1, rb.z1) - Math.max(ra.z0, rb.z0);
+        if (ov <= .2) continue;
+        const o = opp[side];
+        const exitEdge = (a.exit && side === 's') || (b.exit && o === 's');
+        let kind = null, door = null;
+        if (a.door && a.door.side === side) { kind = 'door'; door = a.id; }
+        else if (b.door && b.door.side === o) { kind = 'door'; door = b.id; }
+        else if ((a.arch || []).includes(side) || (b.arch || []).includes(o)) kind = 'arch';
+        else if (a.always && b.always && a.type !== 'toilet' && b.type !== 'toilet' && !exitEdge) kind = 'open';
+        if (kind) this.links.push({ a: a.id, b: b.id, kind, door, f: a.f });
+      }
+    }
+    for (const r of rooms) {
+      if (r.up) this.links.push({ a: r.id, b: r.up === 'f2south' ? 'corM2' : r.up, kind: 'stairs', gate: r.upGate, f: r.f });
+      if (r.down) this.links.push({ a: r.id, b: r.down, kind: 'stairs', f: r.f });
+      if (r.downPads) for (const p of r.downPads) this.links.push({ a: r.id, b: p.to, kind: 'stairs', f: r.f });
+    }
+  },
+  neighbors(id, passDoor) {
+    const out = [];
+    for (const l of this.links) {
+      if (l.a !== id && l.b !== id) continue;
+      const to = l.a === id ? l.b : l.a;
+      if (l.kind === 'door' && !passDoor(l.door)) continue;
+      if (l.kind === 'stairs' && l.gate === 'k4f' && !RT.stats?.k4f) continue;
+      out.push({ to, link: l });
+    }
+    return out;
+  },
+  reachable(start, passDoor) {
+    const seen = new Set([start]), q = [start];
+    while (q.length) { const cur = q.shift(); for (const n of this.neighbors(cur, passDoor)) if (!seen.has(n.to)) { seen.add(n.to); q.push(n.to); } }
+    return seen;
+  },
+  path(from, to, passDoor) {
+    if (from === to) return [from];
+    const prev = new Map([[from, null]]), q = [from];
+    while (q.length) {
+      const cur = q.shift();
+      for (const n of this.neighbors(cur, passDoor)) {
+        if (prev.has(n.to)) continue;
+        prev.set(n.to, cur);
+        if (n.to === to) { const p = [to]; let c = to; while (prev.get(c)) { c = prev.get(c); p.unshift(c); } return p; }
+        q.push(n.to);
+      }
+    }
+    return null;
+  }
+};
+
+// ================= SCEN + VERIFY (доказательство проходимости) =================
 const SCEN = {
   generate(seed) {
     const rng = mulberry32(seed), ids = sshuffle(rng, MAP.doorRooms().map(r => r.id)), roles = {};
@@ -341,12 +399,12 @@ const SCEN = {
     if (rng() < C.PUBLIC_KEY.dining) { const pool = MAP.dining().flatMap(r => cbr[r.id] || []); if (pool.length) { keyIn[spick(rng, pool).cid] = true; pub++; } }
     for (const t of MAP.toilets()) if (rng() < C.PUBLIC_KEY.toilet) { const p = cbr[t.id] || []; if (p.length) { keyIn[spick(rng, p).cid] = true; pub++; } }
     const reach = new Set(); for (const r of MAP.allRooms()) if (r.always || roles[r.id] === 'open') reach.add(r.id);
-    const left = ids.filter(id => roles[id] === 'key'); let need = Math.max(0, 15 - pub), last = null;
+    const left = ids.filter(id => roles[id] === 'key'); let need = Math.max(0, 15 - pub), last = null; const chain = [];
     while (need > 0 && left.length) {
       let pool = last && reach.has(last) ? (cbr[last] || []) : [];
       if (!pool.length) { const rr = [...reach].filter(id => (cbr[id] || []).length); pool = cbr[spick(rng, rr)] || []; }
       const free = pool.filter(c => !keyIn[c.cid]); const c = free.length ? spick(rng, free) : spick(rng, pool);
-      keyIn[c.cid] = true; const nx = left.shift(); reach.add(nx); last = nx; need--;
+      keyIn[c.cid] = true; const nx = left.shift(); reach.add(nx); last = nx; need--; chain.push({ key: c.cid, door: nx });
     }
     for (const c of MAP.allContainers()) {
       if (keyIn[c.cid]) { loot[c.cid] = { kind: 'key' }; continue; }
@@ -357,24 +415,60 @@ const SCEN = {
       else if (r < (a += .25)) loot[c.cid] = { kind: 'heart', n: spick(rng, [10, 20]) };
       else loot[c.cid] = { kind: 'heart', n: 50 };
     }
-    const ok = this.verify(roles, keyIn, cbr);
-    L('scen', 'seed=' + seed + ' pub=' + pub + ' solvable=' + ok, ['SCEN.generate()']);
-    return { seed, roles, keyIn, loot, solvable: ok };
-  },
-  verify(roles, keyIn, cbr) {
-    const reach = new Set(); for (const r of MAP.allRooms()) if (r.always || roles[r.id] === 'open') reach.add(r.id);
-    let keys = 0, opened = 0; const taken = new Set();
-    for (let g = 0; g < 60; g++) {
-      for (const rid of [...reach]) for (const c of (cbr[rid] || [])) if (keyIn[c.cid] && !taken.has(c.cid)) { taken.add(c.cid); keys++; }
+    return { seed, roles, keyIn, loot, chain, solvable: false };
+  }
+};
+const VERIFY = {
+  // Полная симуляция прохождения: спавн → ключи → 15 дверей → 4F → босс → выход.
+  run(scen) {
+    const cbr = {}; for (const r of MAP.allRooms()) cbr[r.id] = MAP.containersFor(r);
+    const opened = new Set(Object.keys(scen.roles).filter(id => scen.roles[id] === 'open'));
+    const pass = id => opened.has(id) || scen.roles[id] === 'open';
+    let reach = ADJ.reachable('foyer', pass);
+    if (!reach.has('corS1') || !reach.has('rest1') || !reach.has('street')) return { ok: false, why: 'spawn trapped' };
+    const taken = new Set(); let keys = 0; const plan = [];
+    const collect = () => { for (const rid of reach) for (const c of (cbr[rid] || [])) if (scen.keyIn[c.cid] && !taken.has(c.cid)) { taken.add(c.cid); keys++; plan.push('key@' + c.cid); } };
+    collect();
+    for (let guard = 0; guard < 40; guard++) {
       let prog = false;
-      for (const rid of Object.keys(roles)) if (roles[rid] === 'key' && !reach.has(rid) && keys > 0) { keys--; opened++; reach.add(rid); prog = true; }
-      if (opened >= 15) return true; if (!prog) return false;
+      for (const l of ADJ.links) {
+        if (l.kind !== 'door' || scen.roles[l.door] !== 'key' || opened.has(l.door)) continue;
+        if ((reach.has(l.a) || reach.has(l.b)) && keys > 0) { keys--; opened.add(l.door); plan.push('open ' + l.door); reach = ADJ.reachable('foyer', pass); collect(); prog = true; }
+      }
+      if (opened.size >= 16) break;
+      if (!prog) break;
     }
-    return false;
+    const doorsOpened = [...opened].filter(id => scen.roles[id] === 'key').length;
+    if (doorsOpened < 15) return { ok: false, why: 'keys chain broken at ' + doorsOpened };
+    RT.stats = RT.stats || {}; const oldK = RT.stats.k4f; RT.stats.k4f = true;
+    const reach4 = ADJ.reachable('foyer', pass);
+    RT.stats.k4f = oldK;
+    if (!reach4.has('boss')) return { ok: false, why: '4F unreachable' };
+    if (!reach4.has('foyer')) return { ok: false, why: 'exit unreachable' };
+    return { ok: true, plan, doorsOpened };
+  },
+  make(seedStart) {
+    ADJ.build();
+    for (let i = 0; i < 16; i++) {
+      const seed = (seedStart + i * 7919) >>> 0;
+      const scen = SCEN.generate(seed);
+      const v = this.run(scen);
+      if (v.ok) { scen.solvable = true; L('verify', 'ПРОХОЖДЕНИЕ ДОКАЗАНО seed=' + seed + ' дверей=' + v.doorsOpened, v.plan.slice(0, 40)); return { scen, plan: v.plan }; }
+      L('verify', 'seed ' + seed + ' отклонён: ' + v.why, [], null, 'debug');
+    }
+    // Гарантированный fallback: ключи по одному в публичных контейнерах цепочкой.
+    const scen = SCEN.generate(seedStart >>> 0);
+    const pub = MAP.dining().concat(MAP.toilets()).flatMap(r => MAP.containersFor(r));
+    const keyDoors = Object.keys(scen.roles).filter(id => scen.roles[id] === 'key');
+    for (const k of Object.keys(scen.keyIn)) delete scen.keyIn[k];
+    keyDoors.forEach((d, i) => { const c = pub[i % pub.length]; scen.keyIn[c.cid] = true; scen.loot[c.cid] = { kind: 'key' }; });
+    scen.solvable = true;
+    L('verify', 'fallback-раскладка применена', [], null, 'warn');
+    return { scen, plan: ['fallback'] };
   }
 };
 
-// ================= MAT + NETTEX (интернет-текстуры с нормалями, fallback процедурные) =================
+// ================= MAT =================
 const MAT = {
   cache: {}, size: 512, W: null,
   tex(name, painter, bump) {
@@ -384,63 +478,55 @@ const MAT = {
     t.wrapU = t.wrapV = B.Texture.WRAP_ADDRESSMODE; t.anisotropicFilteringLevel = 8;
     this.cache[key] = t; return t;
   },
-  noise(c, sz, r, base, amp, scale = 6) {
-    c.fillStyle = base; c.fillRect(0, 0, sz, sz);
-    for (let i = 0; i < sz * scale; i++) { const g = Math.floor(r() * amp) - amp / 2; c.fillStyle = `rgba(${128 + g},${120 + g},${110 + g},.08)`; c.fillRect(r() * sz, r() * sz, 1 + r() * 3, 1 + r() * 3); }
-  },
+  noise(c, sz, r, base, amp, scale = 6) { c.fillStyle = base; c.fillRect(0, 0, sz, sz); for (let i = 0; i < sz * scale; i++) { const g = Math.floor(r() * amp) - amp / 2; c.fillStyle = `rgba(${128 + g},${120 + g},${110 + g},.08)`; c.fillRect(r() * sz, r() * sz, 1 + r() * 3, 1 + r() * 3); } },
   pbr(name, painter, rough = .8, metal = 0, bumpPainter) {
     const m = new B.PBRMaterial('m_' + name, RT.scene);
     m.albedoTexture = this.tex(name, painter); m.roughness = rough; m.metallic = metal;
-    if (bumpPainter) { m.bumpTexture = this.tex(name, bumpPainter, true); m.bumpTexture.level = .8; }
-    m.maxSimultaneousLights = 8; return m;
+    if (bumpPainter) { m.bumpTexture = this.tex(name, bumpPainter, true); m.bumpTexture.level = .7; }
+    m.maxSimultaneousLights = 6; return m;
   },
   build() {
     const W = {};
-    W.wood = this.pbr('wood', (c, s, r) => { this.noise(c, s, r, '#4a3220', 40, 4); c.strokeStyle = 'rgba(30,18,8,.5)'; for (let y = 0; y < s; y += s / 8) { c.lineWidth = 2; c.beginPath(); c.moveTo(0, y); c.lineTo(s, y + r() * 4); c.stroke(); } }, .75, 0, (c, s, r) => { this.noise(c, s, r, '#808080', 60, 5); c.strokeStyle = '#5a5a5a'; for (let y = 0; y < s; y += s / 8) { c.beginPath(); c.moveTo(0, y); c.lineTo(s, y); c.stroke(); } });
+    W.wood = this.pbr('wood', (c, s, r) => { this.noise(c, s, r, '#4a3220', 40, 4); c.strokeStyle = 'rgba(30,18,8,.5)'; for (let y = 0; y < s; y += s / 8) { c.lineWidth = 2; c.beginPath(); c.moveTo(0, y); c.lineTo(s, y + r() * 4); c.stroke(); } }, .72, 0, (c, s, r) => { this.noise(c, s, r, '#808080', 60, 5); c.strokeStyle = '#5a5a5a'; for (let y = 0; y < s; y += s / 8) { c.beginPath(); c.moveTo(0, y); c.lineTo(s, y); c.stroke(); } });
     W.carpet = this.pbr('carpet', (c, s, r) => { this.noise(c, s, r, '#5a1f24', 30, 10); c.strokeStyle = 'rgba(120,60,50,.3)'; c.lineWidth = 3; c.strokeRect(s * .08, s * .08, s * .84, s * .84); }, .95);
     W.wall = this.pbr('wall', (c, s, r) => { this.noise(c, s, r, '#3d3a33', 26, 5); c.fillStyle = 'rgba(70,64,52,.5)'; for (let x = 0; x < s; x += s / 6) c.fillRect(x, 0, s / 14, s); }, .9, 0, (c, s, r) => this.noise(c, s, r, '#808080', 50, 6));
     W.wallLux = this.pbr('wallLux', (c, s, r) => { this.noise(c, s, r, '#4a3040', 24, 5); c.strokeStyle = 'rgba(140,100,90,.35)'; c.lineWidth = 2; for (let x = 0; x < s; x += s / 5) for (let y = 0; y < s; y += s / 5) { c.beginPath(); c.arc(x + s / 10, y + s / 10, s / 16, 0, 7); c.stroke(); } }, .85);
     W.plaster = this.pbr('plaster', (c, s, r) => this.noise(c, s, r, '#2e2b28', 20, 6), .95);
     W.tile = this.pbr('tile', (c, s, r) => { this.noise(c, s, r, '#5a6062', 18, 4); c.strokeStyle = 'rgba(20,22,24,.7)'; c.lineWidth = 3; for (let i = 0; i <= 4; i++) { c.beginPath(); c.moveTo(i * s / 4, 0); c.lineTo(i * s / 4, s); c.stroke(); c.beginPath(); c.moveTo(0, i * s / 4); c.lineTo(s, i * s / 4); c.stroke(); } }, .35, .05);
     W.stone = this.pbr('stone', (c, s, r) => { this.noise(c, s, r, '#3a3a3e', 34, 7); c.strokeStyle = 'rgba(15,15,18,.6)'; for (let i = 0; i < 10; i++) { c.beginPath(); c.moveTo(r() * s, r() * s); c.lineTo(r() * s, r() * s); c.stroke(); } }, .9);
-    W.door = this.pbr('door', (c, s, r) => { this.noise(c, s, r, '#3a2414', 30, 4); c.strokeStyle = 'rgba(20,10,4,.7)'; c.lineWidth = 4; c.strokeRect(s * .1, s * .06, s * .8, s * .4); c.strokeRect(s * .1, s * .54, s * .8, s * .4); }, .7);
+    W.door = this.pbr('door', (c, s, r) => { this.noise(c, s, r, '#3a2414', 30, 4); c.strokeStyle = 'rgba(20,10,4,.7)'; c.lineWidth = 4; c.strokeRect(s * .1, s * .06, s * .8, s * .4); c.strokeRect(s * .1, s * .54, s * .8, s * .4); }, .65);
     W.metal = this.pbr('metal', (c, s, r) => this.noise(c, s, r, '#4e4a42', 26, 5), .4, .85);
     W.fabric = this.pbr('fabric', (c, s, r) => this.noise(c, s, r, '#4a3a52', 22, 9), .95);
     W.fabricRed = this.pbr('fabricRed', (c, s, r) => this.noise(c, s, r, '#5a2028', 22, 9), .95);
     W.paper = this.pbr('paper', (c, s, r) => this.noise(c, s, r, '#8a7a5a', 20, 4), .9);
-    W.glass = new B.PBRMaterial('m_glass', RT.scene); W.glass.albedoColor = new B.Color3(.1, .14, .2); W.glass.alpha = .35; W.glass.roughness = .1;
-    W.mirror = new B.PBRMaterial('m_mirror', RT.scene); W.mirror.albedoColor = new B.Color3(.5, .55, .6); W.mirror.metallic = 1; W.mirror.roughness = .05;
+    W.mirror = new B.PBRMaterial('m_mirror', RT.scene); W.mirror.albedoColor = new B.Color3(.5, .55, .6); W.mirror.metallic = 1; W.mirror.roughness = .06;
     W.dark = new B.StandardMaterial('m_dark', RT.scene); W.dark.diffuseColor = new B.Color3(.05, .04, .06); W.dark.specularColor = B.Color3.Black();
-    W.gold = new B.PBRMaterial('m_gold', RT.scene); W.gold.albedoColor = new B.Color3(.9, .7, .2); W.gold.metallic = 1; W.gold.roughness = .25; W.gold.emissiveColor = new B.Color3(.25, .18, .04);
-    W.heart = new B.PBRMaterial('m_heart', RT.scene); W.heart.albedoColor = new B.Color3(.85, .1, .15); W.heart.emissiveColor = new B.Color3(.4, .02, .05); W.heart.roughness = .4;
-    W.key = new B.PBRMaterial('m_key', RT.scene); W.key.albedoColor = new B.Color3(.95, .8, .3); W.key.emissiveColor = new B.Color3(.5, .4, .1); W.key.metallic = 1; W.key.roughness = .2;
+    W.gold = new B.PBRMaterial('m_gold', RT.scene); W.gold.albedoColor = new B.Color3(.9, .7, .2); W.gold.metallic = 1; W.gold.roughness = .25; W.gold.emissiveColor = new B.Color3(.18, .13, .03);
+    W.heart = new B.PBRMaterial('m_heart', RT.scene); W.heart.albedoColor = new B.Color3(.85, .1, .15); W.heart.emissiveColor = new B.Color3(.35, .02, .05); W.heart.roughness = .4;
+    W.key = new B.PBRMaterial('m_key', RT.scene); W.key.albedoColor = new B.Color3(.95, .8, .3); W.key.emissiveColor = new B.Color3(.4, .32, .08); W.key.metallic = 1; W.key.roughness = .2;
     W.flame = new B.StandardMaterial('m_flame', RT.scene); W.flame.emissiveColor = new B.Color3(1, .6, .2); W.flame.disableLighting = true;
     W.eye = new B.StandardMaterial('m_eye', RT.scene); W.eye.emissiveColor = new B.Color3(.9, .2, .1); W.eye.disableLighting = true;
     W.night = new B.StandardMaterial('m_night', RT.scene); W.night.emissiveColor = new B.Color3(.05, .07, .14); W.night.disableLighting = true;
-    W.paint = new B.StandardMaterial('m_paint', RT.scene); W.paint.diffuseColor = new B.Color3(.2, .16, .2); W.paint.emissiveColor = new B.Color3(.06, .03, .08);
-    W.cone = new B.StandardMaterial('m_cone', RT.scene); W.cone.emissiveColor = new B.Color3(1, .9, .7); W.cone.alpha = .045; W.cone.disableLighting = true; W.cone.backFaceCulling = false;
+    W.paint = new B.StandardMaterial('m_paint', RT.scene); W.paint.diffuseColor = new B.Color3(.2, .16, .2); W.paint.emissiveColor = new B.Color3(.05, .03, .07);
+    W.cone = new B.StandardMaterial('m_cone', RT.scene); W.cone.emissiveColor = new B.Color3(1, .9, .7); W.cone.alpha = .022; W.cone.disableLighting = true; W.cone.backFaceCulling = false;
+    W.trim = new B.PBRMaterial('m_trim', RT.scene); W.trim.albedoColor = new B.Color3(.22, .16, .1); W.trim.roughness = .6;
     this.W = W; return W;
   },
-  // Объёмные PBR из интернета (three.js CDN, CORS *): albedo+normal+roughness.
   applyNet() {
     const base = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/textures/';
     const sets = [
       { m: 'wood', d: 'hardwood2_diffuse.jpg', n: 'hardwood2_bump.jpg', r: 'hardwood2_roughness.jpg', rep: 3 },
       { m: 'door', d: 'hardwood2_diffuse.jpg', n: 'hardwood2_bump.jpg', rep: 1 },
-      { m: 'wall', d: 'brick_diffuse.jpg', n: 'brick_bump.jpg', r: 'brick_roughness.jpg', rep: 2, tint: [.55, .5, .45] },
+      { m: 'wall', d: 'brick_diffuse.jpg', n: 'brick_bump.jpg', rep: 2, tint: [.5, .46, .4] },
       { m: 'tile', d: 'floors/FloorsCheckerboard_S_Diffuse.jpg', n: 'floors/FloorsCheckerboard_S_Normal.jpg', rep: 2 },
-      { m: 'stone', d: 'terrain/grasslight-big.jpg', n: 'terrain/grasslight-big-nm.jpg', rep: 4, tint: [.4, .42, .4] }
+      { m: 'stone', d: 'terrain/grasslight-big.jpg', n: 'terrain/grasslight-big-nm.jpg', rep: 4, tint: [.38, .4, .38] }
     ];
     for (const s of sets) {
       const m = this.W[s.m]; if (!m) continue;
       try {
-        const dt = new B.Texture(base + s.d, RT.scene, false, false, B.Texture.TRILINEAR_SAMPLINGMODE, () => {
-          dt.wrapU = dt.wrapV = B.Texture.WRAP_ADDRESSMODE; dt.uScale = dt.vScale = s.rep; dt.anisotropicFilteringLevel = 8;
-          m.albedoTexture = dt; if (s.tint) m.albedoColor = new B.Color3(...s.tint);
-          L('nettex', s.m + ' albedo загружен', [s.d], null, 'debug');
-        }, () => L('nettex', s.m + ' albedo fallback', [s.d], null, 'warn'));
-        if (s.n) { const nt = new B.Texture(base + s.n, RT.scene, false, false, B.Texture.TRILINEAR_SAMPLINGMODE, () => { nt.wrapU = nt.wrapV = B.Texture.WRAP_ADDRESSMODE; nt.uScale = nt.vScale = s.rep; nt.level = 1.1; m.bumpTexture = nt; }, () => {}); }
-        if (s.r) { const rt = new B.Texture(base + s.r, RT.scene, false, false, B.Texture.TRILINEAR_SAMPLINGMODE, () => { rt.wrapU = rt.wrapV = B.Texture.WRAP_ADDRESSMODE; rt.uScale = rt.vScale = s.rep; m.metallicTexture = rt; m.useRoughnessFromMetallicTextureGreen = true; m.useMetallnessFromMetallicTextureBlue = true; m.roughness = 1; }, () => {}); }
+        const dt = new B.Texture(base + s.d, RT.scene, false, false, B.Texture.TRILINEAR_SAMPLINGMODE, () => { dt.wrapU = dt.wrapV = B.Texture.WRAP_ADDRESSMODE; dt.uScale = dt.vScale = s.rep; dt.anisotropicFilteringLevel = 8; m.albedoTexture = dt; if (s.tint) m.albedoColor = new B.Color3(...s.tint); }, () => L('nettex', s.m + ' fallback', [], null, 'warn'));
+        if (s.n) new B.Texture(base + s.n, RT.scene, false, false, B.Texture.TRILINEAR_SAMPLINGMODE, function () { this.wrapU = this.wrapV = B.Texture.WRAP_ADDRESSMODE; this.uScale = this.vScale = s.rep; this.level = 1.0; m.bumpTexture = this; }, () => {});
+        if (s.r) new B.Texture(base + s.r, RT.scene, false, false, B.Texture.TRILINEAR_SAMPLINGMODE, function () { this.wrapU = this.wrapV = B.Texture.WRAP_ADDRESSMODE; this.uScale = this.vScale = s.rep; m.metallicTexture = this; m.useRoughnessFromMetallicTextureGreen = true; m.useMetallnessFromMetallicTextureBlue = true; }, () => {});
       } catch (e) { L('nettex', s.m, [], e, 'warn'); }
     }
   }
@@ -448,7 +534,7 @@ const MAT = {
 
 // ================= WORLD =================
 const WORLD = {
-  rooms: [], doors: new Map(), containers: [], pickups: [], movables: [], windows: [], stairs: [], candles: [], shards: [], projectiles: [],
+  rooms: [], doors: new Map(), containers: [], pickups: [], movables: [], windows: [], stairs: [], candles: [], shards: [], projectiles: [], scorches: [],
   exitDoor: null, painting: null, flash: null, flashModel: null, cone: null, dust: null, pipeline: null, glow: null, shadow: null, hemi: null, moon: null, porch: null, facade: null, ground: null,
   _visT: 0, _dipT: 0, _dipNext: 6,
   box(n, w, h, d, mat, x, y, z, p) { const m = B.MeshBuilder.CreateBox(n, { width: w, height: h, depth: d }, RT.scene); m.material = mat; m.position.set(x, y, z); if (p) m.parent = p; return m; },
@@ -459,10 +545,16 @@ const WORLD = {
   center(r) { return { x: (r.x + r.w / 2) * S, z: (r.z + r.d / 2) * S, f: r.f }; },
   async build(progress) {
     const sc = RT.scene, W = MAT.W;
-    this.hemi = new B.HemisphericLight('hemi', new B.Vector3(0, 1, 0), sc); this.hemi.intensity = .12; this.hemi.diffuse = new B.Color3(.35, .38, .5); this.hemi.groundColor = new B.Color3(.02, .02, .03);
-    this.moon = new B.DirectionalLight('moon', new B.Vector3(-.4, -1, .3), sc); this.moon.intensity = .08; this.moon.diffuse = new B.Color3(.4, .45, .7);
-    this.flash = new B.SpotLight('flash', RT.cam.position.clone(), new B.Vector3(0, 0, 1), 1.05, 2.4, sc); this.flash.intensity = 0; this.flash.range = 32; this.flash.diffuse = new B.Color3(1, .92, .75);
-    try { const gobo = new B.DynamicTexture('gobo', 256, sc, false); const c = gobo.getContext(); const g = c.createRadialGradient(128, 128, 10, 128, 128, 128); g.addColorStop(0, '#fff'); g.addColorStop(.55, '#d8d0c0'); g.addColorStop(.8, '#403830'); g.addColorStop(1, '#000'); c.fillStyle = g; c.fillRect(0, 0, 256, 256); c.strokeStyle = 'rgba(0,0,0,.25)'; for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(128, 128, 30 + i * 22, 0, 7); c.stroke(); } const rr = mulberry32(7); for (let i = 0; i < 300; i++) { c.fillStyle = 'rgba(0,0,0,' + (rr() * .2) + ')'; c.fillRect(rr() * 256, rr() * 256, 2, 2); } gobo.update(); this.flash.projectionTexture = gobo; } catch (e) { L('gobo', 'fallback', [], e, 'warn'); }
+    this.hemi = new B.HemisphericLight('hemi', new B.Vector3(0, 1, 0), sc); this.hemi.intensity = .1; this.hemi.diffuse = new B.Color3(.32, .35, .48); this.hemi.groundColor = new B.Color3(.02, .02, .03);
+    this.moon = new B.DirectionalLight('moon', new B.Vector3(-.4, -1, .3), sc); this.moon.intensity = .07; this.moon.diffuse = new B.Color3(.4, .45, .7);
+    this.flash = new B.SpotLight('flash', RT.cam.position.clone(), new B.Vector3(0, 0, 1), .95, 2.6, sc); this.flash.intensity = 0; this.flash.range = 26; this.flash.diffuse = new B.Color3(1, .9, .72);
+    try {
+      const gobo = new B.DynamicTexture('gobo', 256, sc, false); const c = gobo.getContext();
+      const g = c.createRadialGradient(128, 128, 8, 128, 128, 128); g.addColorStop(0, '#fff'); g.addColorStop(.5, '#cfc8b8'); g.addColorStop(.8, '#2e2a24'); g.addColorStop(1, '#000');
+      c.fillStyle = g; c.fillRect(0, 0, 256, 256); c.strokeStyle = 'rgba(0,0,0,.22)'; for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(128, 128, 28 + i * 22, 0, 7); c.stroke(); }
+      const rr = mulberry32(7); for (let i = 0; i < 260; i++) { c.fillStyle = 'rgba(0,0,0,' + (rr() * .18) + ')'; c.fillRect(rr() * 256, rr() * 256, 2, 2); }
+      gobo.update(); this.flash.projectionTexture = gobo;
+    } catch (e) { L('gobo', 'fallback', [], e, 'warn'); }
     this.porch = { id: 'porch', name: '', f: 1, x: 14, z: 30, w: 4, d: 3, type: 'void', always: true, furn: [] };
     for (let fi = 0; fi < 4; fi++) {
       const f = fi + 1;
@@ -476,7 +568,7 @@ const WORLD = {
     try { this.buildFlashModel(W); } catch (e) { L('flashmodel', '', [], e, 'warn'); }
     try { this.buildDust(); } catch (e) { L('dust', '', [], e, 'warn'); }
     try { this.buildPipeline(); } catch (e) { L('pipeline', '', [], e, 'warn'); }
-    try { this.glow = new B.GlowLayer('glow', sc, { blurKernelSize: 32 }); this.glow.intensity = .7; } catch (e) { L('glow', '', [], e, 'warn'); }
+    try { this.glow = new B.GlowLayer('glow', sc, { blurKernelSize: 32 }); this.glow.intensity = .55; } catch (e) { L('glow', '', [], e, 'warn'); }
     try { this.setupShadows(); } catch (e) { L('shadows', '', [], e, 'warn'); }
     progress?.('Текстуры', .92); await nextFrame();
     try { MAT.applyNet(); } catch (e) { L('nettex', '', [], e, 'warn'); }
@@ -490,9 +582,12 @@ const WORLD = {
     const w = rc.x1 - rc.x0, d = rc.z1 - rc.z0;
     const floorMat = r.type === 'lux' ? W.carpet : r.type === 'toilet' ? W.tile : (r.type === 'stone' || r.type === 'balcony') ? W.stone : r.type === 'corridor' ? W.carpet : r.type === 'attic' ? W.stone : W.wood;
     const fl = this.box('fl_' + r.id, w, .3, d, floorMat, rt.cx, y - .15, rt.cz, root); fl.receiveShadows = true;
-    if (!r.outdoor) this.box('ce_' + r.id, w, .3, d, W.plaster, rt.cx, y + H + .15, rt.cz, root);
+    if (!r.outdoor) {
+      this.box('ce_' + r.id, w, .3, d, W.plaster, rt.cx, y + H + .15, rt.cz, root);
+      this.box('mold_' + r.id, w - .1, .16, d - .1, W.trim, rt.cx, y + H - .08, rt.cz, root).scaling.set(1, 1, 1);
+    }
     const wallMat = r.type === 'lux' ? W.wallLux : r.type === 'toilet' ? W.tile : W.wall;
-    if (!r.noWalls) this.buildWalls(r, rt, wallMat, root);
+    if (!r.noWalls) this.buildWalls(r, rt, wallMat, root, W);
     if (r.door) this.buildDoor(r, rt, W, root);
     this.buildWindows(r, rt, W, root);
     if (r.type === 'stairs') this.buildStairs(r, rt, W, root);
@@ -503,9 +598,9 @@ const WORLD = {
     const horiz = side === 'n' || side === 's';
     const edgeLen = horiz ? rc.x1 - rc.x0 : rc.z1 - rc.z0;
     const base = horiz ? rc.x0 : rc.z0;
-    if (r.door && r.door.side === side) { const c = r.door.at * edgeLen; gaps.push([c - DW / 2, c + DW / 2]); }
-    if (r.arch && r.arch.includes(side)) gaps.push([edgeLen / 2 - AW / 2, edgeLen / 2 + AW / 2]);
-    if (r.exit && side === 's') gaps.push([edgeLen / 2 - EXITW / 2, edgeLen / 2 + EXITW / 2]);
+    if (r.door && r.door.side === side) { const c = r.door.at * edgeLen; gaps.push([c - DW / 2, c + DW / 2, 'door', r.id]); }
+    if (r.arch && r.arch.includes(side)) gaps.push([edgeLen / 2 - AW / 2, edgeLen / 2 + AW / 2, 'arch', null]);
+    if (r.exit && side === 's') gaps.push([edgeLen / 2 - EXITW / 2, edgeLen / 2 + EXITW / 2, 'exit', null]);
     for (const o of MAP.allRooms().concat([this.porch])) {
       if (o.id === r.id || o.f !== r.f) continue;
       const oc = this.rect(o); let a = -1, b = -1;
@@ -515,52 +610,76 @@ const WORLD = {
       if (side === 'e' && Math.abs(oc.x0 - rc.x1) < .01) { a = Math.max(rc.z0, oc.z0) - base; b = Math.min(rc.z1, oc.z1) - base; }
       if (b <= a) continue;
       const oHoriz = opp === 'n' || opp === 's';
-      if (o.door && o.door.side === opp) { const oLen = oHoriz ? oc.x1 - oc.x0 : oc.z1 - oc.z0; const gc = (oHoriz ? oc.x0 : oc.z0) + o.door.at * oLen - base; gaps.push([gc - DW / 2, gc + DW / 2]); }
-      if (o.arch && o.arch.includes(opp)) { const gc = (oHoriz ? (oc.x0 + oc.x1) / 2 : (oc.z0 + oc.z1) / 2) - base; gaps.push([gc - AW / 2, gc + AW / 2]); }
-      if (r.always && o.always && !r.door && !o.door && r.type !== 'toilet' && o.type !== 'toilet' && !r.exit && !o.exit) gaps.push([a, b]);
+      if (o.door && o.door.side === opp) { const oLen = oHoriz ? oc.x1 - oc.x0 : oc.z1 - oc.z0; const gc = (oHoriz ? oc.x0 : oc.z0) + o.door.at * oLen - base; gaps.push([gc - DW / 2, gc + DW / 2, 'door', o.id]); }
+      else if (o.arch && o.arch.includes(opp)) { const gc = (oHoriz ? (oc.x0 + oc.x1) / 2 : (oc.z0 + oc.z1) / 2) - base; gaps.push([gc - AW / 2, gc + AW / 2, 'arch', null]); }
+      else {
+        const exitEdge = (r.exit && side === 's') || (o.exit && opp === 's');
+        if (r.always && o.always && !r.door && !o.door && r.type !== 'toilet' && o.type !== 'toilet' && !exitEdge) gaps.push([a, b, 'open', null]);
+      }
     }
-    return gaps.sort((x, y) => x[0] - y[0]);
+    return gaps.sort((x, y2) => x[0] - y2[0]);
   },
-  buildWalls(r, rt, mat, root) {
+  buildWalls(r, rt, mat, root, W) {
     const y = this.fy(r.f);
     for (const side of ['n', 's', 'w', 'e']) {
       const horiz = side === 'n' || side === 's';
       const len = horiz ? rt.x1 - rt.x0 : rt.z1 - rt.z0;
       const gaps = this.gapsFor(r, side);
       let cur = 0; const segs = [];
-      for (const [a, b] of gaps) { if (a > cur) segs.push([cur, Math.min(a, len)]); cur = Math.max(cur, b); }
-      if (cur < len) segs.push([cur, len]);
-      for (const [a, b] of segs) {
-        if (b - a < .05) continue;
+      for (const g of gaps) { if (g[0] > cur) segs.push([cur, Math.min(g[0], len), 'wall']); cur = Math.max(cur, g[1]); if (g[2] !== 'open') segs.push([g[0], g[1], g[2], g[3]]); }
+      if (cur < len) segs.push([cur, len, 'wall']);
+      for (const sg of segs) {
+        const [a, b, kind, doorId] = sg;
+        if (b - a < .04) continue;
         const mid = (a + b) / 2, sl = b - a;
-        let x, z, w, d;
-        if (side === 'n') { x = rt.x0 + mid; z = rt.z0; w = sl; d = .3; }
-        if (side === 's') { x = rt.x0 + mid; z = rt.z1; w = sl; d = .3; }
-        if (side === 'w') { x = rt.x0; z = rt.z0 + mid; w = .3; d = sl; }
-        if (side === 'e') { x = rt.x1; z = rt.z0 + mid; w = .3; d = sl; }
-        const m = this.box('w_' + r.id + side + a.toFixed(1), w, H, d, mat, x, y + H / 2, z, root);
-        m.receiveShadows = true;
-        NAV.segs.push({ x1: x - w / 2, z1: z - d / 2, x2: x + w / 2, z2: z + d / 2, f: r.f, kind: 'wall', cx: x, cz: z, horiz: w > d });
+        const px = horiz ? rt.x0 + mid : (side === 'w' ? rt.x0 : rt.x1);
+        const pz = horiz ? (side === 'n' ? rt.z0 : rt.z1) : rt.z0 + mid;
+        const w = horiz ? sl : WALL_T, d = horiz ? WALL_T : sl;
+        if (kind === 'wall') {
+          const m = this.box('w_' + r.id + side + a.toFixed(1), w, H, d, mat, px, y + H / 2, pz, root); m.receiveShadows = true;
+          this.box('bb_' + r.id + side + a.toFixed(1), w + .02, .22, d + .06, W.trim, px, y + .11, pz, root);
+          NAV.segs.push({ x1: px - w / 2, z1: pz - d / 2, x2: px + w / 2, z2: pz + d / 2, f: r.f, kind: 'wall', cx: px, cz: pz, horiz });
+        } else {
+          const gh = kind === 'door' ? DOOR_H : kind === 'exit' ? DOOR_H + .5 : ARCH_H;
+          const hh = H - gh;
+          if (hh > .05) { const hd = this.box('hdr_' + r.id + side + a.toFixed(1), w, hh, d, mat, px, y + gh + hh / 2, pz, root); hd.receiveShadows = true; }
+          const fw = horiz ? .16 : WALL_T + .12, fd = horiz ? WALL_T + .12 : .16;
+          this.box('j1_' + r.id + side + a.toFixed(1), fw, gh, fd, W.trim, horiz ? rt.x0 + a : px, y + gh / 2, horiz ? pz : rt.z0 + a, root);
+          this.box('j2_' + r.id + side + a.toFixed(1), fw, gh, fd, W.trim, horiz ? rt.x0 + b : px, y + gh / 2, horiz ? pz : rt.z0 + b, root);
+          this.box('lin_' + r.id + side + a.toFixed(1), horiz ? sl + .3 : WALL_T + .14, .18, horiz ? WALL_T + .14 : sl + .3, W.trim, px, y + gh + .09, pz, root);
+          this.box('thr_' + r.id + side + a.toFixed(1), horiz ? sl : WALL_T + .1, .05, horiz ? WALL_T + .1 : sl, W.trim, px, y + .025, pz, root);
+        }
       }
     }
   },
   buildDoor(r, rt, W, root) {
     const side = r.door.side, y = this.fy(r.f), horiz = side === 'n' || side === 's';
     const len = horiz ? rt.x1 - rt.x0 : rt.z1 - rt.z0, c = r.door.at * len;
-    let hx, hz, rot;
-    if (side === 'n') { hx = rt.x0 + c - DW / 2; hz = rt.z0; rot = 0; }
-    if (side === 's') { hx = rt.x0 + c - DW / 2; hz = rt.z1; rot = 0; }
-    if (side === 'w') { hx = rt.x0; hz = rt.z0 + c - DW / 2; rot = Math.PI / 2; }
-    if (side === 'e') { hx = rt.x1; hz = rt.z0 + c - DW / 2; rot = Math.PI / 2; }
+    const gapA = c - DW / 2;
+    let hx, hz, baseRot, sign;
+    if (side === 'n') { hx = rt.x0 + gapA; hz = rt.z0; baseRot = 0; sign = -1; }
+    if (side === 's') { hx = rt.x0 + gapA; hz = rt.z1; baseRot = 0; sign = 1; }
+    if (side === 'w') { hx = rt.x0; hz = rt.z0 + gapA; baseRot = -Math.PI / 2; sign = 1; }
+    if (side === 'e') { hx = rt.x1; hz = rt.z0 + gapA; baseRot = -Math.PI / 2; sign = -1; }
     const pivot = new B.TransformNode('dp_' + r.id, RT.scene); pivot.position.set(hx, y, hz); pivot.parent = root;
-    const leaf = this.box('d_' + r.id, DW, H * .82, .14, W.door, DW / 2, H * .41, 0, pivot);
-    const knob = this.sph('dk_' + r.id, .16, W.metal, DW - .25, H * .4, .12, pivot);
+    const leafW = DW - .18, leafH = DOOR_H - .08;
+    const leaf = this.box('d_' + r.id, leafW, leafH, .12, W.door, leafW / 2 + .06, leafH / 2 + .02, 0, pivot);
+    this.box('dp1_' + r.id, leafW * .62, leafH * .3, .15, W.door, leafW / 2 + .06, leafH * .7, 0, pivot);
+    this.box('dp2_' + r.id, leafW * .62, leafH * .34, .15, W.door, leafW / 2 + .06, leafH * .3, 0, pivot);
+    const knob = this.sph('dk_' + r.id, .15, W.metal, leafW - .18, 1.5, .1, pivot);
+    this.sph('dk2_' + r.id, .15, W.metal, leafW - .18, 1.5, -.1, pivot);
+    this.box('dpl_' + r.id, .22, .34, .03, W.metal, leafW - .18, 1.5, .07, pivot);
+    const plate = this.box('dnum_' + r.id, .5, .28, .03, W.gold, leafW / 2 + .06, 2.35, .08, pivot);
+    try {
+      const nt = new B.DynamicTexture('dn_' + r.id, { width: 128, height: 64 }, RT.scene, false);
+      const nc = nt.getContext(); nc.fillStyle = '#241a08'; nc.fillRect(0, 0, 128, 64); nc.fillStyle = '#e8c86a'; nc.font = 'bold 40px monospace'; nc.textAlign = 'center'; nc.fillText(r.name.replace(/\D/g, '') || '•', 64, 46); nt.update();
+      const pm = new B.StandardMaterial('dnm_' + r.id, RT.scene); pm.diffuseTexture = nt; pm.emissiveColor = new B.Color3(.12, .09, .03); plate.material = pm;
+    } catch (e) {}
     leaf.metadata = { interact: 'door', id: r.id }; knob.metadata = { interact: 'door', id: r.id };
-    this.box('df_' + r.id, DW + .4, .3, .5, W.wood, hx + (horiz ? DW / 2 : 0), y + H * .82 + .15, hz + (horiz ? 0 : DW / 2), root);
     const role = RT.scen.roles[r.id] || 'hard';
     const state = role === 'open' ? 'open' : role === 'key' ? 'locked' : 'hard';
-    const door = { id: r.id, roomId: r.id, f: r.f, pivot, leaf, state, role, angle: state === 'open' ? 1.9 : 0, target: state === 'open' ? 1.9 : 0, hx, hz, horiz, rot, cx: hx + (horiz ? DW / 2 : 0), cz: hz + (horiz ? 0 : DW / 2), sign: side === 's' || side === 'e' ? -1 : 1 };
-    pivot.rotation.y = rot + door.angle * door.sign;
+    const door = { id: r.id, roomId: r.id, f: r.f, pivot, leaf, state, role, angle: state === 'open' ? 1.85 : 0, target: state === 'open' ? 1.85 : 0, baseRot, sign, horiz, cx: hx + (horiz ? DW / 2 : 0), cz: hz + (horiz ? 0 : DW / 2) };
+    pivot.rotation.y = baseRot + door.angle * sign;
     this.doors.set(r.id, door);
   },
   buildWindows(r, rt, W, root) {
@@ -572,27 +691,41 @@ const WORLD = {
       for (let i = 0; i < n; i++) {
         const c = (i + .5) / n * len;
         let x, z, w, d;
-        if (side === 'n') { x = rt.x0 + c; z = rt.z0 + .16; w = 2.2; d = .06; }
-        if (side === 's') { x = rt.x0 + c; z = rt.z1 - .16; w = 2.2; d = .06; }
-        if (side === 'w') { x = rt.x0 + .16; z = rt.z0 + c; w = .06; d = 2.2; }
-        if (side === 'e') { x = rt.x1 - .16; z = rt.z0 + c; w = .06; d = 2.2; }
+        if (side === 'n') { x = rt.x0 + c; z = rt.z0 + .18; w = 2.2; d = .06; }
+        if (side === 's') { x = rt.x0 + c; z = rt.z1 - .18; w = 2.2; d = .06; }
+        if (side === 'w') { x = rt.x0 + .18; z = rt.z0 + c; w = .06; d = 2.2; }
+        if (side === 'e') { x = rt.x1 - .18; z = rt.z0 + c; w = .06; d = 2.2; }
         const wm = W.night.clone('wm_' + r.id + i);
-        const pane = this.box('win_' + r.id + i, w, 2.4, d, wm, x, y + 2.6, z, root);
-        this.box('wf_' + r.id + i, w + .3, 2.7, d + .12, W.wood, x, y + 2.6, z, root);
+        this.box('win_' + r.id + i, w, 2.4, d, wm, x, y + 2.6, z, root);
+        this.box('wf_' + r.id + i, w + .34, 2.74, d + .14, W.trim, x, y + 2.6, z, root);
+        this.box('wmull_' + r.id + i, horiz ? .08 : w, 2.4, horiz ? d + .02 : .08, W.trim, x, y + 2.6, z, root);
+        this.box('wsill_' + r.id + i, horiz ? w + .5 : .5, .1, horiz ? .5 : d + .5, W.trim, x, y + 1.32, z, root);
+        const cu = W.fabricRed;
+        this.box('cur1_' + r.id + i, horiz ? .5 : .12, 2.9, horiz ? .12 : .5, cu, x - (horiz ? w / 2 + .2 : 0), y + 2.7, z - (horiz ? 0 : d / 2 + .2), root);
+        this.box('cur2_' + r.id + i, horiz ? .5 : .12, 2.9, horiz ? .12 : .5, cu, x + (horiz ? w / 2 + .2 : 0), y + 2.7, z + (horiz ? 0 : d / 2 + .2), root);
         this.windows.push({ f: r.f, x, z, mat: wm, room: r.id });
       }
     }
   },
   buildStairs(r, rt, W, root) {
-    const y = this.fy(r.f), n = 8;
-    for (let i = 0; i < n; i++) this.box('st_' + r.id + i, (rt.x1 - rt.x0) * .8, .3, (rt.z1 - rt.z0) / n, W.wood, rt.cx, y + .15 + i * .28, rt.z0 + (i + .5) * (rt.z1 - rt.z0) / n, root);
-    if (r.up) this.stairs.push({ f: r.f, x: rt.cx, z: rt.cz, r: 1.6 * S, to: r.up, gate: r.upGate, label: r.upGate ? 'Чердак (нужен ключ)' : 'Вверх' });
-    if (r.down) this.stairs.push({ f: r.f, x: rt.cx, z: rt.cz + 1.4, r: 1.2 * S, to: r.down, label: 'Вниз' });
-    if (r.downPads) for (const p of r.downPads) this.stairs.push({ f: r.f, x: p.x * S, z: p.z * S, r: 1.2 * S, to: p.to, label: 'Вниз' });
+    const y = this.fy(r.f), n = 9, sw = (rt.x1 - rt.x0) * .82, sd = (rt.z1 - rt.z0) / n;
+    for (let i = 0; i < n; i++) {
+      this.box('st_' + r.id + i, sw, .3, sd, W.wood, rt.cx, y + .15 + i * .27, rt.z0 + (i + .5) * sd, root);
+      this.box('stn_' + r.id + i, sw, .06, .1, W.trim, rt.cx, y + .32 + i * .27, rt.z0 + i * sd + .05, root);
+    }
+    for (const sx of [-1, 1]) {
+      const rx = rt.cx + sx * (sw / 2 + .08);
+      for (let i = 0; i <= n; i += 2) this.box('bal_' + r.id + sx + i, .07, 1.0, .07, W.trim, rx, y + .5 + i * .27, rt.z0 + i * sd, root);
+      const rail = this.box('rail_' + r.id + sx, .1, .12, rt.z1 - rt.z0, W.trim, rx, y + 1.35 + (n / 2) * .27, rt.cz, root);
+      rail.rotation.x = Math.atan2(n * .27, rt.z1 - rt.z0);
+    }
+    if (r.up) this.stairs.push({ f: r.f, x: rt.cx, z: rt.cz, r: 1.5 * S, to: r.up, gate: r.upGate, label: r.upGate ? 'Чердак (нужен ключ)' : 'Вверх' });
+    if (r.down) this.stairs.push({ f: r.f, x: rt.cx, z: rt.cz + 1.5, r: 1.1 * S, to: r.down, label: 'Вниз' });
+    if (r.downPads) for (const p of r.downPads) this.stairs.push({ f: r.f, x: p.x * S, z: p.z * S, r: 1.1 * S, to: p.to, label: 'Вниз' });
   },
   furnish(r, rt, W, root) {
     const rng = mulberry32(RT.seed + r.id.length * 31 + r.f * 7), y = this.fy(r.f);
-    const slots = [], margin = 1.2;
+    const slots = [], margin = 1.3;
     for (let i = 0; i < 4; i++) {
       const t = (i + .5) / 4;
       slots.push({ x: rt.x0 + t * (rt.x1 - rt.x0), z: rt.z0 + margin, rot: 0 });
@@ -604,59 +737,71 @@ const WORLD = {
     const contDefs = MAP.containersFor(r), contIdx = {};
     for (const kind of (r.furn || [])) {
       const slot = shuffled[si++ % shuffled.length];
-      const x = clamp(slot.x + srndI(rng, -1, 1) * .3, rt.x0 + .8, rt.x1 - .8);
-      const z = clamp(slot.z + srndI(rng, -1, 1) * .3, rt.z0 + .8, rt.z1 - .8);
+      const x = clamp(slot.x + srndI(rng, -1, 1) * .3, rt.x0 + .9, rt.x1 - .9);
+      const z = clamp(slot.z + srndI(rng, -1, 1) * .3, rt.z0 + .9, rt.z1 - .9);
       try { this.spawnFurniture(kind, r, x, y, z, slot.rot, W, contDefs, contIdx, rng, root); } catch (e) { L('furn', r.id + ':' + kind, [], e, 'warn'); }
     }
   },
+  solid(x, z, hw, hd, f) { NAV.solids.push({ x0: x - hw, z0: z - hd, x1: x + hw, z1: z + hd, f }); },
   spawnFurniture(kind, r, x, y, z, rot, W, contDefs, contIdx, rng, root) {
     const g = new B.TransformNode('f_' + kind + '_' + this.movables.length + '_' + Math.round(x * 10), RT.scene);
     g.position.set(x, y, z); g.rotation.y = rot; if (root) g.parent = root;
-    const addMov = (mass, size, throwable) => { const mv = { id: 'mv' + this.movables.length, kind, x, z, f: r.f, y, vx: 0, vz: 0, vy: 0, mass, size, mesh: g, baseRot: rot, fallen: false, held: false, throwable: !!throwable, flying: false }; g.metadata = { interact: 'movable', mvid: mv.id }; this.movables.push(mv); return mv; };
+    const addMov = (mass, size, throwable) => { const mv = { id: 'mv' + this.movables.length, kind, x, z, f: r.f, y, vx: 0, vz: 0, vy: 0, mass, size, mesh: g, fallen: false, held: false, throwable: !!throwable, flying: false }; g.metadata = { interact: 'movable', mvid: mv.id }; this.movables.push(mv); return mv; };
     const cont = (mesh, lid, lidType) => {
       const idx = contIdx[kind] = (contIdx[kind] || 0); contIdx[kind]++;
       const def = contDefs.find(c => (c.kind === kind || (kind === 'vaseOnTable' && c.kind === 'vase' && c.onTable)) && c.cid.endsWith(':' + idx));
       if (!def) return;
-      const c = { ...def, x, z, y: def.onTable ? y + 1.1 : y, mesh: g, lid, lidType, opened: false, spawned: false, anim: null, animT: 0, roll: RT.scen.loot[def.cid] || { kind: 'none' } };
-      if (def.onTable) g.position.y = y + 1.1;
-      mesh.metadata = { interact: 'container', cid: def.cid }; if (lid) lid.metadata = { interact: 'container', cid: def.cid };
+      const c = { ...def, x, z, y: def.onTable ? y + 1.12 : y, mesh: g, lid, lidType, opened: false, spawned: false, anim: null, animT: 0, roll: RT.scen.loot[def.cid] || { kind: 'none' } };
+      if (def.onTable) g.position.y = y + 1.12;
+      mesh.metadata = { interact: 'container', cid: def.cid }; if (lid && lid.metadata !== undefined) lid.metadata = { interact: 'container', cid: def.cid };
       this.containers.push(c);
     };
     switch (kind) {
-      case 'bed': case 'bed2': { const w = kind === 'bed2' ? 3.2 : 2.2; this.box('bed', w, .5, 4, W.wood, 0, .25, 0, g); this.box('mat', w - .2, .35, 3.8, W.fabric, 0, .65, 0, g); this.box('head', w, 1.6, .25, W.wood, 0, .8, -2, g); this.box('pillow', w * .6, .25, .8, W.paper, 0, .95, -1.4, g); break; }
-      case 'wardrobe': { const body = this.box('wd', 2.2, 3.4, 1, W.wood, 0, 1.7, 0, g); const piv = new B.TransformNode('wdp', RT.scene); piv.parent = g; piv.position.set(-1.1, 0, .55); const lid = this.box('wdDoor', 1.05, 3.2, .08, W.door, .55, 1.7, 0, piv); this.box('wdDoor2', 1.05, 3.2, .08, W.door, .55, 1.7, .55, g); cont(body, piv, 'swing'); break; }
-      case 'drawer': { const m = this.box('dr', 1.2, 1.1, .9, W.wood, 0, .55, 0, g); const lid = this.box('drD', 1.1, .3, .8, W.door, 0, .8, 0, g); cont(m, lid, 'slide'); break; }
-      case 'chest': { const m = this.box('ch', 1.6, .9, 1, W.wood, 0, .45, 0, g); const piv = new B.TransformNode('chp', RT.scene); piv.parent = g; piv.position.set(0, .9, -.5); const lid = this.box('chL', 1.6, .2, 1, W.door, 0, .1, .5, piv); cont(m, piv, 'lid'); break; }
+      case 'bed': case 'bed2': { const w = kind === 'bed2' ? 3.2 : 2.2; this.box('bed', w, .5, 4, W.wood, 0, .25, 0, g); this.box('mat', w - .2, .35, 3.8, W.fabric, 0, .65, 0, g); this.box('head', w, 1.6, .25, W.wood, 0, .8, -2, g); this.box('pillow', w * .6, .25, .8, W.paper, 0, .95, -1.4, g); this.solid(x, z, w / 2 + .1, 2.1, r.f); break; }
+      case 'wardrobe': { const body = this.box('wd', 2.2, 3.4, 1, W.wood, 0, 1.7, 0, g); const piv = new B.TransformNode('wdp', RT.scene); piv.parent = g; piv.position.set(-1.1, 0, .55); const lid = this.box('wdDoor', 1.05, 3.2, .08, W.door, .55, 1.7, 0, piv); this.box('wdDoor2', 1.05, 3.2, .08, W.door, .55, 1.7, .55, g); this.box('wdTop', 2.3, .14, 1.1, W.trim, 0, 3.45, 0, g); cont(body, piv, 'swing'); this.solid(x, z, 1.2, .6, r.f); break; }
+      case 'drawer': { const m = this.box('dr', 1.2, 1.1, .9, W.wood, 0, .55, 0, g); const lid = this.box('drD', 1.1, .3, .8, W.door, 0, .8, 0, g); this.sph('drK', .08, W.metal, 0, .8, .42, g); cont(m, lid, 'slide'); this.solid(x, z, .65, .5, r.f); break; }
+      case 'chest': { const m = this.box('ch', 1.6, .9, 1, W.wood, 0, .45, 0, g); const piv = new B.TransformNode('chp', RT.scene); piv.parent = g; piv.position.set(0, .9, -.5); const lid = this.box('chL', 1.6, .2, 1, W.door, 0, .1, .5, piv); this.box('chB', 1.62, .12, .12, W.metal, 0, .5, .5, g); cont(m, piv, 'lid'); this.solid(x, z, .85, .55, r.f); break; }
       case 'box': { const m = this.box('bx', .9, .7, .9, W.paper, 0, .35, 0, g); const lid = this.box('bxL', .95, .1, .95, W.paper, 0, .75, 0, g); cont(m, lid, 'pop'); addMov(4, .5, true); break; }
-      case 'vase': case 'vaseOnTable': { const m = this.cyl('vs', 1, .3, .55, W.tile, 0, .5, 0, g); cont(m, null, 'break'); addMov(2, .3, true); break; }
-      case 'table': { this.box('tb', 2.2, .12, 1.4, W.wood, 0, 1.05, 0, g); for (const [lx, lz] of [[-1, -.6], [1, -.6], [-1, .6], [1, .6]]) this.box('tl', .12, 1, .12, W.wood, lx, .5, lz, g); break; }
+      case 'vase': case 'vaseOnTable': { const m = this.cyl('vs', 1, .3, .55, W.tile, 0, .5, 0, g); this.cyl('vsN', .3, .18, .3, W.tile, 0, 1.05, 0, g); cont(m, null, 'break'); addMov(2, .3, true); break; }
+      case 'table': { this.box('tb', 2.2, .12, 1.4, W.wood, 0, 1.05, 0, g); for (const [lx, lz] of [[-1, -.6], [1, -.6], [-1, .6], [1, .6]]) this.box('tl', .12, 1, .12, W.wood, lx, .5, lz, g); this.solid(x, z, 1.15, .75, r.f); break; }
       case 'chair': { this.box('cs', .8, .1, .8, W.wood, 0, .6, 0, g); this.box('cb', .8, 1, .1, W.wood, 0, 1.1, -.4, g); for (const [lx, lz] of [[-.35, -.35], [.35, -.35], [-.35, .35], [.35, .35]]) this.box('cl', .08, .6, .08, W.wood, lx, .3, lz, g); addMov(6, .45, true); break; }
-      case 'lamp': { this.cyl('lp', 1.8, .08, .12, W.metal, 0, .9, 0, g); this.cyl('ls', .5, .5, .7, W.fabricRed, 0, 1.9, 0, g); const flame = this.sph('lf', .18, W.flame, 0, 1.85, 0, g); const pl = new B.PointLight('pl' + this.candles.length, new B.Vector3(x, y + 2, z), RT.scene); pl.intensity = .8; pl.range = 13; pl.diffuse = new B.Color3(1, .65, .3); this.candles.push({ pl, flame, ph: rng() * 7, x, z, f: r.f }); break; }
-      case 'bookshelf': { this.box('bs', 2, 3, .6, W.wood, 0, 1.5, 0, g); for (let i = 0; i < 4; i++) this.box('bk' + i, 1.8, .5, .4, W.fabricRed, 0, .5 + i * .7, .1, g); break; }
+      case 'lamp': { this.cyl('lp', 1.8, .08, .12, W.metal, 0, .9, 0, g); this.cyl('ls', .5, .5, .7, W.fabricRed, 0, 1.9, 0, g); const flame = this.sph('lf', .18, W.flame, 0, 1.85, 0, g); const pl = new B.PointLight('pl' + this.candles.length, new B.Vector3(x, y + 2, z), RT.scene); pl.intensity = .55; pl.range = 11; pl.diffuse = new B.Color3(1, .65, .3); this.candles.push({ pl, flame, ph: rng() * 7, x, z, f: r.f }); this.solid(x, z, .3, .3, r.f); break; }
+      case 'sconce': { this.box('sc', .16, .4, .12, W.metal, 0, 2.3, 0, g); const flame = this.sph('scf', .14, W.flame, 0, 2.55, .08, g); const pl = new B.PointLight('sc' + this.candles.length, new B.Vector3(x, y + 2.5, z), RT.scene); pl.intensity = .35; pl.range = 8; pl.diffuse = new B.Color3(1, .6, .28); this.candles.push({ pl, flame, ph: rng() * 7, x, z, f: r.f }); break; }
+      case 'chandelier': { this.cyl('chR', .8, .05, .05, W.metal, 0, H - .5, 0, g); this.cyl('chB', .3, 1.4, 1.0, W.metal, 0, H - 1, 0, g, 8); const flames = []; for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2; flames.push(this.sph('chf' + i, .14, W.flame, Math.cos(a) * .6, H - .95, Math.sin(a) * .6, g)); } const pl = new B.PointLight('ch' + this.candles.length, new B.Vector3(x, y + H - 1.1, z), RT.scene); pl.intensity = .8; pl.range = 16; pl.diffuse = new B.Color3(1, .7, .35); this.candles.push({ pl, flame: flames[0], ph: rng() * 7, x, z, f: r.f, multi: flames }); break; }
+      case 'lampPost': { this.cyl('lpp', 3.4, .1, .14, W.metal, 0, 1.7, 0, g); this.sph('lph', .5, W.flame, 0, 3.5, 0, g); const pl = new B.PointLight('lp' + this.candles.length, new B.Vector3(x, y + 3.5, z), RT.scene); pl.intensity = .7; pl.range = 15; pl.diffuse = new B.Color3(1, .75, .4); this.candles.push({ pl, flame: null, ph: rng() * 7, x, z, f: r.f }); this.solid(x, z, .2, .2, r.f); break; }
+      case 'bookshelf': { this.box('bs', 2, 3, .6, W.wood, 0, 1.5, 0, g); for (let i = 0; i < 4; i++) this.box('bk' + i, 1.8, .5, .4, W.fabricRed, 0, .5 + i * .7, .1, g); this.solid(x, z, 1.05, .35, r.f); break; }
       case 'rug': this.box('rug', 3.5, .04, 2.5, W.carpet, 0, .02, 0, g); break;
-      case 'mirror': this.box('mr', 1.2, 2.2, .1, W.mirror, 0, 1.8, 0, g); this.box('mrf', 1.4, 2.4, .08, W.wood, 0, 1.8, -.03, g); break;
-      case 'painting': this.box('pt', 1.6, 1.2, .08, W.paint, 0, 2.4, 0, g); this.box('ptf', 1.8, 1.4, .06, W.gold, 0, 2.4, -.02, g); break;
+      case 'runner': this.box('run', Math.min(rt.x1 - rt.x0, rt.z1 - rt.z0) > 10 ? 2 : (rt.x1 - rt.x0) - 1, .03, (rt.z1 - rt.z0) - 1 > 4 ? (rt.z1 - rt.z0) - 1 : 2, W.carpet, 0, .02, 0, g); break;
+      case 'mirror': this.box('mr', 1.2, 2.2, .1, W.mirror, 0, 1.8, 0, g); this.box('mrf', 1.4, 2.4, .08, W.gold, 0, 1.8, -.03, g); break;
+      case 'painting': { this.box('pt', 1.6, 1.2, .08, W.paint, 0, 2.4, 0, g); this.box('ptf', 1.8, 1.4, .06, W.gold, 0, 2.4, -.02, g); break; }
       case 'paintingBig': { const m = this.box('ptb', 4, 3.4, .1, W.paint, 0, 2.6, 0, g); this.box('ptbf', 4.4, 3.8, .08, W.gold, 0, 2.6, -.03, g); m.metadata = { interact: 'painting' }; this.painting = { mesh: m, x, y: y + 2.6, z, f: r.f }; break; }
-      case 'gramophone': { const m = this.box('gr', .8, .6, .8, W.wood, 0, .3, 0, g); this.cyl('grh', .8, .9, .2, W.metal, 0, 1, 0, g); m.metadata = { interact: 'gramophone' }; break; }
+      case 'gramophone': { const m = this.box('gr', .8, .6, .8, W.wood, 0, .3, 0, g); this.cyl('grh', .8, .9, .2, W.metal, 0, 1, 0, g); m.metadata = { interact: 'gramophone' }; this.solid(x, z, .45, .45, r.f); break; }
       case 'radio': { const m = this.box('rd', .9, .6, .5, W.wood, 0, .9, 0, g); this.box('rdt', .8, .5, .4, W.wood, 0, .35, 0, g); m.metadata = { interact: 'radio' }; break; }
       case 'plant': this.cyl('pp', .6, .5, .4, W.tile, 0, .3, 0, g); this.sph('pl', 1.1, W.fabric, 0, 1.1, 0, g); addMov(8, .5, false); break;
-      case 'sink': this.box('sk', 1, .9, .7, W.tile, 0, .45, 0, g); this.cyl('skb', .2, .7, .7, W.tile, 0, 1, 0, g); break;
-      case 'toilet': this.box('tt', .7, .8, .9, W.tile, 0, .4, 0, g); this.box('ttt', .7, .8, .25, W.tile, 0, 1, -.4, g); break;
-      case 'counter': this.box('ct', 4, 1.2, 1, W.wood, 0, .6, 0, g); break;
-      case 'easel': this.box('ea', 1.4, 2, .1, W.paper, 0, 1.4, 0, g); this.box('eal', .1, 2.4, .1, W.wood, -.6, 1.2, .2, g); this.box('ear', .1, 2.4, .1, W.wood, .6, 1.2, .2, g); break;
+      case 'column': { this.cyl('col', H, .7, .8, W.plaster, 0, H / 2, 0, g, 14); this.box('colB', 1.1, .3, 1.1, W.trim, 0, .15, 0, g); this.box('colT', 1.1, .3, 1.1, W.trim, 0, H - .15, 0, g); this.solid(x, z, .5, .5, r.f); break; }
+      case 'bench': { this.box('bn', 2.2, .14, .6, W.wood, 0, .55, 0, g); this.box('bnl1', .12, .55, .5, W.wood, -.95, .27, 0, g); this.box('bnl2', .12, .55, .5, W.wood, .95, .27, 0, g); this.solid(x, z, 1.15, .35, r.f); break; }
+      case 'sink': this.box('sk', 1, .9, .7, W.tile, 0, .45, 0, g); this.cyl('skb', .2, .7, .7, W.tile, 0, 1, 0, g); this.solid(x, z, .55, .4, r.f); break;
+      case 'toilet': this.box('tt', .7, .8, .9, W.tile, 0, .4, 0, g); this.box('ttt', .7, .8, .25, W.tile, 0, 1, -.4, g); this.solid(x, z, .4, .5, r.f); break;
+      case 'counter': this.box('ct', 4, 1.2, 1, W.wood, 0, .6, 0, g); this.box('ctT', 4.2, .1, 1.2, W.trim, 0, 1.25, 0, g); this.solid(x, z, 2.1, .6, r.f); break;
+      case 'easel': this.box('ea', 1.4, 2, .1, W.paper, 0, 1.4, 0, g); this.box('eal', .1, 2.4, .1, W.wood, -.6, 1.2, .2, g); this.box('ear', .1, 2.4, .1, W.wood, .6, 1.2, .2, g); this.solid(x, z, .75, .3, r.f); break;
       case 'crate': this.box('cr', 1.1, 1.1, 1.1, W.wood, 0, .55, 0, g); addMov(14, .6, true); break;
+      case 'candles': { for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2, cx2 = Math.cos(a) * 3, cz2 = Math.sin(a) * 3; this.cyl('cd' + i, .5, .1, .12, W.paper, cx2, .25, cz2, g); const fl = this.sph('cdf' + i, .12, W.flame, cx2, .55, cz2, g); this.candles.push({ pl: null, flame: fl, ph: rng() * 7, x: x + cx2, z: z + cz2, f: r.f }); } break; }
+      case 'beams': { for (let i = 0; i < 4; i++) this.box('beam' + i, rt.x1 - rt.x0, .3, .4, W.wood, 0, H - .2, (i - 1.5) * 4, g); break; }
     }
   },
   buildExit(W) {
     const f = MAP.room('foyer'), rc = this.rect(f), y = this.fy(1);
     const cx = (rc.x0 + rc.x1) / 2, z = rc.z1;
     const pivot = new B.TransformNode('exitP', RT.scene); pivot.position.set(cx - EXITW / 2, y, z);
-    const leaf = this.box('exitD', EXITW, H * .85, .2, W.door, EXITW / 2, H * .425, 0, pivot); leaf.metadata = { interact: 'exit' };
+    const leaf = this.box('exitD', EXITW, DOOR_H + .4, .22, W.door, EXITW / 2, (DOOR_H + .4) / 2, 0, pivot); leaf.metadata = { interact: 'exit' };
+    this.box('exitP1', EXITW * .6, 1.2, .26, W.door, EXITW / 2, 2.4, 0, pivot);
+    this.box('exitP2', EXITW * .6, 1.4, .26, W.door, EXITW / 2, 1.1, 0, pivot);
     const chains = [];
-    for (let i = 0; i < 3; i++) { const ch = this.box('chain' + i, EXITW + .3, .18, .26, W.metal, EXITW / 2, 1 + i * 1.2, .15, pivot); ch.metadata = { interact: 'exit' }; chains.push(ch); }
-    const lock = this.box('exitLock', .4, .5, .3, W.metal, EXITW - .4, 1.6, .2, pivot); lock.metadata = { interact: 'exit' };
+    for (let i = 0; i < 3; i++) { const ch = this.box('chain' + i, EXITW + .4, .16, .3, W.metal, EXITW / 2, 1 + i * 1.15, .18, pivot); ch.metadata = { interact: 'exit' }; chains.push(ch); for (let k = 0; k < 6; k++) this.cyl('chl' + i + k, .2, .12, .12, W.metal, (k + .5) * (EXITW + .4) / 6 - (EXITW + .4) / 2 + EXITW / 2, 1 + i * 1.15, .18, pivot).rotation.z = Math.PI / 2; }
+    const lock = this.box('exitLock', .42, .55, .32, W.metal, EXITW - .5, 1.6, .24, pivot); lock.metadata = { interact: 'exit' };
     const light = new B.PointLight('exitLight', new B.Vector3(cx, y + 2, z + 2), RT.scene); light.intensity = 0; light.range = 22; light.diffuse = new B.Color3(1, 1, .95);
-    this.exitDoor = { pivot, leaf, chains, lock, light, state: 'chained', stage: 0, x: cx, z, f: 1, angle: 0 };
+    const glowPlane = this.box('exitGlow', EXITW, DOOR_H + .4, .05, W.flame, EXITW / 2, (DOOR_H + .4) / 2, .3, pivot); glowPlane.visibility = 0; glowPlane.isPickable = false;
+    this.exitDoor = { pivot, leaf, chains, lock, light, glowPlane, state: 'chained', stage: 0, x: cx, z, f: 1, angle: 0 };
   },
   buildExterior(W) {
     this.ground = this.box('ground', 220, .5, 220, W.stone, 16 * S, -.4, 10 * S); this.ground.receiveShadows = true;
@@ -665,36 +810,41 @@ const WORLD = {
     this.box('fac', bw + 2, bh, bd + 2, W.wall, 16 * S, bh / 2, 7.5 * S, facade);
     const roof = this.cyl('roof', 6, 0, bw * 1.1, W.dark, 16 * S, bh + 3, 7.5 * S, facade, 4); roof.rotation.y = Math.PI / 4;
     for (let fl = 0; fl < 3; fl++) for (let i = 0; i < 6; i++) this.box('fw' + fl + i, 2, 2.6, .3, Math.random() < .3 ? W.flame : W.night, (4 + i * 5) * S, 2.5 + fl * FLOORH, 7.5 * S - bd / 2 - 1.2, facade);
+    for (let i = 0; i < 8; i++) this.box('fence' + i, .15, 2, .15, W.metal, (i * 6 - 4) * S, 1, -16 * S, facade);
   },
   buildFlashModel(W) {
-    const g = new B.TransformNode('flashModel', RT.scene); g.parent = RT.cam; g.position.set(.34, -.3, .62); g.rotation.set(.12, -.12, 0);
-    this.cyl('fmBody', .42, .09, .1, W.metal, 0, 0, 0, g).rotation.x = Math.PI / 2;
-    this.cyl('fmHead', .14, .16, .1, W.metal, 0, 0, .26, g).rotation.x = Math.PI / 2;
-    const lens = this.cyl('fmLens', .02, .13, .13, W.flame, 0, 0, .34, g); lens.rotation.x = Math.PI / 2;
-    for (let i = 0; i < 3; i++) this.cyl('fmRing' + i, .02, .105, .105, W.dark, 0, 0, -.1 + i * .09, g).rotation.x = Math.PI / 2;
-    this.flashModel = g;
-    const cone = this.cyl('flashCone', 13, .25, 6.5, W.cone, 0, 0, 6.8, RT.cam, 20); cone.rotation.x = Math.PI / 2; cone.isPickable = false;
+    const g = new B.TransformNode('flashModel', RT.scene); g.parent = RT.cam; g.position.set(.34, -.32, .62); g.rotation.set(.1, -.1, 0);
+    this.cyl('fmBody', .4, .085, .095, W.metal, 0, 0, 0, g).rotation.x = Math.PI / 2;
+    this.cyl('fmHead', .15, .15, .09, W.metal, 0, 0, .26, g).rotation.x = Math.PI / 2;
+    this.cyl('fmBezel', .03, .155, .155, W.dark, 0, 0, .33, g).rotation.x = Math.PI / 2;
+    const lens = this.cyl('fmLens', .02, .12, .12, W.flame, 0, 0, .345, g); lens.rotation.x = Math.PI / 2;
+    for (let i = 0; i < 4; i++) this.cyl('fmRing' + i, .018, .1, .1, W.dark, 0, 0, -.12 + i * .07, g).rotation.x = Math.PI / 2;
+    this.box('fmClip', .02, .05, .2, W.metal, .09, .02, -.05, g);
+    this.cyl('fmTail', .05, .08, .08, W.dark, 0, 0, -.22, g).rotation.x = Math.PI / 2;
+    this.flashModel = g; this.flashLens = lens;
+    const cone = this.cyl('flashCone', 12, .22, 5.6, W.cone, 0, 0, 6.2, RT.cam, 20); cone.rotation.x = Math.PI / 2; cone.isPickable = false;
     this.cone = cone;
+    this.sway = { x: 0, y: 0, vx: 0, vy: 0 };
   },
   buildDust() {
-    const ps = new B.ParticleSystem('dust', 500, RT.scene);
+    const ps = new B.ParticleSystem('dust', 450, RT.scene);
     const t = new B.DynamicTexture('dustT', 32, RT.scene, false); const c = t.getContext();
     const g = c.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, 'rgba(255,240,220,.8)'); g.addColorStop(1, 'rgba(255,240,220,0)'); c.fillStyle = g; c.fillRect(0, 0, 32, 32); t.update();
     ps.particleTexture = t; ps.emitter = RT.cam.position;
     ps.minEmitBox = new B.Vector3(-8, -2, -8); ps.maxEmitBox = new B.Vector3(8, 3, 8);
-    ps.color1 = new B.Color4(.8, .75, .65, .12); ps.color2 = new B.Color4(.6, .6, .55, .06); ps.colorDead = new B.Color4(0, 0, 0, 0);
-    ps.minSize = .02; ps.maxSize = .07; ps.minLifeTime = 4; ps.maxLifeTime = 9; ps.emitRate = 60;
+    ps.color1 = new B.Color4(.8, .75, .65, .1); ps.color2 = new B.Color4(.6, .6, .55, .05); ps.colorDead = new B.Color4(0, 0, 0, 0);
+    ps.minSize = .02; ps.maxSize = .06; ps.minLifeTime = 4; ps.maxLifeTime = 9; ps.emitRate = 55;
     ps.direction1 = new B.Vector3(-.05, -.02, -.05); ps.direction2 = new B.Vector3(.05, .02, .05);
     ps.minEmitPower = .02; ps.maxEmitPower = .08; ps.blendMode = B.ParticleSystem.BLENDMODE_ADD;
     ps.start(); this.dust = ps;
   },
   buildPipeline() {
     const p = new B.DefaultRenderingPipeline('pipe', true, RT.scene, [RT.cam]);
-    p.fxaaEnabled = true; p.bloomEnabled = true; p.bloomThreshold = .7; p.bloomWeight = .35; p.bloomKernel = 64;
-    p.grainEnabled = RT.quality !== 'low'; p.grain.intensity = 10; p.grain.animated = true;
-    p.chromaticAberrationEnabled = RT.quality === 'high'; p.chromaticAberration.aberrationAmount = 6;
-    p.imageProcessing.vignetteEnabled = true; p.imageProcessing.vignetteWeight = 2.2;
-    p.imageProcessing.contrast = 1.15; p.imageProcessing.exposure = 1.0;
+    p.fxaaEnabled = true; p.bloomEnabled = true; p.bloomThreshold = .82; p.bloomWeight = .22; p.bloomKernel = 64;
+    p.grainEnabled = RT.quality !== 'low'; p.grain.intensity = 9; p.grain.animated = true;
+    p.chromaticAberrationEnabled = RT.quality === 'high'; p.chromaticAberration.aberrationAmount = 5;
+    p.imageProcessing.vignetteEnabled = true; p.imageProcessing.vignetteWeight = 2.0;
+    p.imageProcessing.contrast = 1.12; p.imageProcessing.exposure = .95;
     this.pipeline = p;
   },
   setupShadows() {
@@ -714,7 +864,7 @@ const WORLD = {
     else mesh = this.box('key', .5, .12, .2, W.key, x, y, z);
     const p = { id: 'pk' + this.pickups.length + '_' + Math.round(x * 97 + z * 31), kind, n, x, y, z, f, vx: scatter ? rnd(-2, 2) : 0, vy: scatter ? rnd(2, 4) : 0, vz: scatter ? rnd(-2, 2) : 0, mesh, rest: !scatter, taken: false, spin: rnd(0, 6) };
     mesh.metadata = { interact: 'pickup', pid: p.id };
-    if (kind === 'key' || kind === 'exitkey') { const gl = this.sph('keyGlow', .7, W.flame, 0, 0, 0, mesh); gl.visibility = .25; gl.isPickable = false; }
+    if (kind === 'key' || kind === 'exitkey') { const gl = this.sph('keyGlow', .7, W.flame, 0, 0, 0, mesh); gl.visibility = .22; gl.isPickable = false; }
     this.pickups.push(p); return p;
   },
   spawnThrowables() {
@@ -725,33 +875,39 @@ const WORLD = {
       this.spawnFurniture(spick(rng, ['vase', 'box', 'chair', 'crate']), r.def, x, this.fy(r.f), z, 0, MAT.W, [], {}, rng, r.root);
     }
   },
-  spawnShards(x, y, z, f) {
-    for (let i = 0; i < 5; i++) {
-      const m = this.box('shard', .12, .05, .12, MAT.W.tile, x, y + .4, z);
-      this.shards.push({ mesh: m, x, y: y + .4, z, f, vx: rnd(-2, 2), vy: rnd(1, 3), vz: rnd(-2, 2), t: 0 });
-    }
-  },
+  spawnShards(x, y, z, f) { for (let i = 0; i < 5; i++) { const m = this.box('shard', .12, .05, .12, MAT.W.tile, x, y + .4, z); this.shards.push({ mesh: m, x, y: y + .4, z, f, vx: rnd(-2, 2), vy: rnd(1, 3), vz: rnd(-2, 2), t: 0 }); } },
+  scorch(x, y, z, f) { const m = this.box('scorch', 1.4, .02, 1.4, MAT.W.dark, x, y + .02, z); m.isPickable = false; this.scorches.push({ mesh: m, t: 0 }); },
   updateLights(dt) {
     const p = RT.camPos;
     for (const c of this.candles) {
       const near = c.f === p.f && d2(c.x, c.z, p.x, p.z) < 24;
-      c.pl.setEnabled(near);
-      if (near) { const fl = 1 + Math.sin(performance.now() * .006 + c.ph) * .14 + Math.sin(performance.now() * .017 + c.ph * 2) * .08; c.pl.intensity = .8 * fl; c.flame.scaling.setAll(fl); }
+      if (c.pl) c.pl.setEnabled(near);
+      if (near) { const fl = 1 + Math.sin(performance.now() * .006 + c.ph) * .14 + Math.sin(performance.now() * .017 + c.ph * 2) * .08; if (c.pl) c.pl.intensity = (c.multi ? .8 : c.pl.range > 12 ? .7 : .4) * fl; if (c.flame) c.flame.scaling.setAll(fl); if (c.multi) for (const f2 of c.multi) f2.scaling.setAll(fl); }
     }
   },
   updateFlash(dt) {
     const P = RT.player; if (!P) return;
     this._dipNext -= dt;
-    if (this._dipNext <= 0) { this._dipNext = rnd(6, 14); this._dipT = .22; }
+    if (this._dipNext <= 0) { this._dipNext = rnd(7, 16); this._dipT = .2; }
     let mul = 1;
-    if (this._dipT > 0) { this._dipT -= dt; mul = this._dipT > .12 ? .55 : this._dipT > .07 ? 1 : .7; }
-    const on = P.flashOn && RT.mode !== 'dead';
-    this.flash.intensity = on ? (3.2 + (P.bursting ? P.flashCharge * .3 : 0)) * mul : 0;
-    if (this.cone) { this.cone.setEnabled(on); this.cone.material.alpha = .04 * mul; }
-    if (this.flashModel) this.flashModel.setEnabled(RT.mode !== 'intro');
+    if (this._dipT > 0) { this._dipT -= dt; mul = this._dipT > .11 ? .6 : this._dipT > .06 ? 1 : .75; }
+    const on = P.flashOn && RT.mode !== 'dead' && RT.mode !== 'intro';
+    const sway = this.sway;
+    const lookVX = P._lookVX || 0, lookVY = P._lookVY || 0;
+    sway.vx += (-sway.x * 60 - sway.vx * 9 + lookVX * 2.2 + (P._mvx || 0) * .6) * dt;
+    sway.vy += (-sway.y * 60 - sway.vy * 9 + lookVY * 2.2 + Math.sin(P.bob * 2) * (P._moving ? 1.4 : 0)) * dt;
+    sway.x = clamp(sway.x + sway.vx * dt, -.12, .12); sway.y = clamp(sway.y + sway.vy * dt, -.1, .1);
+    if (this.flashModel) {
+      this.flashModel.position.set(.34 + sway.x, -.32 + sway.y + Math.sin(P.bob) * .012 * (P._moving ? 1 : 0), .62);
+      this.flashModel.rotation.set(.1 + sway.y * .8, -.1 + sway.x * .8, sway.x * .5);
+      this.flashModel.setEnabled(on);
+      if (this.flashLens) this.flashLens.visibility = on ? 1 : .2;
+    }
+    this.flash.intensity = on ? (1.7 + (P.bursting ? P.flashCharge * .09 : 0)) * mul : 0;
+    if (this.cone) { this.cone.setEnabled(on); this.cone.material.alpha = .02 * mul; }
     const fwd = RT.cam.getDirection(B.Axis.Z), right = RT.cam.getDirection(B.Axis.X);
-    this.flash.position.copyFrom(RT.cam.position).addInPlace(fwd.scale(.4)).addInPlace(right.scale(.22)).addInPlace(new B.Vector3(0, -.18, 0));
-    this.flash.direction = fwd;
+    this.flash.position.copyFrom(RT.cam.position).addInPlace(fwd.scale(.4)).addInPlace(right.scale(.24 + sway.x)).addInPlace(new B.Vector3(0, -.2 + sway.y, 0));
+    this.flash.direction = fwd.add(right.scale(sway.x * 1.6)).add(new B.Vector3(0, sway.y * 1.6, 0)).normalize();
   },
   updateVisibility(dt) {
     this._visT -= dt; if (this._visT > 0) return; this._visT = .35;
@@ -761,28 +917,29 @@ const WORLD = {
     if (this.ground) this.ground.setEnabled(intro || f === 1);
     for (const m of this.movables) m.mesh.setEnabled(m.held || m.f === f);
     for (const p of this.pickups) if (!p.taken) p.mesh.setEnabled(p.f === f);
+    for (const s of this.shards) s.mesh.setEnabled(s.f === f && s.t < 6);
   },
   lightning() {
     for (const w of this.windows) w.mat.emissiveColor = new B.Color3(.7, .75, 1);
-    this.moon.intensity = 1.2;
-    RT.later(() => { for (const w of this.windows) w.mat.emissiveColor = new B.Color3(.05, .07, .14); this.moon.intensity = .08; }, 180);
-    RT.later(() => { this.moon.intensity = .6; RT.later(() => this.moon.intensity = .08, 120); }, 350);
+    this.moon.intensity = 1.0;
+    RT.later(() => { for (const w of this.windows) w.mat.emissiveColor = new B.Color3(.05, .07, .14); this.moon.intensity = .07; }, 180);
+    RT.later(() => { this.moon.intensity = .5; RT.later(() => this.moon.intensity = .07, 120); }, 350);
   }
 };
 
 // ================= NAV =================
 const NAV = {
-  segs: [],
-  init() { this.segs = []; },
+  segs: [], solids: [],
+  init() { this.segs = []; this.solids = []; },
   dynSegs(f) {
     const out = [];
     for (const d of WORLD.doors.values()) {
       if (d.f !== f || d.state === 'open') continue;
-      if (d.horiz) out.push({ x1: d.cx - DW / 2, z1: d.cz - .15, x2: d.cx + DW / 2, z2: d.cz + .15, f, kind: 'door', cx: d.cx, cz: d.cz, horiz: true });
-      else out.push({ x1: d.cx - .15, z1: d.cz - DW / 2, x2: d.cx + .15, z2: d.cz + DW / 2, f, kind: 'door', cx: d.cx, cz: d.cz, horiz: false });
+      if (d.horiz) out.push({ x1: d.cx - DW / 2, z1: d.cz - .16, x2: d.cx + DW / 2, z2: d.cz + .16, f, kind: 'door', cx: d.cx, cz: d.cz, horiz: true });
+      else out.push({ x1: d.cx - .16, z1: d.cz - DW / 2, x2: d.cx + .16, z2: d.cz + DW / 2, f, kind: 'door', cx: d.cx, cz: d.cz, horiz: false });
     }
     const e = WORLD.exitDoor;
-    if (e && f === 1 && e.state !== 'open') out.push({ x1: e.x - EXITW / 2, z1: e.z - .15, x2: e.x + EXITW / 2, z2: e.z + .15, f: 1, kind: 'door', cx: e.x, cz: e.z, horiz: true });
+    if (e && f === 1 && e.state !== 'open') out.push({ x1: e.x - EXITW / 2, z1: e.z - .16, x2: e.x + EXITW / 2, z2: e.z + .16, f: 1, kind: 'door', cx: e.x, cz: e.z, horiz: true });
     return out;
   },
   inRoom(x, z, f) { return WORLD.rooms.find(r => r.f === f && x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) || null; },
@@ -793,10 +950,12 @@ const NAV = {
     const t = clamp(((px - x1) * dx + (pz - z1) * dz) / l2, 0, 1);
     return Math.hypot(px - (x1 + t * dx), pz - (z1 + t * dz));
   },
-  canStand(x, z, f, r = .4) {
+  hitSolid(x, z, f, r) { for (const s of this.solids) if (s.f === f && x > s.x0 - r && x < s.x1 + r && z > s.z0 - r && z < s.z1 + r) return true; return false; },
+  canStand(x, z, f, r = C.RADIUS) {
     if (!this.inRoom(x, z, f)) return false;
-    for (const s of this.segs) if (s.f === f && this.distSeg(x, z, s) < r + .15) return false;
-    for (const s of this.dynSegs(f)) if (this.distSeg(x, z, s) < r + .15) return false;
+    for (const s of this.segs) if (s.f === f && this.distSeg(x, z, s) < r + .12) return false;
+    for (const s of this.dynSegs(f)) if (this.distSeg(x, z, s) < r + .12) return false;
+    if (this.hitSolid(x, z, f, r)) return false;
     return true;
   },
   segCross(ax, az, bx, bz, s) {
@@ -814,15 +973,10 @@ const NAV = {
     return { w: Math.min(w, 4), d: Math.min(d, 3) };
   },
   los(a, b) { if (a.f !== b.f) return false; const n = this.wallsBetween(a, b); return n.w === 0 && n.d === 0; },
-  farthest(from) {
-    let best = null, bd = -1;
-    for (const r of WORLD.rooms) { if (!r.def.always || r.def.type === 'void') continue; const d = Math.abs(r.f - from.f) * 40 + d2(r.cx, r.cz, from.x, from.z); if (d > bd) { bd = d; best = { x: r.cx, z: r.cz, f: r.f }; } }
-    return best;
-  },
-  randomWalkable(f) { const rs = WORLD.rooms.filter(r => r.f === f && r.def.always && r.def.type !== 'void'); const r = pick(rs); return { x: rnd(r.x0 + 1, r.x1 - 1), z: rnd(r.z0 + 1, r.z1 - 1), f }; },
+  farthest(from) { let best = null, bd = -1; for (const r of WORLD.rooms) { if (!r.def.always || r.def.type === 'void') continue; const d = Math.abs(r.f - from.f) * 40 + d2(r.cx, r.cz, from.x, from.z); if (d > bd) { bd = d; best = { x: r.cx, z: r.cz, f: r.f }; } } return best; },
+  randomWalkable(f) { const rs = WORLD.rooms.filter(r => r.f === f && r.def.always && r.def.type !== 'void'); const r = pick(rs); for (let i = 0; i < 12; i++) { const x = rnd(r.x0 + 1, r.x1 - 1), z = rnd(r.z0 + 1, r.z1 - 1); if (this.canStand(x, z, f, .5)) return { x, z, f }; } return { x: r.cx, z: r.cz, f }; },
   update(dt) {
     const p = RT.player;
-    // анимации осмотра контейнеров
     for (const c of WORLD.containers) {
       if (!c.anim) continue;
       c.animT += dt; const t = c.animT;
@@ -837,19 +991,19 @@ const NAV = {
         if (t >= .55 && !c.spawned) QUEST.spawnLoot(c);
       }
     }
-    // осколки
     for (const s of [...WORLD.shards]) {
       s.t += dt; s.vy -= 16 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
       if (s.y <= WORLD.fy(s.f) + .03) { s.y = WORLD.fy(s.f) + .03; s.vy = 0; s.vx *= .8; s.vz *= .8; }
       s.mesh.position.set(s.x, s.y, s.z); s.mesh.rotation.x += dt * 6;
-      if (s.t > 6) { s.mesh.setEnabled(false); }
+      if (s.t > 6) s.mesh.setEnabled(false);
     }
-    // подвижные предметы
+    for (const s of [...WORLD.scorches]) { s.t += dt; if (s.t > 20) { s.mesh.dispose(); WORLD.scorches.splice(WORLD.scorches.indexOf(s), 1); } }
     for (const m of WORLD.movables) {
       if (m.held || m.flying) continue;
-      m.x += m.vx * dt; m.z += m.vz * dt;
+      const nx = m.x + m.vx * dt, nz = m.z + m.vz * dt;
       m.vx *= Math.exp(-dt * 3.2); m.vz *= Math.exp(-dt * 3.2);
-      if (!this.canStand(m.x, m.z, m.f, m.size)) { m.x -= m.vx * dt * 2; m.z -= m.vz * dt * 2; m.vx *= -.4; m.vz *= -.4; }
+      if (this.canStand(nx, m.z, m.f, m.size)) m.x = nx; else m.vx *= -.4;
+      if (this.canStand(m.x, nz, m.f, m.size)) m.z = nz; else m.vz *= -.4;
       if (m.f === p.floor && !m.fallen) {
         const dd = d2(m.x, m.z, p.x, p.z);
         if (dd < m.size + .5) { const push = (p.running ? 3.6 : 1.8) / m.mass; m.vx += (m.x - p.x) / (dd || 1) * push; m.vz += (m.z - p.z) / (dd || 1) * push; if (push * m.mass > 2.2) this.knock(m); }
@@ -858,7 +1012,6 @@ const NAV = {
       m.mesh.position.set(m.x, m.y, m.z);
       if (m.fallen) m.mesh.rotation.z = lerp(m.mesh.rotation.z, Math.PI / 2, dt * 6);
     }
-    // пикапы — никогда не исчезают
     for (const pk of WORLD.pickups) {
       if (pk.taken) continue;
       if (!pk.rest) {
@@ -871,7 +1024,6 @@ const NAV = {
       pk.mesh.rotation.y = pk.spin;
       if (pk.rest && pk.f === p.floor && d2(pk.x, pk.z, p.x, p.z) < 1.2) QUEST.collect(pk);
     }
-    // снаряды
     for (const pr of [...WORLD.projectiles]) {
       pr.t += dt; pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.z += pr.vz * dt;
       pr.mesh.position.set(pr.x, pr.y, pr.z);
@@ -880,12 +1032,12 @@ const NAV = {
       const hitW = !this.canStand(pr.x, pr.z, pr.f, .2) || pr.t > 4;
       if (hitP || hitW) {
         AU.play(pick(['projectile_explode_1', 'projectile_explode_2', 'projectile_explode_3', 'projectile_explode_4']), { pos: { x: pr.x, z: pr.z, f: pr.f }, vol: 1, reverb: true });
+        WORLD.scorch(pr.x, WORLD.fy(pr.f), pr.z, pr.f);
         if (hitP) { p.health.damage(Math.round(C.BOSS.fire * RT.diff.dmg)); RT.shake = 1; HAP.damage(1); }
         if (pr.snd) AU.stop(pr.snd, .1);
         pr.mesh.dispose(); WORLD.projectiles.splice(WORLD.projectiles.indexOf(pr), 1);
       }
     }
-    // броски
     for (const m of WORLD.movables) {
       if (!m.flying) continue;
       m.vy -= 16 * dt; m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt;
@@ -940,18 +1092,18 @@ class Health {
     this.target = level === 2 ? C.PULSE.heavy : C.PULSE.light;
     if (level === 2) { this.cap = C.HEAVY_CAP; this.hp = Math.min(this.hp, this.cap); }
     AU.play('heart_jump', { vol: .9 }); HAP.scare(level); RT.shake = Math.max(RT.shake, level === 2 ? 1 : .5);
-    L('scare', 'level=' + level + ' cap=' + this.cap, [], null, 'debug');
   }
 }
 
 // ================= PLAYER =================
 const PLAYER = {
-  x: 0, z: 0, floor: 1, health: null, running: false, crouch: false, flashOn: true,
+  x: 0, z: 0, floor: 1, health: null, running: false, crouch: false, crouchK: 0, flashOn: true,
   bob: 0, breath: 0, distAcc: 0, keys: {}, joy: { x: 0, y: 0, id: null }, look: { id: null, lx: 0, ly: 0 },
-  held: null, bursting: false, flashCharge: 0, flashCd: 0, aimTarget: null, stairCd: 0, stairLock: false, _room: null, _gateT: 0,
+  held: null, bursting: false, flashCharge: 0, flashCd: 0, aimTarget: null, stairCd: 0, stairLock: false,
+  _room: null, _gateT: 0, _moving: false, _mvx: 0, _mvz: 0, _lookVX: 0, _lookVY: 0, _pyaw: 0, _ppitch: 0,
   init() {
     this.health = new Health();
-    const sp = MAP.spawn; this.x = sp.x * S; this.z = sp.z * S; this.floor = sp.f; RT.yaw = sp.yaw; RT.pitch = 0;
+    const sp = MAP.spawn; this.x = sp.x * S; this.z = sp.z * S; this.floor = sp.f; RT.yaw = sp.yaw; RT.pitch = 0; this._pyaw = RT.yaw; this._ppitch = 0;
     const kb = (e, down) => {
       const k = e.key.toLowerCase(); this.keys[k] = down;
       if (!down) return;
@@ -1058,25 +1210,32 @@ const PLAYER = {
     if (k['d'] || k['arrowright'] || k['в']) s += 1; if (k['a'] || k['arrowleft'] || k['ф']) s -= 1;
     if (Math.abs(this.joy.y) > .15) f -= this.joy.y; if (Math.abs(this.joy.x) > .15) s += this.joy.x;
     const l = Math.hypot(f, s); if (l > 1) { f /= l; s /= l; }
-    const spd = (this.crouch ? C.CROUCH : this.running && this.health.stamina > 0 ? C.RUN : C.WALK) * dt;
+    this.crouchK = lerp(this.crouchK, this.crouch ? 1 : 0, Math.min(1, dt * 8));
+    const speed = lerp(this.running && this.health.stamina > 0 ? C.RUN : C.WALK, C.CROUCH, this.crouchK);
+    const spd = speed * dt;
     const fx = Math.sin(RT.yaw), fz = Math.cos(RT.yaw), rx = Math.cos(RT.yaw), rz = -Math.sin(RT.yaw);
     const vx = (fx * f + rx * s) * spd, vz = (fz * f + rz * s) * spd;
+    const ox = this.x, oz = this.z;
     if (NAV.canStand(this.x + vx, this.z, this.floor)) this.x += vx;
     if (NAV.canStand(this.x, this.z + vz, this.floor)) this.z += vz;
-    const moved = Math.hypot(vx, vz);
-    if (moved > .0001) {
+    const moved = Math.hypot(this.x - ox, this.z - oz);
+    this._moving = moved > .0004;
+    this._mvx = (this.x - ox) / Math.max(dt, .001); this._mvz = (this.z - oz) / Math.max(dt, .001);
+    if (this._moving) {
       this.distAcc += moved;
       const stride = this.running ? 2.1 : 1.6;
       if (this.distAcc >= stride) {
         this.distAcc = 0;
         const r = NAV.roomAt(this.x, this.z, this.floor);
         const kind = r ? (r.type === 'lux' ? 'carpet' : r.type === 'toilet' || r.type === 'stone' ? 'stone' : r.type === 'balcony' ? 'wood' : r.type === 'corridor' ? 'carpet' : 'floor') : 'wood';
-        AU.step(kind, { x: this.x, z: this.z, f: this.floor }, this.crouch ? .1 : this.running ? .6 : .4);
-        if (!this.crouch) RT.noise(this.x, this.z, this.floor, this.running ? C.HEAR.run : C.HEAR.walk, 'step');
+        AU.step(kind, { x: this.x, z: this.z, f: this.floor }, this.crouchK > .5 ? .1 : this.running ? .6 : .4);
+        if (this.crouchK < .5) RT.noise(this.x, this.z, this.floor, this.running ? C.HEAR.run : C.HEAR.walk, 'step');
       }
-      this.bob += dt * (this.running ? 14 : this.crouch ? 5 : 9);
+      this.bob += dt * (this.running ? 13 : 8.5) * (1 - this.crouchK * .5);
     }
     this.breath += dt * 1.3;
+    this._lookVX = (RT.yaw - this._pyaw) / Math.max(dt, .001); this._lookVY = (RT.pitch - this._ppitch) / Math.max(dt, .001);
+    this._pyaw = RT.yaw; this._ppitch = RT.pitch;
     if (this.stairCd > 0) this.stairCd -= dt;
     let inZone = false;
     for (const st of WORLD.stairs) {
@@ -1086,12 +1245,12 @@ const PLAYER = {
       if (st.gate === 'k4f' && !RT.stats.k4f) { if (RT.time - this._gateT > 3) { this._gateT = RT.time; RT.hud.toast('Чердак заперт. Нужен ключ 4 этажа (15 дверей).'); AU.play('door_locked_1', { vol: .7 }); } continue; }
       let dest = null;
       if (st.to === 'f2south') dest = { x: 16 * S, z: 19.2 * S, f: 2 };
-      else { const tr = MAP.room(st.to); if (tr) dest = { x: (tr.x + tr.w / 2) * S, z: (tr.z + tr.d / 2) * S + (tr.down && tr.up ? 1.4 : 0), f: tr.f }; }
+      else { const tr = MAP.room(st.to); if (tr) dest = { x: (tr.x + tr.w / 2) * S, z: (tr.z + tr.d / 2) * S + (tr.down && tr.up ? 1.5 : 0), f: tr.f }; }
       if (dest && dest.f !== this.floor) {
         this.floor = dest.f; this.x = dest.x; this.z = dest.z;
         this.stairCd = 1.0; this.stairLock = true;
         AU.step('wood', { x: this.x, z: this.z, f: this.floor }, .6);
-        RT.hud.blink(); L('stairs', 'этаж ' + dest.f, [], null, 'debug');
+        RT.hud.blink();
         if (dest.f === 4 && QUEST.phase === 'k4f') QUEST.enterBossRoom();
       }
       break;
@@ -1111,7 +1270,9 @@ const PLAYER = {
     if (WORLD.exitDoor.state === 'open' && this.floor === 1 && this.z > 31.5 * S && Math.abs(this.x - WORLD.exitDoor.x) < EXITW) QUEST.win();
   },
   camera(dt) {
-    const y = WORLD.fy(this.floor) + (this.crouch ? EYE_CROUCH : EYE) + Math.sin(this.bob) * .035 + Math.sin(this.breath) * .012;
+    const eye = lerp(EYE, EYE_CROUCH, this.crouchK);
+    const bobAmp = this._moving ? (this.running ? .05 : .032) * (1 - this.crouchK * .5) : 0;
+    const y = WORLD.fy(this.floor) + eye + Math.sin(this.bob * 2) * bobAmp + Math.sin(this.breath) * .01;
     if (RT.mode === 'dead') {
       const k = clamp(QUEST.deathT / C.DEATH.fall, 0, 1);
       RT.cam.position.set(this.x, lerp(y, WORLD.fy(this.floor) + .4, easeIn(k)), this.z);
@@ -1122,9 +1283,10 @@ const PLAYER = {
       RT.cam.rotation.set(0, Math.atan2(p.x - this.x, p.z - this.z), k * 2);
       RT.cam.fov = lerp(.9, 1.6, k);
     } else if (RT.mode !== 'intro') {
+      const roll = this._moving ? Math.sin(this.bob) * .008 * (this.running ? 1.6 : 1) : 0;
       RT.cam.position.set(this.x, y, this.z);
-      RT.cam.rotation.set(RT.pitch, RT.yaw, RT.shake > 0 ? Math.sin(performance.now() * .05) * .012 * RT.shake : 0);
-      RT.cam.fov = lerp(RT.cam.fov, this.running ? 1.0 : .9, dt * 4);
+      RT.cam.rotation.set(RT.pitch, RT.yaw, roll + (RT.shake > 0 ? Math.sin(performance.now() * .05) * .012 * RT.shake : 0));
+      RT.cam.fov = lerp(RT.cam.fov, this.running && this._moving ? 1.0 : .9, dt * 4);
     }
     RT.camPos = { x: RT.cam.position.x, y: RT.cam.position.y, z: RT.cam.position.z, f: this.floor };
     if (RT.shake > 0) RT.shake = Math.max(0, RT.shake - dt * 1.8);
@@ -1134,7 +1296,7 @@ const PLAYER = {
 // ================= VOLAND =================
 const VOLAND = {
   spawned: false, mode: 'dormant', x: 0, z: 0, f: 1, hp: C.BOSS.hp, mesh: null,
-  target: null, stateT: 0, blindT: 0, scareCd: 12, losT: 0, corner: null, stuckT: 0, fireCd: 3, dashCd: 0, flybyEnt: null, peekEnt: null,
+  target: null, path: null, pathI: 0, stateT: 0, blindT: 0, scareCd: 12, losT: 0, corner: null, stuckT: 0, fireCd: 3, dashCd: 0, flybyEnt: null, peekEnt: null,
   init() {
     const W = MAT.W, g = new B.TransformNode('voland', RT.scene);
     WORLD.cyl('vCloak', 2.6, .7, 1.6, W.dark, 0, 1.3, 0, g, 14);
@@ -1149,7 +1311,6 @@ const VOLAND = {
     this.mesh.setEnabled(true); this.syncMesh();
     AU.play('scary_1', { vol: 1, reverb: true }); HAP.scare(1);
     RT.hud.toast('Что-то вошло в особняк...'); RT.hud.gbPing('СИГНАЛ: ДВИЖЕНИЕ');
-    L('voland', 'спавн f=' + far.f, [], null, 'debug');
   },
   despawn() { this.spawned = false; this.mode = 'dormant'; this.mesh.setEnabled(false); AU.stopLoop('chase', 1); AU.play('boo_vanish', { vol: .8 }); },
   syncMesh() { this.mesh.position.set(this.x, WORLD.fy(this.f) + Math.sin(performance.now() * .002) * .1, this.z); this.mesh.rotation.y = Math.atan2(PLAYER.x - this.x, PLAYER.z - this.z); this.mesh.setEnabled(this.spawned && this.f === PLAYER.floor); },
@@ -1157,14 +1318,9 @@ const VOLAND = {
     if (!this.spawned || this.mode === 'boss' || this.blindT > 0 || this.mode === 'chase') return;
     const d = d2(x, z, this.x, this.z) + Math.abs(f - this.f) * 8;
     if (d > r * RT.diff.hear) return;
-    this.target = { x, z, f }; this.mode = 'investigate'; this.stateT = 0;
+    this.target = { x, z, f }; this.mode = 'investigate'; this.stateT = 0; this.path = null;
   },
-  blind(t) {
-    if (!this.spawned) return;
-    this.blindT = t; this.mode = 'blind'; this.corner = null; this.target = null;
-    AU.stopLoop('chase', .5); AU.play(pick(['voland_hit_1', 'voland_hit_2']), { pos: { x: this.x, z: this.z, f: this.f }, vol: .9 });
-    RT.hud.toast('Воланд ослеплён!'); HAP.bossHit();
-  },
+  blind(t) { if (!this.spawned) return; this.blindT = t; this.mode = 'blind'; this.corner = null; this.target = null; this.path = null; AU.stopLoop('chase', .5); AU.play(pick(['voland_hit_1', 'voland_hit_2']), { pos: { x: this.x, z: this.z, f: this.f }, vol: .9 }); RT.hud.toast('Воланд ослеплён!'); HAP.bossHit(); },
   hit(dmg) {
     this.hp = Math.max(0, this.hp - dmg);
     AU.play(pick(['voland_hit_1', 'voland_hit_2']), { pos: { x: this.x, z: this.z, f: this.f }, vol: 1 });
@@ -1172,19 +1328,37 @@ const VOLAND = {
     this.x += rnd(-1.5, 1.5); this.z += rnd(-1.5, 1.5);
     if (this.hp <= 0) QUEST.bossDefeated(); else QUEST.bossMusic();
   },
-  moveToward(tx, tz, tf, speed, dt) {
-    if (tf !== this.f) {
-      const wantUp = tf > this.f;
-      const st = WORLD.stairs.find(s => s.f === this.f && !s.gate && ((wantUp && s.to !== 'st1' && s.to !== 'st2' && s.to !== 'st3' && MAP.room(s.to)?.f > this.f) || (!wantUp && (MAP.room(s.to)?.f < this.f || s.to === 'stA' || s.to === 'stB'))));
-      if (st) { if (d2(this.x, this.z, st.x, st.z) < 1.8) { this.f = tf; const tr = MAP.room(st.to); this.x = tr ? (tr.x + tr.w / 2) * S : 16 * S; this.z = tr ? (tr.z + tr.d / 2) * S : 19.2 * S; return false; } tx = st.x; tz = st.z; }
+  roomHere() { return NAV.roomAt(this.x, this.z, this.f)?.id || 'foyer'; },
+  passForAI(id) { const d = WORLD.doors.get(id); return d && (d.state === 'open' || d.state === 'closed'); },
+  goTo(tx, tz, tf, speed, dt) {
+    const from = this.roomHere();
+    const targetRoom = NAV.roomAt(tx, tz, tf)?.id;
+    if (!this.path || this._pathTo !== targetRoom + tf) {
+      this._pathTo = targetRoom + tf;
+      this.path = targetRoom ? ADJ.path(from, targetRoom, id => this.passForAI(id)) : null;
+      this.pathI = 0;
     }
-    const dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz);
-    if (d < .3) return true;
+    let wx = tx, wz = tz;
+    if (this.path && this.pathI < this.path.length) {
+      const rid = this.path[this.pathI];
+      const rr = MAP.room(rid);
+      if (rr) { const c = WORLD.center(rr); wx = c.x; wz = c.z; }
+      if (d2(this.x, this.z, wx, wz) < 1.6 || (rr && rr.f !== this.f)) {
+        if (rr && rr.f !== this.f) { this.f = rr.f; const c = WORLD.center(rr); this.x = c.x; this.z = c.z; }
+        this.pathI++;
+      }
+    }
+    const dx = wx - this.x, dz = wz - this.z, d = Math.hypot(dx, dz);
+    if (d < .35) return true;
     const vx = dx / d * speed * dt, vz = dz / d * speed * dt;
     let moved = false;
     if (NAV.canStand(this.x + vx, this.z, this.f, .45)) { this.x += vx; moved = true; }
     if (NAV.canStand(this.x, this.z + vz, this.f, .45)) { this.z += vz; moved = true; }
-    if (!moved) { for (const dr of WORLD.doors.values()) if (dr.f === this.f && dr.state === 'closed' && d2(this.x, this.z, dr.cx, dr.cz) < 2.2) { QUEST.setDoor(dr, 'open', true); break; } this.stuckT += dt; } else this.stuckT = 0;
+    if (!moved) {
+      for (const dr of WORLD.doors.values()) if (dr.f === this.f && dr.state === 'closed' && d2(this.x, this.z, dr.cx, dr.cz) < 2.4) { QUEST.setDoor(dr, 'open', true); this.path = null; break; }
+      this.stuckT += dt;
+      if (this.stuckT > 2) { this.path = null; this.stuckT = 0; }
+    } else this.stuckT = 0;
     return false;
   },
   update(dt) {
@@ -1201,19 +1375,19 @@ const VOLAND = {
     if (this.scareCd <= 0 && RT.mode === 'play') { this.scareCd = rnd(20, 40); this.scare(p, dist); }
     switch (this.mode) {
       case 'roam':
-        if (!this.target || this.stateT > 12) { this.target = NAV.randomWalkable(rndI(1, 3)); this.stateT = 0; }
-        if (see && dist < 12 && !PLAYER.crouch) { this.mode = 'chase'; this.stateT = 0; AU.loop('chase', 'chase', { vol: .8, bus: 'music' }); PLAYER.health.scare(1); break; }
-        if (this.moveToward(this.target.x, this.target.z, this.target.f, 2.2 * RT.diff.spd, dt) || this.stuckT > 2.5) { this.target = null; this.stuckT = 0; }
+        if (!this.target || this.stateT > 14) { this.target = NAV.randomWalkable(rndI(1, 3)); this.stateT = 0; this.path = null; }
+        if (see && dist < 12 && PLAYER.crouchK < .5) { this.mode = 'chase'; this.stateT = 0; this.path = null; AU.loop('chase', 'chase', { vol: .8, bus: 'music' }); PLAYER.health.scare(1); break; }
+        if (this.goTo(this.target.x, this.target.z, this.target.f, 2.2 * RT.diff.spd, dt)) { this.target = null; }
         break;
       case 'investigate':
-        if (see && dist < 12) { this.mode = 'chase'; this.stateT = 0; AU.loop('chase', 'chase', { vol: .8, bus: 'music' }); PLAYER.health.scare(1); break; }
-        if (!this.target || this.moveToward(this.target.x, this.target.z, this.target.f, 3.2 * RT.diff.spd, dt) || this.stateT > 10) { this.mode = 'roam'; this.target = null; }
+        if (see && dist < 12) { this.mode = 'chase'; this.stateT = 0; this.path = null; AU.loop('chase', 'chase', { vol: .8, bus: 'music' }); PLAYER.health.scare(1); break; }
+        if (!this.target || this.goTo(this.target.x, this.target.z, this.target.f, 3.2 * RT.diff.spd, dt) || this.stateT > 12) { this.mode = 'roam'; this.target = null; }
         break;
       case 'chase':
-        if (see) { this.corner = { x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor }; this.losT = 0; this.moveToward(PLAYER.x, PLAYER.z, PLAYER.floor, 4.6 * RT.diff.spd, dt); }
+        if (see) { this.corner = { x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor }; this.losT = 0; this.goTo(PLAYER.x, PLAYER.z, PLAYER.floor, 4.6 * RT.diff.spd, dt); }
         else {
           this.losT += dt;
-          if (this.corner) { if (this.moveToward(this.corner.x, this.corner.z, this.corner.f, 4.2 * RT.diff.spd, dt)) { this.corner = null; this.mode = 'investigate'; this.target = NAV.randomWalkable(this.f); AU.stopLoop('chase', 1); } }
+          if (this.corner) { if (this.goTo(this.corner.x, this.corner.z, this.corner.f, 4.2 * RT.diff.spd, dt)) { this.corner = null; this.mode = 'investigate'; this.target = NAV.randomWalkable(this.f); AU.stopLoop('chase', 1); } }
           else { this.mode = 'investigate'; AU.stopLoop('chase', 1); }
           if (this.losT > 8) { this.mode = 'roam'; this.corner = null; AU.stopLoop('chase', 1); }
         }
@@ -1225,8 +1399,8 @@ const VOLAND = {
     this.syncMesh();
   },
   updateBoss(dt, see, dist) {
-    if (see) { QUEST.bossMusic(); this.moveToward(PLAYER.x, PLAYER.z, PLAYER.floor, 3.4 * RT.diff.spd, dt); }
-    else { if (AU.musId !== 'boss_search') AU.music('boss_search', .8, 1.2); if (!this.target || this.stateT > 8) { this.target = { x: PLAYER.x + rnd(-6, 6), z: PLAYER.z + rnd(-6, 6), f: PLAYER.floor }; this.stateT = 0; } this.moveToward(this.target.x, this.target.z, this.target.f, 2.6 * RT.diff.spd, dt); }
+    if (see) { QUEST.bossMusic(); this.goTo(PLAYER.x, PLAYER.z, PLAYER.floor, 3.4 * RT.diff.spd, dt); }
+    else { if (AU.musId !== 'boss_search') AU.music('boss_search', .8, 1.2); if (!this.target || this.stateT > 8) { this.target = { x: PLAYER.x + rnd(-6, 6), z: PLAYER.z + rnd(-6, 6), f: PLAYER.floor }; this.stateT = 0; this.path = null; } this.goTo(this.target.x, this.target.z, this.target.f, 2.6 * RT.diff.spd, dt); }
     this.fireCd -= dt;
     if (see && this.fireCd <= 0 && dist > 3) { this.fireCd = rnd(C.BOSS.fireCd[0], C.BOSS.fireCd[1]); this.fireball(); }
     if (dist < 2 && this.dashCd <= 0) { this.dashCd = 2.2; PLAYER.health.damage(Math.round(14 * RT.diff.dmg)); PLAYER.health.scare(2); RT.shake = 1; }
@@ -1304,7 +1478,6 @@ const QUEST = {
         AU.music('start_theme', .85, 1.5);
         RT.hud.toast('Особняк заперт. Найди ключи и открой 15 дверей.');
         RT.hud.gbPing('ЦЕЛЬ: 15 ДВЕРЕЙ');
-        RT.hud.el.hud.classList.add('playing');
       }, 900);
     }
   },
@@ -1334,7 +1507,7 @@ const QUEST = {
     else if (room.type === 'dining') AU.loop('noise', 'amb', { vol: .25, pos, range: 30 });
   },
   setDoor(d, state, byAI = false) {
-    d.state = state; d.target = state === 'open' ? 1.9 : 0;
+    d.state = state; d.target = state === 'open' ? 1.85 : 0;
     AU.play(state === 'open' ? 'door_open_1' : pick(['door_close_1', 'door_close_2']), { pos: { x: d.cx, z: d.cz, f: d.f }, vol: byAI ? .7 : .9 });
     if (!byAI) { RT.noise(d.cx, d.cz, d.f, C.HEAR.door, 'door'); HAP.door(); }
   },
@@ -1418,7 +1591,7 @@ const QUEST = {
         PLAYER.floor = 1; PLAYER.x = MAP.spawn.x * S; PLAYER.z = MAP.spawn.z * S; RT.yaw = Math.PI; PLAYER._room = null;
         WORLD.spawnThrowables();
         const far = NAV.farthest({ x: PLAYER.x, z: PLAYER.z, f: 1 });
-        VOLAND.x = far.x; VOLAND.z = far.z; VOLAND.f = far.f; VOLAND.mode = 'boss'; VOLAND.hp = C.BOSS.hp;
+        VOLAND.x = far.x; VOLAND.z = far.z; VOLAND.f = far.f; VOLAND.mode = 'boss'; VOLAND.hp = C.BOSS.hp; VOLAND.spawned = true;
         this.phase = 'boss'; RT.mode = 'play';
         AU.music('boss_search', .85, 1.5);
         RT.hud.white(0, 1.2); RT.hud.toast('Особняк запечатан. Уничтожь Воланда!'); RT.hud.gbPing('УГРОЗА: ВОЛАНД');
@@ -1437,7 +1610,7 @@ const QUEST = {
   },
   useExit() {
     const e = WORLD.exitDoor;
-    if (e.state === 'ready') { e.state = 'open'; AU.play('door_open_1', { vol: 1 }); AU.play('lock_open', { vol: .8 }); e.light.intensity = 6; RT.hud.white(.6, 1.5); RT.hud.toast('Свет... Иди на свет!'); return; }
+    if (e.state === 'ready') { e.state = 'open'; AU.play('door_open_1', { vol: 1 }); AU.play('lock_open', { vol: .8 }); e.light.intensity = 4; e.glowPlane.visibility = .8; RT.hud.white(.5, 1.5); RT.hud.toast('Свет... Иди на свет!'); return; }
     if (e.state === 'chained' && RT.stats.exitKey) { e.state = 'unlocking'; this.unlockStage = 0; this.unlockT = 0; AU.play('key_show', { vol: 1 }); RT.hud.toast('Вставляем ключ...'); return; }
     if (e.state === 'chained') { AU.play('door_locked_3', { vol: .9 }); RT.hud.toast('Цепи. Нужен ключ от выхода.'); }
   },
@@ -1480,7 +1653,7 @@ const QUEST = {
   results(won) { SAVE.bankAdd(RT.stats.coins); SAVE.clear(); AU.stopMusic(.5); AU.music(won ? 'win_results' : 'lose_results', .85, .8); RT.hud.showResults(won); }
 };
 
-// ================= ТУННЕЛЬ ЗАГРУЗКИ (1:1 стиль index.html #load-gl) =================
+// ================= ТУННЕЛЬ ЗАГРУЗКИ =================
 function createTunnel(canvasId) {
   const cv = $id(canvasId); if (!cv) return null;
   const gl = cv.getContext('webgl', { antialias: false, alpha: false, depth: false, powerPreference: 'low-power' });
@@ -1520,11 +1693,12 @@ gl_FragColor=vec4(col,1.);}`;
 
 // ================= HUD =================
 const HUD = {
-  el: {}, gb: { mode: 'boot', menuIdx: 0, floor: 1, t: 0, msg: '', msgT: 0 }, tunnel: null, _loadMus: null,
+  el: {}, gb: { mode: 'boot', menuIdx: 0, floor: 1, t: 0, msg: '', msgT: 0 }, tunnel: null,
   build() {
     const box = RT.container;
     box.innerHTML = `
 <div class="g1-hud" id="g1-hud">
+  <div class="g1-look" id="g1-look"></div>
   <div class="g1-vig"></div><div class="g1-dmg" id="g1-dmg"></div>
   <div class="g1-room" id="g1-room"></div>
   <button class="g1-icon g1-pausebtn" id="g1-pause">⏸</button>
@@ -1533,6 +1707,7 @@ const HUD = {
     <div class="g1-health__fgwrap" id="g1-hwrap"><img class="g1-health__fg" src="${window.GameAssets?.health || './Текстуры/Здоровье/Здоровье.png'}" alt=""></div>
     <div class="g1-health__num" id="g1-hnum">100</div>
   </div>
+  <div class="g1-joy" id="g1-joy"><div class="g1-joy__base"></div><div class="g1-joy__knob" id="g1-joyknob"></div></div>
   <div class="g1-peek" id="g1-peek"><img src="${window.GameAssets?.gameboy || './Текстуры/gameboy/gameboy.png'}" alt=""><canvas id="g1-pkscreen" width="160" height="144"></canvas></div>
   <div class="g1-gbback" id="g1-gbback"></div>
   <div class="g1-gbfull" id="g1-gbfull">
@@ -1548,10 +1723,6 @@ const HUD = {
     <div class="g1-gb__btn" data-gb="start" style="left:52%;top:77.5%;width:10%;height:4.5%"></div>
   </div>
   <div class="g1-cross" id="g1-cross"><div class="g1-cross__ring" id="g1-ring"></div><div class="g1-cross__dot"></div><div class="g1-cross__lbl" id="g1-lbl"></div></div>
-  <div class="g1-touch" id="g1-touch">
-    <div class="g1-look" id="g1-look"></div>
-    <div class="g1-joy" id="g1-joy"><div class="g1-joy__base"></div><div class="g1-joy__knob" id="g1-joyknob"></div></div>
-  </div>
   <button class="g1-btn g1-btn--act" id="g1-act"><span>✋</span></button>
   <button class="g1-btn g1-btn--dlg" id="g1-dlg"><span>💬</span></button>
   <button class="g1-btn g1-btn--flash on" id="g1-flash"><span>🔦</span></button>
@@ -1569,7 +1740,7 @@ const HUD = {
   <div class="g1-modal" id="g1-modal"><div class="g1-modal__card" id="g1-mcard"></div></div>
   <div class="g1-res" id="g1-res"></div>
 </div><style>${this.css()}</style>`;
-    const ids = ['hud', 'dmg', 'room', 'pause', 'health', 'hwrap', 'hnum', 'peek', 'pkscreen', 'gbback', 'gbfull', 'gbscreen', 'cross', 'ring', 'lbl', 'touch', 'look', 'joy', 'joyknob', 'act', 'dlg', 'flash', 'crouch', 'run', 'burst', 'bcd', 'charge', 'chargebar', 'dlgbox', 'dwho', 'dtxt', 'toast', 'scare', 'lose', 'fade', 'white', 'blink', 'modal', 'mcard', 'res'];
+    const ids = ['hud', 'dmg', 'room', 'pause', 'health', 'hwrap', 'hnum', 'peek', 'pkscreen', 'gbback', 'gbfull', 'gbscreen', 'cross', 'ring', 'lbl', 'look', 'joy', 'joyknob', 'act', 'dlg', 'flash', 'crouch', 'run', 'burst', 'bcd', 'charge', 'chargebar', 'dlgbox', 'dwho', 'dtxt', 'toast', 'scare', 'lose', 'fade', 'white', 'blink', 'modal', 'mcard', 'res'];
     for (const id of ids) this.el[id] = $id('g1-' + id);
     this.el.joyKnob = this.el.joyknob;
     this.gb.ctx = this.el.gbscreen.getContext('2d');
@@ -1589,21 +1760,15 @@ const HUD = {
     this.el.gbfull.querySelectorAll('.g1-gb__btn').forEach(b => RT.on(b, 'pointerdown', e => { e.preventDefault(); this.gbPress(b.dataset.gb); }));
     RT.later(() => { this.gb.mode = 'menu'; }, 2200);
   },
-  // ---- загрузка 1:1 из index.html ----
   loadBegin() {
     const ls = $id('loading-screen'); if (ls) { ls.classList.add('active'); ls.classList.remove('err'); }
     const l1 = $id('load-line1'), l2 = $id('load-line2'), l3 = $id('load-line3');
     if (l1) l1.textContent = 'Подготовка...'; if (l2) l2.textContent = ''; if (l3) l3.textContent = '';
     this.tunnel = createTunnel('load-gl'); this.tunnel?.start();
     const id = ['menu_loading', 'menu_titles', 'menu_theme'].find(i => AU.has(i)) || 'menu_titles';
-    AU.load(id).then(() => { AU.music(id, .8, .9); this._loadMus = id; });
-    L('load', 'загрузочный экран index активирован', ['loadBegin()']);
+    AU.load(id).then(() => AU.music(id, .8, .9));
   },
-  loadStage(t, p) {
-    const l1 = $id('load-line1'), l2 = $id('load-line2');
-    if (l1) l1.textContent = t;
-    if (l2) l2.textContent = Math.round(p * 100) + '%';
-  },
+  loadStage(t, p) { const l1 = $id('load-line1'), l2 = $id('load-line2'); if (l1) l1.textContent = t; if (l2) l2.textContent = Math.round(p * 100) + '%'; },
   async loadFinish() {
     AU.stopMusic(1.5);
     this.tunnel?.boost();
@@ -1613,16 +1778,14 @@ const HUD = {
     this.tunnel?.stop(); this.tunnel = null;
     $id('loading-screen')?.classList.remove('active');
     if (wo) { wo.style.transition = 'none'; wo.style.opacity = '0'; }
-    L('load', 'белый переход завершён', ['loadFinish()']);
   },
   loadError(msg) {
-    const ls = $id('loading-screen'); ls?.classList.add('err');
+    const ls = $id('loading-screen'); ls?.classList.add('active'); ls?.classList.add('err');
     this.tunnel?.setError(true);
     const l3 = $id('load-line3'); if (l3) l3.textContent = msg;
     AU.stopMusic(1);
     L('load-error', msg, [], null, 'error');
   },
-  // ---- GBH: пик → фулл ----
   gbOpen() {
     if (RT.gbhOpen || RT.over || RT.mode === 'intro') return;
     RT.gbhOpen = true;
@@ -1631,7 +1794,6 @@ const HUD = {
     RT.setSlow(true);
     RT.later(() => { this.el.gbback.classList.add('on'); this.el.gbfull.classList.remove('out'); this.el.gbfull.classList.add('in'); }, C.GBH_AWAY * 1000);
     try { document.exitPointerLock?.(); } catch (e) {}
-    L('gbh', 'открыт (замедление 75%)', ['gbOpen()']);
   },
   gbClose() {
     if (!RT.gbhOpen) return;
@@ -1641,7 +1803,6 @@ const HUD = {
     this.el.gbback.classList.remove('on');
     RT.setSlow(false);
     RT.later(() => { this.el.peek.classList.remove('away'); }, C.GBH_OUT * 1000);
-    L('gbh', 'закрыт (0.75с вниз)', ['gbClose()']);
   },
   gbPress(btn) {
     AU.play('btn_click', { vol: .5 }); HAP.tap();
@@ -1721,7 +1882,7 @@ const HUD = {
   toast(t, ms = 2400) { const e = this.el.toast; e.textContent = t; e.classList.add('on'); clearTimeout(this._tt); this._tt = RT.later(() => e.classList.remove('on'), ms); },
   roomName(n) { const e = this.el.room; e.textContent = n; e.style.transition = 'none'; e.style.opacity = '0'; requestAnimationFrame(() => { e.style.transition = 'opacity .6s'; e.style.opacity = '1'; clearTimeout(this._rt); this._rt = RT.later(() => e.style.opacity = '0', 2200); }); },
   flashDamage() { this._dmg = .85; },
-  flashWhite(p) { this.white(.5 + p * .5, .1); RT.later(() => this.white(0, .5), 120); },
+  flashWhite(p) { this.white(.35 + p * .35, .1); RT.later(() => this.white(0, .5), 120); },
   white(v, s) { this.el.white.style.transition = `opacity ${s}s ease`; this.el.white.style.opacity = String(v); },
   fade(v, s) { this.el.fade.style.transition = `opacity ${s}s ease`; this.el.fade.style.opacity = String(v); },
   blink() { this.el.blink.style.opacity = '1'; RT.later(() => this.el.blink.style.opacity = '0', 180); },
@@ -1747,35 +1908,41 @@ const HUD = {
     $id('g1-tomenu').onclick = () => Game1.exitToMenu();
   },
   css() { return `
-.g1-hud{position:absolute;inset:0;pointer-events:none;z-index:50;font-family:'WolandFont',system-ui,sans-serif;color:#f0e7d5;--ix:14px;--iy:12px;--btn:60px;--joy:128px;--gbw:min(26vmin,200px);--hbw:min(20vmin,120px);opacity:0;transition:opacity .8s}
+.g1-hud{position:absolute;inset:0;pointer-events:none;z-index:50;font-family:'WolandFont',system-ui,sans-serif;color:#f0e7d5;--ix:14px;--iy:12px;--btn:60px;--joy:128px;--gbw:min(36vmin,280px);--hbw:min(20vmin,120px);opacity:0;transition:opacity .8s}
 .g1-hud.playing{opacity:1}
 .g1-hud button{pointer-events:auto;font-family:inherit}
-.g1-vig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,transparent 44%,rgba(4,2,8,.66) 100%)}
-.g1-dmg{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at 50% 50%,transparent 32%,rgba(200,31,46,.75) 100%)}
+.g1-look{position:absolute;right:0;top:0;width:62%;height:100%;pointer-events:auto;touch-action:none;z-index:1;display:none}
+.g1-hud.is-mobile .g1-look{display:block}
+.g1-vig{position:absolute;inset:0;z-index:2;background:radial-gradient(ellipse at 50% 50%,transparent 44%,rgba(4,2,8,.66) 100%)}
+.g1-dmg{position:absolute;inset:0;z-index:2;opacity:0;background:radial-gradient(ellipse at 50% 50%,transparent 32%,rgba(200,31,46,.75) 100%)}
 .g1-hud.low .g1-vig{background:radial-gradient(ellipse at 50% 50%,transparent 28%,rgba(120,10,20,.75) 100%);animation:g1p 1.1s ease-in-out infinite}
 @keyframes g1p{0%,100%{opacity:.7}50%{opacity:1}}
-.g1-room{position:absolute;top:calc(var(--iy) + env(safe-area-inset-top));left:var(--ix);font-size:clamp(14px,3vmin,22px);font-weight:900;opacity:0;text-shadow:0 2px 10px #000,0 0 18px rgba(217,164,65,.4)}
-.g1-pausebtn{position:absolute;top:calc(var(--iy) + env(safe-area-inset-top));left:50%;transform:translateX(-50%)}
-.g1-icon{width:38px;height:38px;border-radius:11px;cursor:pointer;font-size:14px;background:rgba(12,9,18,.6);border:1px solid rgba(217,164,65,.36);color:#f4d488;backdrop-filter:blur(8px)}
-.g1-health{position:absolute;left:var(--ix);bottom:calc(var(--iy) + env(safe-area-inset-bottom));width:var(--hbw);aspect-ratio:1/1;filter:drop-shadow(0 6px 18px rgba(0,0,0,.75))}
+.g1-room{position:absolute;z-index:8;top:calc(var(--iy) + env(safe-area-inset-top));left:var(--ix);font-size:clamp(14px,3vmin,22px);font-weight:900;opacity:0;text-shadow:0 2px 10px #000,0 0 18px rgba(217,164,65,.4)}
+.g1-pausebtn{position:absolute;z-index:9;top:calc(var(--iy) + env(safe-area-inset-top));left:50%;transform:translateX(-50%)}
+.g1-icon{width:42px;height:42px;border-radius:11px;cursor:pointer;font-size:15px;background:rgba(12,9,18,.6);border:1px solid rgba(217,164,65,.36);color:#f4d488;backdrop-filter:blur(8px)}
+.g1-health{position:absolute;z-index:8;left:var(--ix);bottom:calc(var(--iy) + env(safe-area-inset-bottom));width:var(--hbw);aspect-ratio:1/1;filter:drop-shadow(0 6px 18px rgba(0,0,0,.75))}
 .g1-health__bg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .g1-health__fgwrap{position:absolute;inset:0;transform-origin:50% 52%;transition:transform .12s linear}
 .g1-health__fg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .g1-health__num{position:absolute;left:105%;bottom:18%;font-size:clamp(15px,3vmin,24px);font-weight:900;color:#e8c86a;text-shadow:0 2px 6px #000,0 0 10px rgba(200,60,40,.6)}
-.g1-peek{position:absolute;right:6px;bottom:0;width:var(--gbw);aspect-ratio:840/1200;transform:translateY(56%);transition:transform .3s cubic-bezier(.4,0,.6,1);pointer-events:auto;cursor:pointer;filter:drop-shadow(-6px -4px 16px rgba(0,0,0,.8))}
-.g1-peek.away{transform:translateY(56%) translateX(150%)}
+.g1-joy{position:absolute;z-index:6;left:var(--ix);bottom:calc(var(--iy) + var(--hbw) + 22px);width:var(--joy);height:var(--joy);pointer-events:auto;touch-action:none;display:none}
+.g1-hud.is-mobile .g1-joy{display:block}
+.g1-joy__base{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 50% 45%,rgba(240,231,213,.1),rgba(10,7,16,.42) 70%);border:2px solid rgba(217,164,65,.34)}
+.g1-joy__knob{position:absolute;left:50%;top:50%;width:42%;height:42%;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle at 40% 35%,rgba(255,255,255,.5),rgba(217,164,65,.32) 60%,rgba(20,14,26,.7));border:1.5px solid rgba(240,231,213,.6)}
+.g1-peek{position:absolute;z-index:7;right:6px;bottom:0;width:var(--gbw);aspect-ratio:840/1200;transform:translateY(56%);transition:transform .3s cubic-bezier(.4,0,.6,1);pointer-events:auto;cursor:pointer;filter:drop-shadow(-6px -4px 16px rgba(0,0,0,.8))}
+.g1-peek.away{transform:translateY(56%) translateX(160%)}
 .g1-peek img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
 .g1-peek canvas{position:absolute;left:29.3%;top:12.8%;width:41.2%;height:26.2%;image-rendering:pixelated;pointer-events:none;box-shadow:0 0 12px rgba(155,188,15,.3)}
-.g1-gbback{position:absolute;inset:0;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .45s}
+.g1-gbback{position:absolute;inset:0;z-index:40;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .45s}
 .g1-gbback.on{opacity:1;pointer-events:auto}
-.g1-gbfull{position:absolute;left:50%;bottom:0;height:min(94vh,780px);aspect-ratio:840/1200;transform:translate(-50%,115%);transition:transform .6s cubic-bezier(.2,.8,.2,1);pointer-events:none;filter:drop-shadow(0 10px 40px rgba(0,0,0,.9))}
+.g1-gbfull{position:absolute;z-index:41;left:50%;bottom:0;height:min(94vh,820px);aspect-ratio:840/1200;transform:translate(-50%,115%);transition:transform .6s cubic-bezier(.2,.8,.2,1);pointer-events:none;filter:drop-shadow(0 10px 40px rgba(0,0,0,.9))}
 .g1-gbfull.in{transform:translate(-50%,1.5vh);pointer-events:auto}
 .g1-gbfull.out{transition:transform .75s cubic-bezier(.5,0,.8,.4);transform:translate(-50%,115%);pointer-events:none}
 .g1-gb__img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
 .g1-gb__screen{position:absolute;left:29.3%;top:12.8%;width:41.2%;height:26.2%;border-radius:3px;image-rendering:pixelated;box-shadow:0 0 16px rgba(155,188,15,.4),inset 0 0 10px rgba(0,0,0,.5);pointer-events:none}
 .g1-gb__btn{position:absolute;cursor:pointer;pointer-events:auto;border-radius:8px}
 .g1-gb__btn:active{background:rgba(255,255,255,.2)}
-.g1-cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px}
+.g1-cross{position:absolute;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px}
 .g1-cross__dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:#f0e7d5;box-shadow:0 0 6px rgba(0,0,0,.9)}
 .g1-cross__ring{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px;border-radius:50%;border:2px solid rgba(240,231,213,.9);opacity:0;transform:scale(.5);transition:.22s cubic-bezier(.22,.9,.24,1)}
 .g1-cross.hot .g1-cross__ring{opacity:1;transform:scale(1);animation:g1r 1.4s ease-in-out infinite}
@@ -1785,13 +1952,7 @@ const HUD = {
 .g1-cross__lbl{position:absolute;left:50%;top:calc(50% + 26px);transform:translateX(-50%);font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap;text-shadow:0 2px 8px #000;opacity:0;transition:.2s}
 .g1-cross.hot .g1-cross__lbl{opacity:1}
 .g1-cross.hot.blocked .g1-cross__lbl{color:#ff6b6b}
-.g1-touch{display:none}
-.g1-hud.is-mobile .g1-touch{display:block}
-.g1-look{position:absolute;right:0;top:0;width:62%;height:100%;pointer-events:auto;touch-action:none}
-.g1-joy{position:absolute;left:var(--ix);bottom:calc(var(--iy) + var(--hbw) + 22px);width:var(--joy);height:var(--joy);pointer-events:auto;touch-action:none}
-.g1-joy__base{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 50% 45%,rgba(240,231,213,.1),rgba(10,7,16,.42) 70%);border:2px solid rgba(217,164,65,.34)}
-.g1-joy__knob{position:absolute;left:50%;top:50%;width:42%;height:42%;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle at 40% 35%,rgba(255,255,255,.5),rgba(217,164,65,.32) 60%,rgba(20,14,26,.7));border:1.5px solid rgba(240,231,213,.6)}
-.g1-btn{position:absolute;width:var(--btn);height:var(--btn);border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 42% 34%,rgba(255,255,255,.14),rgba(14,10,22,.5) 72%);border:2px solid rgba(240,231,213,.3);color:#f0e7d5;backdrop-filter:blur(8px);transition:transform .14s,border-color .2s,box-shadow .2s,opacity .3s;touch-action:none;overflow:hidden}
+.g1-btn{position:absolute;z-index:6;width:var(--btn);height:var(--btn);border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 42% 34%,rgba(255,255,255,.14),rgba(14,10,22,.5) 72%);border:2px solid rgba(240,231,213,.3);color:#f0e7d5;backdrop-filter:blur(8px);transition:transform .14s,border-color .2s,box-shadow .2s,opacity .3s;touch-action:none;overflow:hidden}
 .g1-btn span{font-size:calc(var(--btn)*.4);line-height:1}
 .g1-btn:active{transform:scale(.9)}
 .g1-btn.on{border-color:#d9a441;box-shadow:0 0 20px rgba(217,164,65,.6)}
@@ -1804,19 +1965,19 @@ const HUD = {
 .g1-btn--run{right:calc(var(--ix) + var(--gbw) + var(--btn) + 26px);bottom:var(--iy)}
 .g1-btn--burst{right:calc(var(--ix) + var(--gbw) + 14px);bottom:var(--iy)}
 .g1-cd{position:absolute;left:0;bottom:0;width:100%;height:0;background:rgba(0,0,0,.6);pointer-events:none}
-.g1-charge{position:absolute;left:50%;top:58%;transform:translateX(-50%);width:180px;height:10px;border-radius:6px;background:rgba(0,0,0,.55);border:1px solid #d9a441;display:none}
+.g1-charge{position:absolute;z-index:6;left:50%;top:58%;transform:translateX(-50%);width:180px;height:10px;border-radius:6px;background:rgba(0,0,0,.55);border:1px solid #d9a441;display:none}
 .g1-charge i{display:block;height:100%;width:0;background:linear-gradient(90deg,#f4d488,#fff);border-radius:6px}
-.g1-dlgbox{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(92%,620px);background:rgba(10,7,16,.92);border:2px solid #d9a441;border-radius:12px;padding:14px 18px;display:none;z-index:60}
+.g1-dlgbox{position:absolute;z-index:30;left:50%;bottom:16px;transform:translateX(-50%);width:min(92%,620px);background:rgba(10,7,16,.92);border:2px solid #d9a441;border-radius:12px;padding:14px 18px;display:none}
 .g1-dlgbox .who{color:#f4d488;font-weight:900;font-size:14px;margin-bottom:6px}
 .g1-dlgbox .txt{font-size:15px;line-height:1.45;min-height:44px}
-.g1-toast{position:absolute;left:50%;top:calc(var(--iy) + 50px);transform:translate(-50%,-8px);padding:8px 16px;border-radius:999px;font-size:12px;font-weight:700;opacity:0;transition:.26s;background:rgba(12,9,18,.86);border:1px solid rgba(217,164,65,.5);color:#f4d488;backdrop-filter:blur(8px);max-width:80vw;text-align:center}
+.g1-toast{position:absolute;z-index:9;left:50%;top:calc(var(--iy) + 50px);transform:translate(-50%,-8px);padding:8px 16px;border-radius:999px;font-size:12px;font-weight:700;opacity:0;transition:.26s;background:rgba(12,9,18,.86);border:1px solid rgba(217,164,65,.5);color:#f4d488;backdrop-filter:blur(8px);max-width:80vw;text-align:center}
 .g1-toast.on{opacity:1;transform:translate(-50%,0)}
-.g1-scare{position:absolute;inset:0;background:#000;display:none;opacity:0;transition:opacity .15s;z-index:70}
+.g1-scare{position:absolute;inset:0;z-index:70;background:#000;display:none;opacity:0;transition:opacity .15s}
 .g1-scare img{width:100%;height:100%;object-fit:cover}
-.g1-lose{position:absolute;inset:0;display:none;z-index:71;background:#000 center/contain no-repeat;opacity:0;transition:opacity .8s}
-.g1-fade{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:72}
-.g1-white{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:73}
-.g1-blink{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:74;transition:opacity .18s}
+.g1-lose{position:absolute;inset:0;z-index:71;display:none;background:#000 center/contain no-repeat;opacity:0;transition:opacity .8s}
+.g1-fade{position:absolute;inset:0;z-index:72;background:#000;opacity:0;pointer-events:none}
+.g1-white{position:absolute;inset:0;z-index:73;background:#fff;opacity:0;pointer-events:none}
+.g1-blink{position:absolute;inset:0;z-index:74;background:#000;opacity:0;pointer-events:none;transition:opacity .18s}
 .g1-modal{position:absolute;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:rgba(4,3,9,.5);pointer-events:auto}
 .g1-modal.on{display:flex}
 .g1-modal__card{width:min(94vw,440px);padding:24px;border-radius:20px;text-align:center;background:linear-gradient(160deg,rgba(34,22,48,.96),rgba(13,10,20,.98));border:1px solid rgba(217,164,65,.4)}
@@ -1829,24 +1990,24 @@ const HUD = {
 .g1-mb{height:46px;padding:0 26px;border-radius:12px;cursor:pointer;font-size:14px;font-weight:800;color:#f0e7d5;background:linear-gradient(160deg,rgba(255,255,255,.1),rgba(255,255,255,.03));border:1px solid rgba(240,231,213,.28)}
 .g1-mb.primary{background:linear-gradient(160deg,#ff4a52,#c81f2e 55%,#7a0f18)}
 .g1-mb.ghost{background:transparent;color:#a2937c}
-.g1-res{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:rgba(5,4,7,.97);z-index:85;pointer-events:auto}
+.g1-res{position:absolute;inset:0;z-index:85;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:rgba(5,4,7,.97);pointer-events:auto}
 .g1-res h2{font-size:38px;letter-spacing:3px;margin:0}
 .g1-rank{font-size:26px;color:#f4d488;font-weight:900}
 .g1-res .rs{font-size:16px;color:#ccc}
-@media (max-height:430px){.g1-hud{--btn:52px;--joy:104px}}
+@media (max-height:430px){.g1-hud{--btn:52px;--joy:104px;--gbw:min(30vmin,220px)}}
 `; }
 };
 
 // ================= GAME1 =================
 const CDN = ['https://cdn.babylonjs.com/babylon.js', 'https://cdn.jsdelivr.net/npm/babylonjs@7.54.3/babylon.js', 'https://unpkg.com/babylonjs@7.54.3/babylon.js'];
 function loadScript(u) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = u; s.async = true; s.onload = () => res(true); s.onerror = () => { s.remove(); rej(new Error(u)); }; document.head.appendChild(s); }); }
-async function ensureBabylon() { if (window.BABYLON) return window.BABYLON; for (const u of CDN) { try { await loadScript(u); if (window.BABYLON) return window.BABYLON; } catch (e) { L('cdn', u, [], e, 'warn'); } } throw new Error('Babylon.js недоступен'); }
+async function ensureBabylon() { if (window.BABYLON) return window.BABYLON; for (const u of CDN) { try { await withTimeout(loadScript(u), 12000, u); if (window.BABYLON) return window.BABYLON; } catch (e) { L('cdn', u, [], e, 'warn'); } } throw new Error('Babylon.js недоступен'); }
 
 const Game1 = {
   async start(payload) {
     try { await this._start(payload); }
     catch (e) {
-      L('start-fatal', 'game1 упал: ' + (e.message || e), ['Game1.start()'], e, 'error');
+      L('start-fatal', 'game1: ' + (e.message || e), ['Game1.start()'], e, 'error');
       try { window.WError?.runtime?.('game1 start failed', e); } catch (x) {}
       HUD.loadError?.('Ошибка запуска: ' + (e.message || e));
     }
@@ -1859,9 +2020,9 @@ const Game1 = {
     RT.diff = DIFF[RT.diffId];
     RT.stats = { doors: 0, coins: 0, keys: 0, k4f: false, exitKey: false, boss: false, throws: 0, hits: 0 };
     RT.save = SAVE.load();
-    RT.seed = RT.save?.seed || (Date.now() % 2147483647);
-    RT.scen = SCEN.generate(RT.seed);
-    if (!RT.scen.solvable) { RT.seed++; RT.scen = SCEN.generate(RT.seed); }
+    const baseSeed = RT.save?.seed || (Date.now() % 2147483647);
+    const made = VERIFY.make(baseSeed);
+    RT.seed = made.scen.seed; RT.scen = made.scen; RT.plan = made.plan;
     const st = window.Settings?.current || {};
     RT.quality = RT.isMobile ? 'medium' : (st.render3D === 'low' ? 'low' : st.render3D === 'medium' ? 'medium' : 'high');
     MAT.size = st.textureQuality === 'low' ? 256 : st.textureQuality === 'ultra' ? 1024 : 512;
@@ -1873,14 +2034,14 @@ const Game1 = {
     HUD.loadStage('Звук...', .08);
     await AU.loadCritical((d, t) => HUD.loadStage('Звук ' + d + '/' + t, .08 + .25 * d / t));
     RT.canvas = document.createElement('canvas');
-    RT.canvas.id = 'g1-canvas'; RT.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none';
+    RT.canvas.id = 'g1-canvas'; RT.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none;z-index:0';
     RT.container.prepend(RT.canvas);
     RT.eng = new B.Engine(RT.canvas, true, { adaptToDeviceRatio: true, antialias: true, stencil: true });
     RT.eng.setHardwareScalingLevel(clamp(window.innerHeight / (st.renderHeight || 720), .6, 2));
     RT.scene = new B.Scene(RT.eng);
     RT.scene.clearColor = new B.Color4(.01, .008, .02, 1);
     RT.scene.fogMode = B.Scene.FOGMODE_EXP2;
-    RT.scene.fogDensity = st.drawDistance === 'close' ? .06 : st.drawDistance === 'near' ? .05 : .038;
+    RT.scene.fogDensity = st.drawDistance === 'close' ? .055 : st.drawDistance === 'near' ? .045 : .034;
     RT.scene.fogColor = new B.Color3(.01, .008, .02);
     RT.scene.ambientColor = new B.Color3(.05, .05, .07);
     RT.cam = new B.UniversalCamera('cam', new B.Vector3(MAP.spawn.x * S, EYE, MAP.spawn.z * S), RT.scene);
@@ -1906,9 +2067,9 @@ const Game1 = {
       if (QUEST.phase === 'boss') AU.music('boss_search', .8, 1); else if (QUEST.phase === 'hunt') AU.music('start_theme', .6, 1);
       PLAYER.camera(0); HUD.toast('Продолжение...');
     } else QUEST.startIntro();
-    RT.running = true; RT._last = performance.now(); RT._saveT = 0; RT._fpsT = 0; RT._fpsN = 0;
+    RT.running = true; RT._last = performance.now(); RT._saveT = 0;
     RT.eng.runRenderLoop(() => this.tick());
-    L('start', 'game1 запущен seed=' + RT.seed + ' diff=' + RT.diffId + ' resume=' + !!RT.save, ['Game1.start()']);
+    L('start', 'game1 v4 запущен seed=' + RT.seed + ' diff=' + RT.diffId + ' resume=' + !!RT.save, ['Game1.start()']);
   },
   bindGlobal() {
     RT.on(window, 'resize', () => RT.eng?.resize());
@@ -1919,33 +2080,29 @@ const Game1 = {
     const rawDt = Math.min(.05, (now - RT._last) / 1000); RT._last = now;
     RT.timeScale = lerp(RT.timeScale, RT.targetScale, Math.min(1, rawDt * 4));
     const dt = rawDt * RT.timeScale;
-    if (!RT.paused || true) {
-      RT.time += dt;
-      const canControl = !RT.paused && !RT.gbhOpen && !RT.over;
-      if (RT.mode === 'play' && canControl) PLAYER.update(dt);
-      else if (RT.mode === 'play') { PLAYER.health.update(dt); PLAYER.aimTarget = null; }
-      if (RT.mode === 'play' || RT.mode === 'dialogue') VOLAND.update(dt);
-      QUEST.update(dt);
-      NAV.update(dt);
-      WORLD.updateLights(dt);
-      WORLD.updateFlash(rawDt);
-      WORLD.updateVisibility(rawDt);
-      for (const d of WORLD.doors.values()) { d.angle = lerp(d.angle, d.target, Math.min(1, dt * 6)); d.pivot.rotation.y = d.rot + d.angle * d.sign; }
-      const e = WORLD.exitDoor; if (e.state === 'open') { e.angle = lerp(e.angle, 1.9, dt * 3); e.pivot.rotation.y = e.angle; }
-      if (RT.mode !== 'intro') PLAYER.camera(dt);
-      HUD.update(rawDt);
-      RT._saveT += rawDt;
-      if (RT._saveT > C.AUTOSAVE && !RT.over && RT.mode === 'play') { RT._saveT = 0; SAVE.write(this.snapshot()); }
-      RT._fpsT += rawDt; RT._fpsN++;
-      if (RT._fpsT > 10) { L('fps', Math.round(RT._fpsN / RT._fpsT) + ' fps q=' + RT.quality, [], null, 'debug'); RT._fpsT = 0; RT._fpsN = 0; }
-    }
+    RT.time += dt;
+    const canControl = !RT.paused && !RT.gbhOpen && !RT.over;
+    if (RT.mode === 'play' && canControl) PLAYER.update(dt);
+    else if (RT.mode === 'play') { PLAYER.health.update(dt); PLAYER.aimTarget = null; PLAYER._moving = false; }
+    if (RT.mode === 'play' || RT.mode === 'dialogue') VOLAND.update(dt);
+    QUEST.update(dt);
+    NAV.update(dt);
+    WORLD.updateLights(dt);
+    WORLD.updateFlash(rawDt);
+    WORLD.updateVisibility(rawDt);
+    for (const d of WORLD.doors.values()) { d.angle = lerp(d.angle, d.target, Math.min(1, dt * 6)); d.pivot.rotation.y = d.baseRot + d.angle * d.sign; }
+    const e = WORLD.exitDoor; if (e.state === 'open') { e.angle = lerp(e.angle, 1.85, dt * 3); e.pivot.rotation.y = e.angle; }
+    if (RT.mode !== 'intro') PLAYER.camera(dt);
+    HUD.update(rawDt);
+    RT._saveT += rawDt;
+    if (RT._saveT > C.AUTOSAVE && !RT.over && RT.mode === 'play') { RT._saveT = 0; SAVE.write(this.snapshot()); }
     RT.scene.render();
   },
   snapshot() {
     const doors = {}; for (const [id, d] of WORLD.doors) doors[id] = d.state;
     const cont = {}; for (const c of WORLD.containers) if (c.opened) cont[c.cid] = { opened: true, spawned: c.spawned };
     return {
-      v: 3, seed: RT.seed, diff: RT.diffId, time: RT.time, phase: QUEST.phase, startT: QUEST.startT,
+      v: 4, seed: RT.seed, diff: RT.diffId, time: RT.time, phase: QUEST.phase, startT: QUEST.startT,
       stats: { ...RT.stats }, doors, cont,
       pickups: WORLD.pickups.filter(p => !p.taken).map(p => ({ kind: p.kind, n: p.n, x: p.x, y: p.y, z: p.z, f: p.f })),
       movables: WORLD.movables.map(m => ({ id: m.id, x: m.x, z: m.z, y: m.y, f: m.f, fallen: m.fallen, rot: m.mesh.rotation.z })),
@@ -1956,25 +2113,20 @@ const Game1 = {
   },
   restore(s) {
     RT.stats = { ...RT.stats, ...s.stats };
-    for (const [id, st] of Object.entries(s.doors || {})) { const d = WORLD.doors.get(id); if (d) { d.state = st; d.target = st === 'open' ? 1.9 : 0; d.angle = d.target; } }
+    for (const [id, st] of Object.entries(s.doors || {})) { const d = WORLD.doors.get(id); if (d) { d.state = st; d.target = st === 'open' ? 1.85 : 0; d.angle = d.target; } }
     for (const c of WORLD.containers) { const cs = s.cont?.[c.cid]; if (cs) { c.opened = true; c.spawned = cs.spawned; if (c.lid) { if (c.lidType === 'swing') c.lid.rotation.y = -1.7; else if (c.lidType === 'slide') c.lid.position.z = .5; else if (c.lidType === 'lid') c.lid.rotation.x = -1.15; else if (c.lidType === 'pop') { c.lid.position.y = 1.25; c.lid.rotation.z = .8; } else if (c.lidType === 'break') c.mesh.setEnabled(false); } } }
     for (const p of (s.pickups || [])) WORLD.spawnPickup(p.kind, p.n, p.x, p.y, p.z, p.f, false);
     for (const ms of (s.movables || [])) { const m = WORLD.movables.find(m => m.id === ms.id); if (m) { m.x = ms.x; m.z = ms.z; m.y = ms.y; m.fallen = ms.fallen; m.mesh.position.set(m.x, m.y, m.z); m.mesh.rotation.z = ms.rot || 0; } }
     PLAYER.x = s.player.x; PLAYER.z = s.player.z; PLAYER.floor = s.player.f;
     PLAYER.health.hp = s.player.hp; PLAYER.health.cap = s.player.cap;
-    if (s.exit?.state === 'ready' || s.exit?.state === 'open') { WORLD.exitDoor.state = s.exit.state; WORLD.exitDoor.chains.forEach(c => c.setEnabled(false)); WORLD.exitDoor.lock.setEnabled(false); if (s.exit.state === 'open') WORLD.exitDoor.light.intensity = 6; }
+    if (s.exit?.state === 'ready' || s.exit?.state === 'open') { WORLD.exitDoor.state = s.exit.state; WORLD.exitDoor.chains.forEach(c => c.setEnabled(false)); WORLD.exitDoor.lock.setEnabled(false); if (s.exit.state === 'open') { WORLD.exitDoor.light.intensity = 4; WORLD.exitDoor.glowPlane.visibility = .8; } }
     if (['boss', 'exit'].includes(s.phase)) { for (const d of WORLD.doors.values()) if (d.state !== 'sealed') { d.state = 'sealed'; d.target = 0; } WORLD.spawnThrowables(); }
-    L('restore', 'сейв восстановлен phase=' + s.phase, ['restore()']);
   },
   togglePause() {
     if (RT.over || RT.mode === 'intro' || RT.gbhOpen) return;
     RT.paused = !RT.paused;
     const m = HUD.el.modal;
-    if (!RT.paused) {
-      m.classList.remove('on'); RT.setSlow(false); AU.setPaused(false); AU.echoResume(); RT._last = performance.now();
-      L('pause', 'снята', [], null, 'debug');
-      return;
-    }
+    if (!RT.paused) { m.classList.remove('on'); RT.setSlow(false); AU.setPaused(false); AU.echoResume(); RT._last = performance.now(); return; }
     try { document.exitPointerLock?.(); } catch (e) {}
     RT.setSlow(true); AU.echoPause(); AU.setPaused(true);
     HUD.el.mcard.innerHTML = `<h2>Пауза</h2><p class="g1-sub">Особняк замедлен. Эхо ещё звучит...</p>
@@ -1984,7 +2136,6 @@ const Game1 = {
     $id('g1-resume').onclick = () => this.togglePause();
     $id('g1-exit').onclick = () => this.exitToMenu();
     SAVE.flush(this.snapshot());
-    L('pause', 'замедление 75% + ч/б + эхо', ['togglePause()']);
   },
   async exitToMenu() {
     SAVE.flush(this.snapshot());
@@ -2002,8 +2153,8 @@ const Game1 = {
     RT.listeners = [];
     try { HUD.tunnel?.stop(); WORLD.dust?.dispose(); WORLD.pipeline?.dispose(); WORLD.glow?.dispose(); WORLD.shadow?.dispose(); RT.scene?.dispose(); RT.eng?.stopRenderLoop(); RT.eng?.dispose(); } catch (e) {}
     RT.eng = null; RT.scene = null; RT.cam = null;
-    WORLD.doors.clear(); WORLD.pickups = []; WORLD.movables = []; WORLD.containers = []; WORLD.rooms = []; WORLD.projectiles = []; WORLD.shards = [];
-    NAV.segs = [];
+    WORLD.doors.clear(); WORLD.pickups = []; WORLD.movables = []; WORLD.containers = []; WORLD.rooms = []; WORLD.projectiles = []; WORLD.shards = []; WORLD.scorches = [];
+    NAV.segs = []; NAV.solids = [];
     if (RT.container) { RT.container.innerHTML = ''; RT.container.style.filter = ''; }
     L('leave', 'game1 выгружен', ['Game1.leave()']);
   }

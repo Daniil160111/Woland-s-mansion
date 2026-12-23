@@ -1,5 +1,6 @@
-// Блоки/game1.js — Woland's Mansion · CLASSIC · полная реализация ТЗ (единый файл)
-// Контракт: Game1.start(payload) из select.js. Ассеты: SoundsEngine.loadedBuffers / GameAssets.
+// Блоки/game1.js — Woland's Mansion · CLASSIC · полная исправленная версия
+// Загрузка 1:1 из index.html (#loading-screen + #load-gl туннель + музыка + белый финал).
+// Контракт: Game1.start(payload) из select.js. Логи: WLogs ('game1'). Ошибки: WError.
 let B = null;
 const $id = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -28,16 +29,15 @@ const C = {
   SCARY: [8, 15], THUNDER: [30, 50], FLASH_MAX: 10, FLASH_CD: 20, BLIND: [2, 5],
   FEAR_T: [10, 15], PULSE: { calm: 65, light: 120, heavy: 150 }, HEAVY_CAP: 50,
   REGEN_DELAY: 20, INVULN: 1.2,
-  DOORS: { total: 23, open: 1, key: 15, hard: 7, hardOpen: [1, 4] },
+  DOORS: { open: 1, key: 15, hard: 7, hardOpen: [1, 4] },
   LOOT: { none: .20, coinLo: .25, coinHi: .15, heartSm: .25, heartBig: .15 },
-  LR: { coinLo: [10, 75], coinHi: [76, 150], heartSm: [10, 20], heartBig: 50 },
   PUBLIC_KEY: { dining: .30, toilet: .10 },
   BOSS: { hp: 100, seeRange: 17, fireCd: [2.6, 4.2] },
   DEATH: { fall: .9, musicAt: .8, gray: 1.5, fade: 1.5 },
   HEAR: { walk: 5.5, run: 9.5, door: 12, loot: 8.5, throw: 11, break: 14 },
   ATT: { wall: .15, door: .25, floor: .06 },
   FLYBY: .20, STAM: { drain: 20, regen: 14 }, AUTOSAVE: 5, GB: { W: 160, H: 144 },
-  INTERACT: 3.6
+  INTERACT: 3.6, SLOW: .25, GBH_OUT: .75, GBH_IN: .6, GBH_AWAY: .3
 };
 const DIFF = {
   easy: { spd: .82, dmg: .7, hear: .8, throw: 15, fire: 12, hints: true },
@@ -51,6 +51,7 @@ const DIALOGUE = [
   { who: 'ВОЛАНД', text: 'Добро пожаловать внутрь. Теперь мы поменяемся местами.' }
 ];
 const SND = {
+  menu_loading: './Звуки/Меню/Загрузка.opus', menu_titles: './Звуки/Меню/Титры.opus', menu_theme: './Звуки/Меню/Меню.opus',
   mansion_show: './Звуки/Игра/Показ особняка.mp3', start_theme: './Звуки/Игра/Начало.opus',
   boss_talk: './Звуки/Игра/Разговор с боссом.opus', boss_search: './Звуки/Игра/Босс поиски.mp3',
   boss_phase_1: './Звуки/Игра/Босс0-39.mp3', boss_phase_2: './Звуки/Игра/Босс40-69.mp3', boss_phase_3: './Звуки/Игра/Босс100-70.mp3',
@@ -97,18 +98,20 @@ const SND_CRITICAL = ['mansion_show', 'start_theme', 'scary_1', 'noise', 'step_f
 const RT = {
   eng: null, scene: null, cam: null, canvas: null, container: null, payload: null,
   diff: DIFF.normal, diffId: 'normal', seed: 0, scen: null, world: null, nav: null,
-  player: null, voland: null, quest: null, hud: null,
+  player: null, voland: null, quest: null, hud: null, save: null, isMobile: false,
   camPos: { x: 0, y: EYE, z: 0, f: 1 }, yaw: Math.PI, pitch: 0,
-  mode: 'boot', paused: false, over: false, running: false, time: 0,
-  stats: null, flags: {}, quality: 'high', shake: 0, listeners: [], timers: [],
+  mode: 'boot', paused: false, gbhOpen: false, over: false, running: false, time: 0,
+  timeScale: 1, targetScale: 1, stats: null, flags: {}, quality: 'high', shake: 0,
+  listeners: [], timers: [],
   on(t, ev, fn, opt) { t.addEventListener(ev, fn, opt); this.listeners.push([t, ev, fn, opt]); },
   later(fn, ms) { const id = setTimeout(fn, ms); this.timers.push(id); return id; },
-  noise(x, z, f, r, type) { if (this.voland) this.voland.hear(x, z, f, r, type); }
+  noise(x, z, f, r, type) { if (this.voland) this.voland.hear(x, z, f, r, type); },
+  setSlow(on) { this.targetScale = on ? C.SLOW : 1; if (this.canvas) { this.canvas.style.transition = 'filter .45s ease'; this.canvas.style.filter = on ? 'grayscale(1) brightness(.5) contrast(1.05)' : ''; } }
 };
 
-// ================= AU: звук поверх SoundsEngine =================
+// ================= AU: звук поверх SoundsEngine + эхо-хвост на паузе =================
 const AU = {
-  eng: null, handles: new Set(), loops: new Map(), frozen: [], mus: null, musId: null, paused: false, _fc: null, _stepI: 0, _fail: new Set(), _loading: new Map(),
+  eng: null, handles: new Set(), loops: new Map(), frozen: [], mus: null, musId: null, _lastMus: null, paused: false, _fc: null, _stepI: 0, _fail: new Set(), _loading: new Map(),
   init() {
     const e = window.SoundsEngine; if (!e) return null;
     try { e.init(); e.unlock(); } catch (x) {}
@@ -123,6 +126,7 @@ const AU = {
       for (const [n, v] of [[e.masterMusic, mT], [e.masterEffects, eT]]) { n.gain.cancelScheduledValues(t); n.gain.setValueAtTime(.0001, t); n.gain.linearRampToValueAtTime(Math.max(.0001, v), t + 1.2); }
       e.volumes.music = mT; e.volumes.effects = eT;
     } catch (x) { try { St?.apply?.(); } catch (y) {} }
+    L('au-init', 'шины восстановлены music=' + mT.toFixed(3) + ' effects=' + eT.toFixed(3), ['AU.init()']);
     return e;
   },
   ctx() { return this.eng?.ctx || null; },
@@ -135,16 +139,20 @@ const AU = {
     const url = SND[id], ctx = this.ctx();
     if (!url || !ctx) { this._fail.add(id); return Promise.resolve(null); }
     const p = (async () => {
-      try { const r = await fetch(url, { cache: 'force-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await ctx.decodeAudioData(await r.arrayBuffer()); this.eng.loadedBuffers[id] = b; (this.eng.normGain ||= {})[id] = 1; return b; }
-      catch (e) { this._fail.add(id); L('au-load', id, [], e, 'warn'); return null; }
-      finally { this._loading.delete(id); }
+      const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 10000);
+      try { const r = await fetch(url, { cache: 'force-cache', signal: ac.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await ctx.decodeAudioData(await r.arrayBuffer()); this.eng.loadedBuffers[id] = b; (this.eng.normGain ||= {})[id] = 1; L('au-load', 'догружен ' + id, [], null, 'debug'); return b; }
+      catch (e) { this._fail.add(id); L('au-load', 'не загружен ' + id, ["fetch('" + url + "')"], e, 'warn'); return null; }
+      finally { clearTimeout(to); this._loading.delete(id); }
     })();
     this._loading.set(id, p); return p;
   },
   async loadCritical(cb) {
     const todo = SND_CRITICAL.filter(id => !this.has(id)); let done = SND_CRITICAL.length - todo.length;
     cb?.(done, SND_CRITICAL.length);
-    for (const id of todo) { await this.load(id); cb?.(++done, SND_CRITICAL.length); await nextFrame(); }
+    await Promise.race([
+      (async () => { for (const id of todo) { await this.load(id); cb?.(++done, SND_CRITICAL.length); await nextFrame(); } })(),
+      sleep(25000)
+    ]);
   },
   spatial(pos, range = 26) {
     const p = RT.camPos; if (!pos || !p) return { vol: 1, pan: 0, occl: false };
@@ -179,13 +187,30 @@ const AU = {
   loop(id, tag, o = {}) { if (this.loops.has(tag)) return this.loops.get(tag); return this.play(id, Object.assign({}, o, { loop: true, tag })); },
   stopLoop(tag, f = .5) { const h = this.loops.get(tag); if (h) this.stop(h, f); },
   stopLoopsExcept(keep, f = .6) { for (const [t, h] of [...this.loops]) if (!keep.includes(t)) this.stop(h, f); },
-  music(id, vol = 1, fade = .8) { if (this.musId === id && this.mus && !this.mus.dead) return; this.stopMusic(fade); this.mus = this.play(id, { bus: 'music', loop: true, vol }); this.musId = id; },
+  music(id, vol = 1, fade = .8) { if (this.musId === id && this.mus && !this.mus.dead) return; this.stopMusic(fade); this.mus = this.play(id, { bus: 'music', loop: true, vol }); this.musId = id; this._lastMus = id; L('music', 'тема ' + id, ['AU.music()'], null, 'debug'); },
   stopMusic(f = .8) { if (this.mus) { this.stop(this.mus, f); this.mus = null; this.musId = null; } },
+  // Пауза: музыка глохнет, но эхо-хвост последнего звука живёт ~2 с через reverb-шину.
+  echoPause() {
+    const h = this.mus; if (!h || h.dead) { this.mus = null; return; }
+    this._lastMus = h.id;
+    try {
+      const rec = this.eng._chains.get(h.src);
+      const send = this.ctx().createGain(); send.gain.value = .7;
+      rec.g.connect(send); send.connect(this.eng.reverbIn);
+      this.eng.fadeSrcGain(h.src, .0001, .18);
+      h.src.loop = false;
+      RT.later(() => { try { send.disconnect(); h.src.stop(); } catch (x) {} }, 2300);
+    } catch (x) {}
+    h.dead = true; this.handles.delete(h); this.mus = null; this.musId = null;
+    for (const [t, lh] of [...this.loops]) if (lh.bus === 'music') this.stop(lh, .4);
+    L('pause-echo', 'музыка на паузе, эхо-хвост 2.3с', ['echoPause()']);
+  },
+  echoResume() { if (this._lastMus) this.music(this._lastMus, .85, 1.2); },
   setPaused(on) {
     const ctx = this.ctx(); if (!ctx || this.paused === on) return; this.paused = on;
     if (on) {
       for (const h of [...this.handles]) {
-        if (h.loop || h.bus === 'music') { try { this.eng.fadeSrcGain(h.src, Math.max(.0001, h.vol * .3), .25); } catch (x) {} }
+        if (h.loop) { try { this.eng.fadeSrcGain(h.src, Math.max(.0001, h.vol * .3), .25); } catch (x) {} }
         else { const el = h.offset + (ctx.currentTime - h.t0), dur = this.dur(h.id) || 1; h._sil = true; try { h.src.stop(); } catch (x) {} h.dead = true; this.handles.delete(h); this.frozen.push({ id: h.id, offset: el % dur, vol: h.vol, bus: h.bus, pos: h.pos, range: h.range, onEnd: h.onEnd }); }
       }
     } else {
@@ -206,42 +231,40 @@ const AU = {
   stopAll() { this.chargeStop(); this.stopMusic(.2); for (const h of [...this.handles]) this.stop(h, .1); this.loops.clear(); this.frozen = []; this.mus = null; this.musId = null; this.paused = false; }
 };
 
-// ================= HAP: 3D-вибрация =================
+// ================= HAP / SAVE =================
 const HAP = {
   ok: !!navigator.vibrate, enabled: true,
-  buzz(p, g = 1) { if (!this.ok || !this.enabled || RT.paused) return; try { const s = v => Math.max(1, Math.round(v * clamp(g, 0, 1))); navigator.vibrate(Array.isArray(p) ? p.map(s) : s(p)); } catch (x) {} },
+  buzz(p, g = 1) { if (!this.ok || !this.enabled) return; try { const s = v => Math.max(1, Math.round(v * clamp(g, 0, 1))); navigator.vibrate(Array.isArray(p) ? p.map(s) : s(p)); } catch (x) {} },
   spatial(pos, base, range = 18) { if (!pos) return this.buzz(base); const p = RT.camPos, dist = d2(pos.x, pos.z, p.x, p.z), near = clamp(1 - dist / range, 0, 1), front = .6 + .4 * Math.cos(Math.atan2(pos.x - p.x, pos.z - p.z) - RT.yaw); this.buzz(base, near * front); },
   tap() { this.buzz(8, .7); }, action() { this.buzz([10, 30, 12], .8); }, door() { this.buzz([14, 40, 20], .9); },
   damage(k = 1) { this.buzz([30, 40, 60], clamp(k, .3, 1)); }, scare(l) { this.buzz(l === 2 ? [60, 50, 120, 60, 200] : [40, 40, 90], 1); },
   heartbeat(i) { this.buzz([12, 60, 18], clamp(i, 0, 1) * .8); }, thunder() { this.buzz([20, 60, 40, 80, 30], .5); },
   bossHit() { this.buzz([16, 30, 24], .9); }, death() { this.buzz([80, 100, 200, 120, 400], 1); }, win() { this.buzz([20, 60, 20, 60, 60], .9); }
 };
-
-// ================= SAVE =================
 const SAVE = {
-  KEY: 'wm_classic_v2', BANK: 'wm_bank_v1', _t: null,
-  load() { try { const s = JSON.parse(localStorage.getItem(this.KEY) || 'null'); return (s?.v === 2 && s.seed) ? s : null; } catch (e) { return null; } },
+  KEY: 'wm_classic_v3', BANK: 'wm_bank_v1', _t: null,
+  load() { try { const s = JSON.parse(localStorage.getItem(this.KEY) || 'null'); return (s?.v === 3 && s.seed) ? s : null; } catch (e) { return null; } },
   write(st) { clearTimeout(this._t); this._t = setTimeout(() => this.flush(st), 350); },
-  flush(st) { clearTimeout(this._t); try { localStorage.setItem(this.KEY, JSON.stringify(st)); } catch (e) { L('save', 'write fail', [], e, 'warn'); } },
+  flush(st) { clearTimeout(this._t); try { localStorage.setItem(this.KEY, JSON.stringify(st)); L('save', 'записан phase=' + st.phase, [], null, 'debug'); } catch (e) { L('save', 'write fail', [], e, 'warn'); } },
   clear() { clearTimeout(this._t); try { localStorage.removeItem(this.KEY); } catch (x) {} },
   bankGet() { try { return Math.max(0, parseInt(localStorage.getItem(this.BANK) || '0', 10) || 0); } catch (x) { return 0; } },
   bankAdd(n) { try { const v = this.bankGet() + Math.max(0, Math.round(n)); localStorage.setItem(this.BANK, String(v)); return v; } catch (x) { return this.bankGet(); } }
 };
 
-// ================= MAP: 4 этажа по чертежам (базовые ед., ×S) =================
+// ================= MAP =================
 const MAP = {
   spawn: { x: 16, z: 27.5, f: 1, yaw: Math.PI },
   floors: {
     1: [
       { id: 'street', name: 'Улица', f: 1, x: 0, z: -15, w: 32, d: 7, type: 'stone', always: true, outdoor: true, win: ['n', 'e', 'w'], furn: ['plant', 'plant', 'lamp', 'box'] },
-      { id: 'rest1', name: 'Ресторан', f: 1, x: 0, z: -8, w: 32, d: 8, type: 'dining', always: true, win: ['n', 'e', 'w'], furn: ['table', 'table', 'table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'counter', 'lamp', 'lamp', 'plant', 'chest', 'box', 'rug', 'painting'] },
+      { id: 'rest1', name: 'Ресторан', f: 1, x: 0, z: -8, w: 32, d: 8, type: 'dining', always: true, win: ['n', 'e', 'w'], furn: ['table', 'table', 'table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'counter', 'lamp', 'lamp', 'plant', 'chest', 'box', 'rug', 'painting', 'vaseOnTable'] },
       { id: 'zal', name: 'ЗАЛ', f: 1, x: 0, z: 0, w: 5, d: 30, type: 'hall', always: true, win: ['w'], furn: ['counter', 'table', 'chair', 'chair', 'lamp', 'lamp', 'rug', 'painting', 'painting', 'plant', 'plant'] },
       { id: 'corN1', name: 'Коридор', f: 1, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting', 'plant'] },
-      { id: 'r107', name: 'Номер 107', f: 1, x: 5, z: 2.4, w: 8, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'chair', 'lamp', 'chest', 'painting', 'rug', 'vase'] },
+      { id: 'r107', name: 'Номер 107', f: 1, x: 5, z: 2.4, w: 8, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'chair', 'lamp', 'chest', 'painting', 'rug', 'vaseOnTable'] },
       { id: 'st1', name: 'Лестница', f: 1, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st2', furn: ['lamp', 'plant'] },
       { id: 'r108', name: 'Номер 108', f: 1, x: 17, z: 2.4, w: 8, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'painting', 'box'] },
       { id: 'corM1', name: 'Коридор', f: 1, x: 5, z: 10, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
-      { id: 'r105', name: 'Люкс 105', f: 1, x: 5, z: 12.4, w: 8, d: 7.6, type: 'lux', door: { side: 's', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'chest', 'rug', 'mirror', 'vase'] },
+      { id: 'r105', name: 'Люкс 105', f: 1, x: 5, z: 12.4, w: 8, d: 7.6, type: 'lux', door: { side: 's', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'chest', 'rug', 'mirror', 'vaseOnTable'] },
       { id: 't1', name: 'Туалет', f: 1, x: 13, z: 12.4, w: 4, d: 7.6, type: 'toilet', always: true, arch: ['s'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
       { id: 'r106', name: 'Люкс 106', f: 1, x: 17, z: 12.4, w: 8, d: 7.6, type: 'lux', door: { side: 's', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
       { id: 'corS1', name: 'Коридор', f: 1, x: 5, z: 20, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting', 'plant'] },
@@ -258,7 +281,7 @@ const MAP = {
     2: [
       { id: 'corW2', name: 'Коридор', f: 2, x: 5, z: 0, w: 2, d: 30, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
       { id: 'corN2', name: 'Коридор', f: 2, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'plant'] },
-      { id: 'r202', name: 'Люкс 202', f: 2, x: 7, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror'] },
+      { id: 'r202', name: 'Люкс 202', f: 2, x: 7, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror', 'vaseOnTable'] },
       { id: 'st2', name: 'Лестница', f: 2, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st3', down: 'st1', furn: ['lamp', 'plant'] },
       { id: 'r201', name: 'Люкс 201', f: 2, x: 17, z: 2.4, w: 8, d: 7.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
       { id: 't4', name: 'Туалет', f: 2, x: 13, z: 10, w: 4, d: 8, type: 'toilet', always: true, arch: ['w', 's'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
@@ -270,7 +293,7 @@ const MAP = {
       { id: 't3', name: 'Туалет', f: 2, x: 0, z: 0, w: 5, d: 8, type: 'toilet', always: true, arch: ['e'], win: ['w', 'n'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
       { id: 'r203', name: 'Номер 203', f: 2, x: 0, z: 8, w: 5, d: 12.4, type: 'room', door: { side: 'e', at: .5 }, win: ['w'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'vase'] },
       { id: 'r204', name: 'Номер 204', f: 2, x: 0, z: 20.4, w: 11, d: 9.6, type: 'room', door: { side: 'n', at: .6 }, win: ['s', 'w'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'plant', 'box', 'rug'] },
-      { id: 'r205', name: 'Люкс 205', f: 2, x: 11, z: 20.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'chest', 'rug', 'vase'] },
+      { id: 'r205', name: 'Люкс 205', f: 2, x: 11, z: 20.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'chest', 'rug', 'vaseOnTable'] },
       { id: 'r207', name: 'Номер 207', f: 2, x: 17, z: 20.4, w: 8, d: 9.6, type: 'room', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'box'] },
       { id: 'r208', name: 'Люкс 208', f: 2, x: 25, z: 20.4, w: 7, d: 9.6, type: 'lux', door: { side: 'n', at: .4 }, win: ['s', 'e'], furn: ['bed2', 'wardrobe', 'drawer', 'lamp', 'radio', 'chest', 'mirror'] }
     ],
@@ -278,7 +301,7 @@ const MAP = {
       { id: 'balcony', name: 'Общий балкон', f: 3, x: 10, z: -6, w: 12, d: 6, type: 'balcony', always: true, outdoor: true, win: ['n', 'e', 'w'], furn: ['plant', 'plant', 'lamp', 'chair'] },
       { id: 'corN3', name: 'Коридор', f: 3, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
       { id: 'corW3', name: 'Коридор', f: 3, x: 5, z: 0, w: 2, d: 20.4, type: 'corridor', always: true, furn: ['lamp'] },
-      { id: 'r301', name: 'Люкс 301', f: 3, x: 7, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror', 'vase'] },
+      { id: 'r301', name: 'Люкс 301', f: 3, x: 7, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror', 'vaseOnTable'] },
       { id: 'st3', name: 'Чердак ↑', f: 3, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st4', upGate: 'k4f', down: 'st2', furn: ['lamp', 'plant'] },
       { id: 't5', name: 'Туалет', f: 3, x: 13, z: 10, w: 4, d: 8, type: 'toilet', always: true, arch: ['w', 's'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
       { id: 'r302', name: 'Люкс 302', f: 3, x: 17, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
@@ -289,7 +312,7 @@ const MAP = {
       { id: 'r304', name: 'Номер 304', f: 3, x: 0, z: 10, w: 5, d: 10.4, type: 'room', door: { side: 'e', at: .5 }, win: ['w'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'box'] },
       { id: 'pocket3', name: 'Коридор', f: 3, x: 7, z: 12, w: 6, d: 6, type: 'corridor', always: true, furn: ['lamp'] },
       { id: 'corM3', name: 'Коридор', f: 3, x: 5, z: 18, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
-      { id: 'hall3', name: 'Ресторан / Зал', f: 3, x: 0, z: 20.4, w: 32, d: 9.6, type: 'dining', always: true, win: ['s', 'e', 'w'], furn: ['table', 'table', 'table', 'table', 'table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'chair', 'chair', 'counter', 'lamp', 'lamp', 'lamp', 'plant', 'plant', 'chest', 'box', 'rug', 'painting', 'painting'] }
+      { id: 'hall3', name: 'Ресторан / Зал', f: 3, x: 0, z: 20.4, w: 32, d: 9.6, type: 'dining', always: true, win: ['s', 'e', 'w'], furn: ['table', 'table', 'table', 'table', 'table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'chair', 'chair', 'counter', 'lamp', 'lamp', 'lamp', 'plant', 'plant', 'chest', 'box', 'rug', 'painting', 'painting', 'vaseOnTable'] }
     ],
     4: [
       { id: 'st4', name: 'Чердак', f: 4, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, down: 'st3', noWalls: true, furn: ['lamp'] },
@@ -299,13 +322,13 @@ const MAP = {
   allRooms() { const o = []; for (const f of [1, 2, 3, 4]) o.push(...this.floors[f]); return o; },
   room(id) { return this.allRooms().find(r => r.id === id) || null; },
   doorRooms() { return this.allRooms().filter(r => r.door); },
-  containersFor(r) { const k = ['wardrobe', 'drawer', 'chest', 'box', 'vase'], o = []; let i = 0; for (const f of (r.furn || [])) if (k.includes(f)) o.push({ cid: r.id + ':' + f + ':' + (i++), room: r.id, f: r.f, kind: f }); return o; },
+  containersFor(r) { const k = ['wardrobe', 'drawer', 'chest', 'box', 'vase', 'vaseOnTable'], o = []; let i = 0; for (const f of (r.furn || [])) if (k.includes(f)) o.push({ cid: r.id + ':' + f + ':' + (i++), room: r.id, f: r.f, kind: f === 'vaseOnTable' ? 'vase' : f, onTable: f === 'vaseOnTable' }); return o; },
   allContainers() { return this.allRooms().flatMap(r => this.containersFor(r)); },
   toilets() { return this.allRooms().filter(r => r.type === 'toilet'); },
   dining() { return this.allRooms().filter(r => r.type === 'dining' || r.id === 'street'); }
 };
 
-// ================= SCEN: солвер сценария =================
+// ================= SCEN =================
 const SCEN = {
   generate(seed) {
     const rng = mulberry32(seed), ids = sshuffle(rng, MAP.doorRooms().map(r => r.id)), roles = {};
@@ -335,7 +358,7 @@ const SCEN = {
       else loot[c.cid] = { kind: 'heart', n: 50 };
     }
     const ok = this.verify(roles, keyIn, cbr);
-    L('scen', 'seed=' + seed + ' pub=' + pub + ' solvable=' + ok, ['SCEN.generate']);
+    L('scen', 'seed=' + seed + ' pub=' + pub + ' solvable=' + ok, ['SCEN.generate()']);
     return { seed, roles, keyIn, loot, solvable: ok };
   },
   verify(roles, keyIn, cbr) {
@@ -351,9 +374,9 @@ const SCEN = {
   }
 };
 
-// ================= MAT: процедурные PBR =================
+// ================= MAT + NETTEX (интернет-текстуры с нормалями, fallback процедурные) =================
 const MAT = {
-  cache: {}, size: 512,
+  cache: {}, size: 512, W: null,
   tex(name, painter, bump) {
     const key = name + (bump ? '_b' : ''); if (this.cache[key]) return this.cache[key];
     const sz = this.size, t = new B.DynamicTexture('t_' + key, { width: sz, height: sz }, RT.scene, true);
@@ -368,24 +391,24 @@ const MAT = {
   pbr(name, painter, rough = .8, metal = 0, bumpPainter) {
     const m = new B.PBRMaterial('m_' + name, RT.scene);
     m.albedoTexture = this.tex(name, painter); m.roughness = rough; m.metallic = metal;
-    if (bumpPainter) { m.bumpTexture = this.tex(name, bumpPainter, true); m.bumpTexture.level = .6; }
+    if (bumpPainter) { m.bumpTexture = this.tex(name, bumpPainter, true); m.bumpTexture.level = .8; }
     m.maxSimultaneousLights = 8; return m;
   },
   build() {
     const W = {};
-    W.wood = this.pbr('wood', (c, s, r) => { this.noise(c, s, r, '#4a3220', 40, 4); c.strokeStyle = 'rgba(30,18,8,.5)'; for (let y = 0; y < s; y += s / 8) { c.lineWidth = 2; c.beginPath(); c.moveTo(0, y); c.lineTo(s, y + r() * 4); c.stroke(); for (let i = 0; i < 14; i++) { c.strokeStyle = 'rgba(60,40,20,.25)'; c.beginPath(); const yy = y + r() * s / 8; c.moveTo(0, yy); c.bezierCurveTo(s * .3, yy + r() * 6, s * .6, yy - r() * 6, s, yy); c.stroke(); } } }, .75, 0, (c, s, r) => { this.noise(c, s, r, '#808080', 60, 5); c.strokeStyle = '#5a5a5a'; for (let y = 0; y < s; y += s / 8) { c.beginPath(); c.moveTo(0, y); c.lineTo(s, y); c.stroke(); } });
-    W.carpet = this.pbr('carpet', (c, s, r) => { this.noise(c, s, r, '#5a1f24', 30, 10); c.strokeStyle = 'rgba(120,60,50,.3)'; c.lineWidth = 3; c.strokeRect(s * .08, s * .08, s * .84, s * .84); c.strokeRect(s * .16, s * .16, s * .68, s * .68); }, .95);
-    W.wall = this.pbr('wall', (c, s, r) => { this.noise(c, s, r, '#3d3a33', 26, 5); c.fillStyle = 'rgba(70,64,52,.5)'; for (let x = 0; x < s; x += s / 6) c.fillRect(x, 0, s / 14, s); c.fillStyle = 'rgba(40,34,26,.35)'; for (let i = 0; i < 40; i++) { c.beginPath(); c.arc(r() * s, r() * s, 2 + r() * 8, 0, 7); c.fill(); } }, .9, 0, (c, s, r) => this.noise(c, s, r, '#808080', 50, 6));
+    W.wood = this.pbr('wood', (c, s, r) => { this.noise(c, s, r, '#4a3220', 40, 4); c.strokeStyle = 'rgba(30,18,8,.5)'; for (let y = 0; y < s; y += s / 8) { c.lineWidth = 2; c.beginPath(); c.moveTo(0, y); c.lineTo(s, y + r() * 4); c.stroke(); } }, .75, 0, (c, s, r) => { this.noise(c, s, r, '#808080', 60, 5); c.strokeStyle = '#5a5a5a'; for (let y = 0; y < s; y += s / 8) { c.beginPath(); c.moveTo(0, y); c.lineTo(s, y); c.stroke(); } });
+    W.carpet = this.pbr('carpet', (c, s, r) => { this.noise(c, s, r, '#5a1f24', 30, 10); c.strokeStyle = 'rgba(120,60,50,.3)'; c.lineWidth = 3; c.strokeRect(s * .08, s * .08, s * .84, s * .84); }, .95);
+    W.wall = this.pbr('wall', (c, s, r) => { this.noise(c, s, r, '#3d3a33', 26, 5); c.fillStyle = 'rgba(70,64,52,.5)'; for (let x = 0; x < s; x += s / 6) c.fillRect(x, 0, s / 14, s); }, .9, 0, (c, s, r) => this.noise(c, s, r, '#808080', 50, 6));
     W.wallLux = this.pbr('wallLux', (c, s, r) => { this.noise(c, s, r, '#4a3040', 24, 5); c.strokeStyle = 'rgba(140,100,90,.35)'; c.lineWidth = 2; for (let x = 0; x < s; x += s / 5) for (let y = 0; y < s; y += s / 5) { c.beginPath(); c.arc(x + s / 10, y + s / 10, s / 16, 0, 7); c.stroke(); } }, .85);
     W.plaster = this.pbr('plaster', (c, s, r) => this.noise(c, s, r, '#2e2b28', 20, 6), .95);
     W.tile = this.pbr('tile', (c, s, r) => { this.noise(c, s, r, '#5a6062', 18, 4); c.strokeStyle = 'rgba(20,22,24,.7)'; c.lineWidth = 3; for (let i = 0; i <= 4; i++) { c.beginPath(); c.moveTo(i * s / 4, 0); c.lineTo(i * s / 4, s); c.stroke(); c.beginPath(); c.moveTo(0, i * s / 4); c.lineTo(s, i * s / 4); c.stroke(); } }, .35, .05);
-    W.stone = this.pbr('stone', (c, s, r) => { this.noise(c, s, r, '#3a3a3e', 34, 7); c.strokeStyle = 'rgba(15,15,18,.6)'; c.lineWidth = 2; for (let i = 0; i < 10; i++) { c.beginPath(); c.moveTo(r() * s, r() * s); c.lineTo(r() * s, r() * s); c.stroke(); } }, .9);
+    W.stone = this.pbr('stone', (c, s, r) => { this.noise(c, s, r, '#3a3a3e', 34, 7); c.strokeStyle = 'rgba(15,15,18,.6)'; for (let i = 0; i < 10; i++) { c.beginPath(); c.moveTo(r() * s, r() * s); c.lineTo(r() * s, r() * s); c.stroke(); } }, .9);
     W.door = this.pbr('door', (c, s, r) => { this.noise(c, s, r, '#3a2414', 30, 4); c.strokeStyle = 'rgba(20,10,4,.7)'; c.lineWidth = 4; c.strokeRect(s * .1, s * .06, s * .8, s * .4); c.strokeRect(s * .1, s * .54, s * .8, s * .4); }, .7);
     W.metal = this.pbr('metal', (c, s, r) => this.noise(c, s, r, '#4e4a42', 26, 5), .4, .85);
     W.fabric = this.pbr('fabric', (c, s, r) => this.noise(c, s, r, '#4a3a52', 22, 9), .95);
     W.fabricRed = this.pbr('fabricRed', (c, s, r) => this.noise(c, s, r, '#5a2028', 22, 9), .95);
     W.paper = this.pbr('paper', (c, s, r) => this.noise(c, s, r, '#8a7a5a', 20, 4), .9);
-    W.glass = new B.PBRMaterial('m_glass', RT.scene); W.glass.albedoColor = new B.Color3(.1, .14, .2); W.glass.alpha = .35; W.glass.roughness = .1; W.glass.metallic = .3;
+    W.glass = new B.PBRMaterial('m_glass', RT.scene); W.glass.albedoColor = new B.Color3(.1, .14, .2); W.glass.alpha = .35; W.glass.roughness = .1;
     W.mirror = new B.PBRMaterial('m_mirror', RT.scene); W.mirror.albedoColor = new B.Color3(.5, .55, .6); W.mirror.metallic = 1; W.mirror.roughness = .05;
     W.dark = new B.StandardMaterial('m_dark', RT.scene); W.dark.diffuseColor = new B.Color3(.05, .04, .06); W.dark.specularColor = B.Color3.Black();
     W.gold = new B.PBRMaterial('m_gold', RT.scene); W.gold.albedoColor = new B.Color3(.9, .7, .2); W.gold.metallic = 1; W.gold.roughness = .25; W.gold.emissiveColor = new B.Color3(.25, .18, .04);
@@ -395,88 +418,115 @@ const MAT = {
     W.eye = new B.StandardMaterial('m_eye', RT.scene); W.eye.emissiveColor = new B.Color3(.9, .2, .1); W.eye.disableLighting = true;
     W.night = new B.StandardMaterial('m_night', RT.scene); W.night.emissiveColor = new B.Color3(.05, .07, .14); W.night.disableLighting = true;
     W.paint = new B.StandardMaterial('m_paint', RT.scene); W.paint.diffuseColor = new B.Color3(.2, .16, .2); W.paint.emissiveColor = new B.Color3(.06, .03, .08);
+    W.cone = new B.StandardMaterial('m_cone', RT.scene); W.cone.emissiveColor = new B.Color3(1, .9, .7); W.cone.alpha = .045; W.cone.disableLighting = true; W.cone.backFaceCulling = false;
     this.W = W; return W;
+  },
+  // Объёмные PBR из интернета (three.js CDN, CORS *): albedo+normal+roughness.
+  applyNet() {
+    const base = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/textures/';
+    const sets = [
+      { m: 'wood', d: 'hardwood2_diffuse.jpg', n: 'hardwood2_bump.jpg', r: 'hardwood2_roughness.jpg', rep: 3 },
+      { m: 'door', d: 'hardwood2_diffuse.jpg', n: 'hardwood2_bump.jpg', rep: 1 },
+      { m: 'wall', d: 'brick_diffuse.jpg', n: 'brick_bump.jpg', r: 'brick_roughness.jpg', rep: 2, tint: [.55, .5, .45] },
+      { m: 'tile', d: 'floors/FloorsCheckerboard_S_Diffuse.jpg', n: 'floors/FloorsCheckerboard_S_Normal.jpg', rep: 2 },
+      { m: 'stone', d: 'terrain/grasslight-big.jpg', n: 'terrain/grasslight-big-nm.jpg', rep: 4, tint: [.4, .42, .4] }
+    ];
+    for (const s of sets) {
+      const m = this.W[s.m]; if (!m) continue;
+      try {
+        const dt = new B.Texture(base + s.d, RT.scene, false, false, B.Texture.TRILINEAR_SAMPLINGMODE, () => {
+          dt.wrapU = dt.wrapV = B.Texture.WRAP_ADDRESSMODE; dt.uScale = dt.vScale = s.rep; dt.anisotropicFilteringLevel = 8;
+          m.albedoTexture = dt; if (s.tint) m.albedoColor = new B.Color3(...s.tint);
+          L('nettex', s.m + ' albedo загружен', [s.d], null, 'debug');
+        }, () => L('nettex', s.m + ' albedo fallback', [s.d], null, 'warn'));
+        if (s.n) { const nt = new B.Texture(base + s.n, RT.scene, false, false, B.Texture.TRILINEAR_SAMPLINGMODE, () => { nt.wrapU = nt.wrapV = B.Texture.WRAP_ADDRESSMODE; nt.uScale = nt.vScale = s.rep; nt.level = 1.1; m.bumpTexture = nt; }, () => {}); }
+        if (s.r) { const rt = new B.Texture(base + s.r, RT.scene, false, false, B.Texture.TRILINEAR_SAMPLINGMODE, () => { rt.wrapU = rt.wrapV = B.Texture.WRAP_ADDRESSMODE; rt.uScale = rt.vScale = s.rep; m.metallicTexture = rt; m.useRoughnessFromMetallicTextureGreen = true; m.useMetallnessFromMetallicTextureBlue = true; m.roughness = 1; }, () => {}); }
+      } catch (e) { L('nettex', s.m, [], e, 'warn'); }
+    }
   }
 };
 
-// ================= WORLD: сборка мира =================
+// ================= WORLD =================
 const WORLD = {
-  rooms: [], doors: new Map(), containers: [], pickups: [], movables: [], windows: [], stairs: [], candles: [], throwables: [],
-  exitDoor: null, painting: null, flash: null, dust: null, pipeline: null, glow: null, shadow: null, hemi: null, moon: null, porch: null,
-  box(name, w, h, d, mat, x, y, z, parent) { const m = B.MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, RT.scene); m.material = mat; m.position.set(x, y, z); if (parent) m.parent = parent; return m; },
-  cyl(name, h, dt, db, mat, x, y, z, parent, tess = 12) { const m = B.MeshBuilder.CreateCylinder(name, { height: h, diameterTop: dt, diameterBottom: db, tessellation: tess }, RT.scene); m.material = mat; m.position.set(x, y, z); if (parent) m.parent = parent; return m; },
-  sph(name, d, mat, x, y, z, parent) { const m = B.MeshBuilder.CreateSphere(name, { diameter: d, segments: 10 }, RT.scene); m.material = mat; m.position.set(x, y, z); if (parent) m.parent = parent; return m; },
+  rooms: [], doors: new Map(), containers: [], pickups: [], movables: [], windows: [], stairs: [], candles: [], shards: [], projectiles: [],
+  exitDoor: null, painting: null, flash: null, flashModel: null, cone: null, dust: null, pipeline: null, glow: null, shadow: null, hemi: null, moon: null, porch: null, facade: null, ground: null,
+  _visT: 0, _dipT: 0, _dipNext: 6,
+  box(n, w, h, d, mat, x, y, z, p) { const m = B.MeshBuilder.CreateBox(n, { width: w, height: h, depth: d }, RT.scene); m.material = mat; m.position.set(x, y, z); if (p) m.parent = p; return m; },
+  cyl(n, h, dt, db, mat, x, y, z, p, t = 12) { const m = B.MeshBuilder.CreateCylinder(n, { height: h, diameterTop: dt, diameterBottom: db, tessellation: t }, RT.scene); m.material = mat; m.position.set(x, y, z); if (p) m.parent = p; return m; },
+  sph(n, d, mat, x, y, z, p) { const m = B.MeshBuilder.CreateSphere(n, { diameter: d, segments: 10 }, RT.scene); m.material = mat; m.position.set(x, y, z); if (p) m.parent = p; return m; },
   fy(f) { return (f - 1) * FLOORH; },
   rect(r) { return { x0: r.x * S, z0: r.z * S, x1: (r.x + r.w) * S, z1: (r.z + r.d) * S, f: r.f }; },
   center(r) { return { x: (r.x + r.w / 2) * S, z: (r.z + r.d / 2) * S, f: r.f }; },
-
   async build(progress) {
     const sc = RT.scene, W = MAT.W;
     this.hemi = new B.HemisphericLight('hemi', new B.Vector3(0, 1, 0), sc); this.hemi.intensity = .12; this.hemi.diffuse = new B.Color3(.35, .38, .5); this.hemi.groundColor = new B.Color3(.02, .02, .03);
     this.moon = new B.DirectionalLight('moon', new B.Vector3(-.4, -1, .3), sc); this.moon.intensity = .08; this.moon.diffuse = new B.Color3(.4, .45, .7);
-    this.flash = new B.SpotLight('flash', RT.cam.position.clone(), new B.Vector3(0, 0, 1), 1.0, 2.2, sc); this.flash.intensity = 0; this.flash.range = 30; this.flash.diffuse = new B.Color3(1, .92, .75);
-    const all = MAP.allRooms();
+    this.flash = new B.SpotLight('flash', RT.cam.position.clone(), new B.Vector3(0, 0, 1), 1.05, 2.4, sc); this.flash.intensity = 0; this.flash.range = 32; this.flash.diffuse = new B.Color3(1, .92, .75);
+    try { const gobo = new B.DynamicTexture('gobo', 256, sc, false); const c = gobo.getContext(); const g = c.createRadialGradient(128, 128, 10, 128, 128, 128); g.addColorStop(0, '#fff'); g.addColorStop(.55, '#d8d0c0'); g.addColorStop(.8, '#403830'); g.addColorStop(1, '#000'); c.fillStyle = g; c.fillRect(0, 0, 256, 256); c.strokeStyle = 'rgba(0,0,0,.25)'; for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(128, 128, 30 + i * 22, 0, 7); c.stroke(); } const rr = mulberry32(7); for (let i = 0; i < 300; i++) { c.fillStyle = 'rgba(0,0,0,' + (rr() * .2) + ')'; c.fillRect(rr() * 256, rr() * 256, 2, 2); } gobo.update(); this.flash.projectionTexture = gobo; } catch (e) { L('gobo', 'fallback', [], e, 'warn'); }
     this.porch = { id: 'porch', name: '', f: 1, x: 14, z: 30, w: 4, d: 3, type: 'void', always: true, furn: [] };
-    all.push(this.porch);
     for (let fi = 0; fi < 4; fi++) {
       const f = fi + 1;
-      for (const r of MAP.floors[f]) this.buildRoom(r, W);
-      progress?.('Этаж ' + f, (fi + 1) / 5);
-      await nextFrame();
+      for (const r of MAP.floors[f]) { try { this.buildRoom(r, W); } catch (e) { L('room', r.id, [], e, 'error'); } }
+      progress?.('Этаж ' + f, (fi + 1) / 6); await nextFrame();
     }
-    this.buildRoom(this.porch, W);
-    this.buildExit(W); this.buildPainting(W); this.buildExterior(W); this.buildDust(); this.buildPipeline();
-    this.glow = new B.GlowLayer('glow', sc, { blurKernelSize: 32 }); this.glow.intensity = .7;
-    progress?.('Свет и тени', .95);
-    this.setupShadows();
+    try { this.buildRoom(this.porch, W); } catch (e) { L('porch', '', [], e, 'warn'); }
+    try { this.buildExit(W); } catch (e) { L('exit', '', [], e, 'error'); }
+    try { this.buildExterior(W); } catch (e) { L('exterior', '', [], e, 'warn'); }
+    progress?.('Свет и тени', .8); await nextFrame();
+    try { this.buildFlashModel(W); } catch (e) { L('flashmodel', '', [], e, 'warn'); }
+    try { this.buildDust(); } catch (e) { L('dust', '', [], e, 'warn'); }
+    try { this.buildPipeline(); } catch (e) { L('pipeline', '', [], e, 'warn'); }
+    try { this.glow = new B.GlowLayer('glow', sc, { blurKernelSize: 32 }); this.glow.intensity = .7; } catch (e) { L('glow', '', [], e, 'warn'); }
+    try { this.setupShadows(); } catch (e) { L('shadows', '', [], e, 'warn'); }
+    progress?.('Текстуры', .92); await nextFrame();
+    try { MAT.applyNet(); } catch (e) { L('nettex', '', [], e, 'warn'); }
     return this;
   },
-
   buildRoom(r, W) {
-    const sc = RT.scene, rc = this.rect(r), y = this.fy(r.f);
-    const rt = { def: r, ...rc, cx: (rc.x0 + rc.x1) / 2, cz: (rc.z0 + rc.z1) / 2 };
+    const rc = this.rect(r), y = this.fy(r.f);
+    const root = new B.TransformNode('root_' + r.id, RT.scene);
+    const rt = { def: r, ...rc, cx: (rc.x0 + rc.x1) / 2, cz: (rc.z0 + rc.z1) / 2, root };
     this.rooms.push(rt);
     const w = rc.x1 - rc.x0, d = rc.z1 - rc.z0;
-    const floorMat = r.type === 'lux' ? W.carpet : r.type === 'toilet' ? W.tile : (r.type === 'stone' || r.type === 'balcony') ? W.stone : r.type === 'corridor' ? W.carpet : r.type === 'dining' || r.type === 'hall' ? W.wood : r.type === 'attic' ? W.stone : W.wood;
-    const fl = this.box('fl_' + r.id, w, .3, d, floorMat, rt.cx, y - .15, rt.cz); fl.receiveShadows = true; fl.metadata = { floor: true };
-    if (!r.outdoor) { const ce = this.box('ce_' + r.id, w, .3, d, W.plaster, rt.cx, y + H + .15, rt.cz); ce.metadata = { ceil: true }; }
+    const floorMat = r.type === 'lux' ? W.carpet : r.type === 'toilet' ? W.tile : (r.type === 'stone' || r.type === 'balcony') ? W.stone : r.type === 'corridor' ? W.carpet : r.type === 'attic' ? W.stone : W.wood;
+    const fl = this.box('fl_' + r.id, w, .3, d, floorMat, rt.cx, y - .15, rt.cz, root); fl.receiveShadows = true;
+    if (!r.outdoor) this.box('ce_' + r.id, w, .3, d, W.plaster, rt.cx, y + H + .15, rt.cz, root);
     const wallMat = r.type === 'lux' ? W.wallLux : r.type === 'toilet' ? W.tile : W.wall;
-    if (!r.noWalls) this.buildWalls(r, rt, wallMat, W);
-    if (r.door) this.buildDoor(r, rt, W);
-    this.buildWindows(r, rt, W);
-    if (r.type === 'stairs') this.buildStairs(r, rt, W);
-    this.furnish(r, rt, W);
+    if (!r.noWalls) this.buildWalls(r, rt, wallMat, root);
+    if (r.door) this.buildDoor(r, rt, W, root);
+    this.buildWindows(r, rt, W, root);
+    if (r.type === 'stairs') this.buildStairs(r, rt, W, root);
+    this.furnish(r, rt, W, root);
   },
-
   gapsFor(r, side) {
-    const gaps = [], opp = { n: 's', s: 'n', w: 'e', e: 'w' }[side];
-    const rc = this.rect(r);
-    const edgeLen = (side === 'n' || side === 's') ? rc.x1 - rc.x0 : rc.z1 - rc.z0;
-    if (r.door && r.door.side === side) { const c = r.door.at * edgeLen; gaps.push([c - DW / 2, c + DW / 2, 'door']); }
-    if (r.arch && r.arch.includes(side)) { const c = .5 * edgeLen; gaps.push([c - AW / 2, c + AW / 2, 'arch']); }
-    if (r.exit && side === 's') { const c = .5 * edgeLen; gaps.push([c - EXITW / 2, c + EXITW / 2, 'exit']); }
+    const gaps = [], opp = { n: 's', s: 'n', w: 'e', e: 'w' }[side], rc = this.rect(r);
+    const horiz = side === 'n' || side === 's';
+    const edgeLen = horiz ? rc.x1 - rc.x0 : rc.z1 - rc.z0;
+    const base = horiz ? rc.x0 : rc.z0;
+    if (r.door && r.door.side === side) { const c = r.door.at * edgeLen; gaps.push([c - DW / 2, c + DW / 2]); }
+    if (r.arch && r.arch.includes(side)) gaps.push([edgeLen / 2 - AW / 2, edgeLen / 2 + AW / 2]);
+    if (r.exit && side === 's') gaps.push([edgeLen / 2 - EXITW / 2, edgeLen / 2 + EXITW / 2]);
     for (const o of MAP.allRooms().concat([this.porch])) {
       if (o.id === r.id || o.f !== r.f) continue;
       const oc = this.rect(o); let a = -1, b = -1;
-      if (side === 'n' && Math.abs(oc.z1 - rc.z0) < .01) { a = Math.max(rc.x0, oc.x0) - rc.x0; b = Math.min(rc.x1, oc.x1) - rc.x0; }
-      if (side === 's' && Math.abs(oc.z0 - rc.z1) < .01) { a = Math.max(rc.x0, oc.x0) - rc.x0; b = Math.min(rc.x1, oc.x1) - rc.x0; }
-      if (side === 'w' && Math.abs(oc.x1 - rc.x0) < .01) { a = Math.max(rc.z0, oc.z0) - rc.z0; b = Math.min(rc.z1, oc.z1) - rc.z0; }
-      if (side === 'e' && Math.abs(oc.x0 - rc.x1) < .01) { a = Math.max(rc.z0, oc.z0) - rc.z0; b = Math.min(rc.z1, oc.z1) - rc.z0; }
+      if (side === 'n' && Math.abs(oc.z1 - rc.z0) < .01) { a = Math.max(rc.x0, oc.x0) - base; b = Math.min(rc.x1, oc.x1) - base; }
+      if (side === 's' && Math.abs(oc.z0 - rc.z1) < .01) { a = Math.max(rc.x0, oc.x0) - base; b = Math.min(rc.x1, oc.x1) - base; }
+      if (side === 'w' && Math.abs(oc.x1 - rc.x0) < .01) { a = Math.max(rc.z0, oc.z0) - base; b = Math.min(rc.z1, oc.z1) - base; }
+      if (side === 'e' && Math.abs(oc.x0 - rc.x1) < .01) { a = Math.max(rc.z0, oc.z0) - base; b = Math.min(rc.z1, oc.z1) - base; }
       if (b <= a) continue;
-      if (o.door && o.door.side === opp) { const ocLen = (opp === 'n' || opp === 's') ? oc.x1 - oc.x0 : oc.z1 - oc.z0; const c = (opp === 'n' || opp === 's') ? (o.door.at * (o.w * S)) : (o.door.at * (o.d * S)); const gc = ((opp === 'n' || opp === 's') ? oc.x0 : oc.z0) + c - ((side === 'n' || side === 's') ? rc.x0 : rc.z0); gaps.push([gc - DW / 2, gc + DW / 2, 'door']); }
-      if (o.arch && o.arch.includes(opp)) { const gc = ((opp === 'n' || opp === 's') ? (oc.x0 + oc.x1) / 2 : (oc.z0 + oc.z1) / 2) - ((side === 'n' || side === 's') ? rc.x0 : rc.z0); gaps.push([gc - AW / 2, gc + AW / 2, 'arch']); }
-      const bothOpen = r.always && o.always && !r.door && !o.door && r.type !== 'toilet' && o.type !== 'toilet' && !r.exit && !o.exit;
-      if (bothOpen) gaps.push([a, b, 'open']);
+      const oHoriz = opp === 'n' || opp === 's';
+      if (o.door && o.door.side === opp) { const oLen = oHoriz ? oc.x1 - oc.x0 : oc.z1 - oc.z0; const gc = (oHoriz ? oc.x0 : oc.z0) + o.door.at * oLen - base; gaps.push([gc - DW / 2, gc + DW / 2]); }
+      if (o.arch && o.arch.includes(opp)) { const gc = (oHoriz ? (oc.x0 + oc.x1) / 2 : (oc.z0 + oc.z1) / 2) - base; gaps.push([gc - AW / 2, gc + AW / 2]); }
+      if (r.always && o.always && !r.door && !o.door && r.type !== 'toilet' && o.type !== 'toilet' && !r.exit && !o.exit) gaps.push([a, b]);
     }
-    return gaps;
+    return gaps.sort((x, y) => x[0] - y[0]);
   },
-
-  buildWalls(r, rt, mat, W) {
-    const y = this.fy(r.f), sides = ['n', 's', 'w', 'e'];
-    for (const side of sides) {
+  buildWalls(r, rt, mat, root) {
+    const y = this.fy(r.f);
+    for (const side of ['n', 's', 'w', 'e']) {
       const horiz = side === 'n' || side === 's';
       const len = horiz ? rt.x1 - rt.x0 : rt.z1 - rt.z0;
-      const gaps = this.gapsFor(r, side).sort((a, b) => a[0] - b[0]);
+      const gaps = this.gapsFor(r, side);
       let cur = 0; const segs = [];
       for (const [a, b] of gaps) { if (a > cur) segs.push([cur, Math.min(a, len)]); cur = Math.max(cur, b); }
       if (cur < len) segs.push([cur, len]);
@@ -488,14 +538,13 @@ const WORLD = {
         if (side === 's') { x = rt.x0 + mid; z = rt.z1; w = sl; d = .3; }
         if (side === 'w') { x = rt.x0; z = rt.z0 + mid; w = .3; d = sl; }
         if (side === 'e') { x = rt.x1; z = rt.z0 + mid; w = .3; d = sl; }
-        const m = this.box('w_' + r.id + side + a, w, H, d, mat, x, y + H / 2, z);
-        m.receiveShadows = true; m.metadata = { wall: true };
-        RT.nav.segs.push({ x1: x - w / 2, z1: z - d / 2, x2: x + w / 2, z2: z + d / 2, f: r.f, kind: 'wall', cx: x, cz: z, horiz: w > d, len: sl });
+        const m = this.box('w_' + r.id + side + a.toFixed(1), w, H, d, mat, x, y + H / 2, z, root);
+        m.receiveShadows = true;
+        NAV.segs.push({ x1: x - w / 2, z1: z - d / 2, x2: x + w / 2, z2: z + d / 2, f: r.f, kind: 'wall', cx: x, cz: z, horiz: w > d });
       }
     }
   },
-
-  buildDoor(r, rt, W) {
+  buildDoor(r, rt, W, root) {
     const side = r.door.side, y = this.fy(r.f), horiz = side === 'n' || side === 's';
     const len = horiz ? rt.x1 - rt.x0 : rt.z1 - rt.z0, c = r.door.at * len;
     let hx, hz, rot;
@@ -503,20 +552,18 @@ const WORLD = {
     if (side === 's') { hx = rt.x0 + c - DW / 2; hz = rt.z1; rot = 0; }
     if (side === 'w') { hx = rt.x0; hz = rt.z0 + c - DW / 2; rot = Math.PI / 2; }
     if (side === 'e') { hx = rt.x1; hz = rt.z0 + c - DW / 2; rot = Math.PI / 2; }
-    const pivot = new B.TransformNode('dp_' + r.id, RT.scene); pivot.position.set(hx, y, hz); pivot.rotation.y = rot;
+    const pivot = new B.TransformNode('dp_' + r.id, RT.scene); pivot.position.set(hx, y, hz); pivot.parent = root;
     const leaf = this.box('d_' + r.id, DW, H * .82, .14, W.door, DW / 2, H * .41, 0, pivot);
     const knob = this.sph('dk_' + r.id, .16, W.metal, DW - .25, H * .4, .12, pivot);
     leaf.metadata = { interact: 'door', id: r.id }; knob.metadata = { interact: 'door', id: r.id };
-    const frame = this.box('df_' + r.id, DW + .4, .3, .5, W.wood, hx + (horiz ? DW / 2 : 0), y + H * .82 + .15, hz + (horiz ? 0 : DW / 2));
+    this.box('df_' + r.id, DW + .4, .3, .5, W.wood, hx + (horiz ? DW / 2 : 0), y + H * .82 + .15, hz + (horiz ? 0 : DW / 2), root);
     const role = RT.scen.roles[r.id] || 'hard';
     const state = role === 'open' ? 'open' : role === 'key' ? 'locked' : 'hard';
-    const door = { id: r.id, roomId: r.id, f: r.f, pivot, leaf, state, role, angle: state === 'open' ? 1.9 : 0, target: state === 'open' ? 1.9 : 0, hx, hz, horiz, cx: hx + (horiz ? DW / 2 : 0), cz: hz + (horiz ? 0 : DW / 2), sign: side === 's' || side === 'e' ? -1 : 1 };
+    const door = { id: r.id, roomId: r.id, f: r.f, pivot, leaf, state, role, angle: state === 'open' ? 1.9 : 0, target: state === 'open' ? 1.9 : 0, hx, hz, horiz, rot, cx: hx + (horiz ? DW / 2 : 0), cz: hz + (horiz ? 0 : DW / 2), sign: side === 's' || side === 'e' ? -1 : 1 };
     pivot.rotation.y = rot + door.angle * door.sign;
     this.doors.set(r.id, door);
-    if (state === 'open') leaf.metadata.interact = 'door';
   },
-
-  buildWindows(r, rt, W) {
+  buildWindows(r, rt, W, root) {
     if (!r.win) return; const y = this.fy(r.f);
     for (const side of r.win) {
       const horiz = side === 'n' || side === 's';
@@ -529,29 +576,23 @@ const WORLD = {
         if (side === 's') { x = rt.x0 + c; z = rt.z1 - .16; w = 2.2; d = .06; }
         if (side === 'w') { x = rt.x0 + .16; z = rt.z0 + c; w = .06; d = 2.2; }
         if (side === 'e') { x = rt.x1 - .16; z = rt.z0 + c; w = .06; d = 2.2; }
-        const pane = this.box('win_' + r.id + i, w, 2.4, d, W.night.clone('wm_' + r.id + i), x, y + 2.6, z);
-        const fr = this.box('wf_' + r.id + i, w + .3, 2.7, d + .1, W.wood, x, y + 2.6, z); fr.position.y = y + 2.6;
-        pane.metadata = { window: true };
-        this.windows.push({ f: r.f, x, z, mat: pane.material, room: r.id });
+        const wm = W.night.clone('wm_' + r.id + i);
+        const pane = this.box('win_' + r.id + i, w, 2.4, d, wm, x, y + 2.6, z, root);
+        this.box('wf_' + r.id + i, w + .3, 2.7, d + .12, W.wood, x, y + 2.6, z, root);
+        this.windows.push({ f: r.f, x, z, mat: wm, room: r.id });
       }
     }
   },
-
-  buildStairs(r, rt, W) {
+  buildStairs(r, rt, W, root) {
     const y = this.fy(r.f), n = 8;
-    for (let i = 0; i < n; i++) {
-      const st = this.box('st_' + r.id + i, (rt.x1 - rt.x0) * .8, .3, (rt.z1 - rt.z0) / n, W.wood, rt.cx, y + .15 + i * .28, rt.z0 + (i + .5) * (rt.z1 - rt.z0) / n);
-      st.metadata = { wall: false };
-    }
-    if (r.up) this.stairs.push({ f: r.f, x: rt.cx, z: rt.cz, r: 1.7 * S, to: r.up, gate: r.upGate, label: r.upGate ? 'Чердак (нужен ключ)' : 'Вверх' });
-    if (r.down) this.stairs.push({ f: r.f, x: rt.cx, z: rt.cz + 1.2, r: 1.4 * S, to: r.down, label: 'Вниз' });
-    if (r.downPads) for (const p of r.downPads) this.stairs.push({ f: r.f, x: p.x * S, z: p.z * S, r: 1.3 * S, to: p.to, label: 'Вниз' });
+    for (let i = 0; i < n; i++) this.box('st_' + r.id + i, (rt.x1 - rt.x0) * .8, .3, (rt.z1 - rt.z0) / n, W.wood, rt.cx, y + .15 + i * .28, rt.z0 + (i + .5) * (rt.z1 - rt.z0) / n, root);
+    if (r.up) this.stairs.push({ f: r.f, x: rt.cx, z: rt.cz, r: 1.6 * S, to: r.up, gate: r.upGate, label: r.upGate ? 'Чердак (нужен ключ)' : 'Вверх' });
+    if (r.down) this.stairs.push({ f: r.f, x: rt.cx, z: rt.cz + 1.4, r: 1.2 * S, to: r.down, label: 'Вниз' });
+    if (r.downPads) for (const p of r.downPads) this.stairs.push({ f: r.f, x: p.x * S, z: p.z * S, r: 1.2 * S, to: p.to, label: 'Вниз' });
   },
-
-  furnish(r, rt, W) {
+  furnish(r, rt, W, root) {
     const rng = mulberry32(RT.seed + r.id.length * 31 + r.f * 7), y = this.fy(r.f);
-    const slots = [];
-    const margin = 1.2;
+    const slots = [], margin = 1.2;
     for (let i = 0; i < 4; i++) {
       const t = (i + .5) / 4;
       slots.push({ x: rt.x0 + t * (rt.x1 - rt.x0), z: rt.z0 + margin, rot: 0 });
@@ -559,184 +600,177 @@ const WORLD = {
       slots.push({ x: rt.x0 + margin, z: rt.z0 + t * (rt.z1 - rt.z0), rot: Math.PI / 2 });
       slots.push({ x: rt.x1 - margin, z: rt.z0 + t * (rt.z1 - rt.z0), rot: -Math.PI / 2 });
     }
-    const shuffled = sshuffle(rng, slots);
-    let si = 0;
-    const contDefs = MAP.containersFor(r);
-    const contIdx = {};
+    const shuffled = sshuffle(rng, slots); let si = 0;
+    const contDefs = MAP.containersFor(r), contIdx = {};
     for (const kind of (r.furn || [])) {
       const slot = shuffled[si++ % shuffled.length];
       const x = clamp(slot.x + srndI(rng, -1, 1) * .3, rt.x0 + .8, rt.x1 - .8);
       const z = clamp(slot.z + srndI(rng, -1, 1) * .3, rt.z0 + .8, rt.z1 - .8);
-      this.spawnFurniture(kind, r, x, y, z, slot.rot, W, contDefs, contIdx, rng);
+      try { this.spawnFurniture(kind, r, x, y, z, slot.rot, W, contDefs, contIdx, rng, root); } catch (e) { L('furn', r.id + ':' + kind, [], e, 'warn'); }
     }
   },
-
-  spawnFurniture(kind, r, x, y, z, rot, W, contDefs, contIdx, rng) {
-    const g = new B.TransformNode('f_' + kind + x.toFixed(1), RT.scene); g.position.set(x, y, z); g.rotation.y = rot;
-    const reg = (mesh, interact, cid) => { mesh.metadata = { interact, cid }; };
-    const addMov = (mesh, mass, size, throwable) => { const mv = { id: 'mv' + this.movables.length, kind, x, z, f: r.f, y, vx: 0, vz: 0, vy: 0, mass, size, mesh: g, fallen: false, held: false, throwable: !!throwable, flying: false }; g.metadata = { interact: 'movable', mvid: mv.id }; this.movables.push(mv); return mv; };
-    const cont = (mesh, lid) => {
-      const idx = contIdx[kind] = (contIdx[kind] || 0);
-      const def = contDefs.find(c => c.kind === kind && c.cid.endsWith(':' + idx));
-      contIdx[kind]++;
+  spawnFurniture(kind, r, x, y, z, rot, W, contDefs, contIdx, rng, root) {
+    const g = new B.TransformNode('f_' + kind + '_' + this.movables.length + '_' + Math.round(x * 10), RT.scene);
+    g.position.set(x, y, z); g.rotation.y = rot; if (root) g.parent = root;
+    const addMov = (mass, size, throwable) => { const mv = { id: 'mv' + this.movables.length, kind, x, z, f: r.f, y, vx: 0, vz: 0, vy: 0, mass, size, mesh: g, baseRot: rot, fallen: false, held: false, throwable: !!throwable, flying: false }; g.metadata = { interact: 'movable', mvid: mv.id }; this.movables.push(mv); return mv; };
+    const cont = (mesh, lid, lidType) => {
+      const idx = contIdx[kind] = (contIdx[kind] || 0); contIdx[kind]++;
+      const def = contDefs.find(c => (c.kind === kind || (kind === 'vaseOnTable' && c.kind === 'vase' && c.onTable)) && c.cid.endsWith(':' + idx));
       if (!def) return;
-      const c = { ...def, x, z, y, mesh: g, lid, opened: false, spawned: false, roll: RT.scen.loot[def.cid] || { kind: 'none' } };
-      reg(mesh, 'container', def.cid); if (lid) lid.metadata = { interact: 'container', cid: def.cid };
+      const c = { ...def, x, z, y: def.onTable ? y + 1.1 : y, mesh: g, lid, lidType, opened: false, spawned: false, anim: null, animT: 0, roll: RT.scen.loot[def.cid] || { kind: 'none' } };
+      if (def.onTable) g.position.y = y + 1.1;
+      mesh.metadata = { interact: 'container', cid: def.cid }; if (lid) lid.metadata = { interact: 'container', cid: def.cid };
       this.containers.push(c);
     };
     switch (kind) {
-      case 'bed': case 'bed2': {
-        const w = kind === 'bed2' ? 3.2 : 2.2;
-        this.box('bed', w, .5, 4, W.wood, 0, .25, 0, g); this.box('mat', w - .2, .35, 3.8, W.fabric, 0, .65, 0, g);
-        this.box('head', w, 1.6, .25, W.wood, 0, .8, -2, g); this.box('pillow', w * .6, .25, .8, W.paper, 0, .95, -1.4, g);
-        break;
-      }
-      case 'wardrobe': {
-        this.box('wd', 2.2, 3.4, 1, W.wood, 0, 1.7, 0, g);
-        const lid = this.box('wdDoor', 1.05, 3.2, .08, W.door, -.55, 1.7, .55, g);
-        const piv = new B.TransformNode('wdp', RT.scene); piv.parent = g; piv.position.set(-1.1, 0, .55); lid.parent = piv; lid.position.set(.55, 1.7, 0);
-        cont(g.getChildMeshes()[0], piv); break;
-      }
-      case 'drawer': { const m = this.box('dr', 1.2, 1.1, .9, W.wood, 0, .55, 0, g); const lid = this.box('drD', 1.1, .3, .8, W.door, 0, .8, .1, g); cont(m, lid); break; }
-      case 'chest': { const m = this.box('ch', 1.6, .9, 1, W.wood, 0, .45, 0, g); const lid = this.box('chL', 1.6, .2, 1, W.door, 0, 1, 0, g); cont(m, lid); break; }
-      case 'box': { const m = this.box('bx', .9, .7, .9, W.paper, 0, .35, 0, g); const lid = this.box('bxL', .95, .1, .95, W.paper, 0, .75, 0, g); cont(m, lid); addMov(m, 4, .5, true); break; }
-      case 'vase': { const m = this.cyl('vs', 1, .3, .55, W.tile, 0, .5, 0, g); cont(m, null); addMov(m, 2, .3, true); break; }
+      case 'bed': case 'bed2': { const w = kind === 'bed2' ? 3.2 : 2.2; this.box('bed', w, .5, 4, W.wood, 0, .25, 0, g); this.box('mat', w - .2, .35, 3.8, W.fabric, 0, .65, 0, g); this.box('head', w, 1.6, .25, W.wood, 0, .8, -2, g); this.box('pillow', w * .6, .25, .8, W.paper, 0, .95, -1.4, g); break; }
+      case 'wardrobe': { const body = this.box('wd', 2.2, 3.4, 1, W.wood, 0, 1.7, 0, g); const piv = new B.TransformNode('wdp', RT.scene); piv.parent = g; piv.position.set(-1.1, 0, .55); const lid = this.box('wdDoor', 1.05, 3.2, .08, W.door, .55, 1.7, 0, piv); this.box('wdDoor2', 1.05, 3.2, .08, W.door, .55, 1.7, .55, g); cont(body, piv, 'swing'); break; }
+      case 'drawer': { const m = this.box('dr', 1.2, 1.1, .9, W.wood, 0, .55, 0, g); const lid = this.box('drD', 1.1, .3, .8, W.door, 0, .8, 0, g); cont(m, lid, 'slide'); break; }
+      case 'chest': { const m = this.box('ch', 1.6, .9, 1, W.wood, 0, .45, 0, g); const piv = new B.TransformNode('chp', RT.scene); piv.parent = g; piv.position.set(0, .9, -.5); const lid = this.box('chL', 1.6, .2, 1, W.door, 0, .1, .5, piv); cont(m, piv, 'lid'); break; }
+      case 'box': { const m = this.box('bx', .9, .7, .9, W.paper, 0, .35, 0, g); const lid = this.box('bxL', .95, .1, .95, W.paper, 0, .75, 0, g); cont(m, lid, 'pop'); addMov(4, .5, true); break; }
+      case 'vase': case 'vaseOnTable': { const m = this.cyl('vs', 1, .3, .55, W.tile, 0, .5, 0, g); cont(m, null, 'break'); addMov(2, .3, true); break; }
       case 'table': { this.box('tb', 2.2, .12, 1.4, W.wood, 0, 1.05, 0, g); for (const [lx, lz] of [[-1, -.6], [1, -.6], [-1, .6], [1, .6]]) this.box('tl', .12, 1, .12, W.wood, lx, .5, lz, g); break; }
-      case 'chair': { this.box('cs', .8, .1, .8, W.wood, 0, .6, 0, g); this.box('cb', .8, 1, .1, W.wood, 0, 1.1, -.4, g); for (const [lx, lz] of [[-.35, -.35], [.35, -.35], [-.35, .35], [.35, .35]]) this.box('cl', .08, .6, .08, W.wood, lx, .3, lz, g); addMov(null, 6, .45, true); break; }
-      case 'lamp': {
-        this.cyl('lp', 1.8, .08, .12, W.metal, 0, .9, 0, g); const shade = this.cyl('ls', .5, .5, .7, W.fabricRed, 0, 1.9, 0, g);
-        const flame = this.sph('lf', .18, W.flame, 0, 1.85, 0, g);
-        const pl = new B.PointLight('pl' + this.candles.length, new B.Vector3(x, y + 2, z), RT.scene); pl.intensity = .8; pl.range = 12; pl.diffuse = new B.Color3(1, .65, .3);
-        this.candles.push({ pl, flame, ph: rng() * 7, x, z, f: r.f }); break;
-      }
+      case 'chair': { this.box('cs', .8, .1, .8, W.wood, 0, .6, 0, g); this.box('cb', .8, 1, .1, W.wood, 0, 1.1, -.4, g); for (const [lx, lz] of [[-.35, -.35], [.35, -.35], [-.35, .35], [.35, .35]]) this.box('cl', .08, .6, .08, W.wood, lx, .3, lz, g); addMov(6, .45, true); break; }
+      case 'lamp': { this.cyl('lp', 1.8, .08, .12, W.metal, 0, .9, 0, g); this.cyl('ls', .5, .5, .7, W.fabricRed, 0, 1.9, 0, g); const flame = this.sph('lf', .18, W.flame, 0, 1.85, 0, g); const pl = new B.PointLight('pl' + this.candles.length, new B.Vector3(x, y + 2, z), RT.scene); pl.intensity = .8; pl.range = 13; pl.diffuse = new B.Color3(1, .65, .3); this.candles.push({ pl, flame, ph: rng() * 7, x, z, f: r.f }); break; }
       case 'bookshelf': { this.box('bs', 2, 3, .6, W.wood, 0, 1.5, 0, g); for (let i = 0; i < 4; i++) this.box('bk' + i, 1.8, .5, .4, W.fabricRed, 0, .5 + i * .7, .1, g); break; }
-      case 'rug': { const m = this.box('rug', 3.5, .04, 2.5, W.carpet, 0, .02, 0, g); m.metadata = {}; break; }
-      case 'mirror': { this.box('mr', 1.2, 2.2, .1, W.mirror, 0, 1.8, 0, g); this.box('mrf', 1.4, 2.4, .08, W.wood, 0, 1.8, -.03, g); break; }
-      case 'painting': { const m = this.box('pt', 1.6, 1.2, .08, W.paint, 0, 2.4, 0, g); this.box('ptf', 1.8, 1.4, .06, W.gold, 0, 2.4, -.02, g); break; }
+      case 'rug': this.box('rug', 3.5, .04, 2.5, W.carpet, 0, .02, 0, g); break;
+      case 'mirror': this.box('mr', 1.2, 2.2, .1, W.mirror, 0, 1.8, 0, g); this.box('mrf', 1.4, 2.4, .08, W.wood, 0, 1.8, -.03, g); break;
+      case 'painting': this.box('pt', 1.6, 1.2, .08, W.paint, 0, 2.4, 0, g); this.box('ptf', 1.8, 1.4, .06, W.gold, 0, 2.4, -.02, g); break;
       case 'paintingBig': { const m = this.box('ptb', 4, 3.4, .1, W.paint, 0, 2.6, 0, g); this.box('ptbf', 4.4, 3.8, .08, W.gold, 0, 2.6, -.03, g); m.metadata = { interact: 'painting' }; this.painting = { mesh: m, x, y: y + 2.6, z, f: r.f }; break; }
-      case 'gramophone': { this.box('gr', .8, .6, .8, W.wood, 0, .3, 0, g); this.cyl('grh', .8, .9, .2, W.metal, 0, 1, 0, g); g.getChildMeshes()[0].metadata = { interact: 'gramophone' }; break; }
+      case 'gramophone': { const m = this.box('gr', .8, .6, .8, W.wood, 0, .3, 0, g); this.cyl('grh', .8, .9, .2, W.metal, 0, 1, 0, g); m.metadata = { interact: 'gramophone' }; break; }
       case 'radio': { const m = this.box('rd', .9, .6, .5, W.wood, 0, .9, 0, g); this.box('rdt', .8, .5, .4, W.wood, 0, .35, 0, g); m.metadata = { interact: 'radio' }; break; }
-      case 'plant': { this.cyl('pp', .6, .5, .4, W.tile, 0, .3, 0, g); this.sph('pl', 1.1, W.fabric, 0, 1.1, 0, g); addMov(null, 8, .5, false); break; }
-      case 'sink': { this.box('sk', 1, .9, .7, W.tile, 0, .45, 0, g); this.cyl('skb', .2, .7, .7, W.tile, 0, 1, 0, g); break; }
-      case 'toilet': { this.box('tt', .7, .8, .9, W.tile, 0, .4, 0, g); this.box('ttt', .7, .8, .25, W.tile, 0, 1, -.4, g); break; }
-      case 'counter': { this.box('ct', 4, 1.2, 1, W.wood, 0, .6, 0, g); break; }
-      case 'easel': { this.box('ea', 1.4, 2, .1, W.paper, 0, 1.4, 0, g); this.box('eal', .1, 2.4, .1, W.wood, -.6, 1.2, .2, g); this.box('ear', .1, 2.4, .1, W.wood, .6, 1.2, .2, g); break; }
-      case 'crate': { const m = this.box('cr', 1.1, 1.1, 1.1, W.wood, 0, .55, 0, g); addMov(m, 14, .6, true); break; }
+      case 'plant': this.cyl('pp', .6, .5, .4, W.tile, 0, .3, 0, g); this.sph('pl', 1.1, W.fabric, 0, 1.1, 0, g); addMov(8, .5, false); break;
+      case 'sink': this.box('sk', 1, .9, .7, W.tile, 0, .45, 0, g); this.cyl('skb', .2, .7, .7, W.tile, 0, 1, 0, g); break;
+      case 'toilet': this.box('tt', .7, .8, .9, W.tile, 0, .4, 0, g); this.box('ttt', .7, .8, .25, W.tile, 0, 1, -.4, g); break;
+      case 'counter': this.box('ct', 4, 1.2, 1, W.wood, 0, .6, 0, g); break;
+      case 'easel': this.box('ea', 1.4, 2, .1, W.paper, 0, 1.4, 0, g); this.box('eal', .1, 2.4, .1, W.wood, -.6, 1.2, .2, g); this.box('ear', .1, 2.4, .1, W.wood, .6, 1.2, .2, g); break;
+      case 'crate': this.box('cr', 1.1, 1.1, 1.1, W.wood, 0, .55, 0, g); addMov(14, .6, true); break;
     }
   },
-
   buildExit(W) {
     const f = MAP.room('foyer'), rc = this.rect(f), y = this.fy(1);
     const cx = (rc.x0 + rc.x1) / 2, z = rc.z1;
     const pivot = new B.TransformNode('exitP', RT.scene); pivot.position.set(cx - EXITW / 2, y, z);
-    const leaf = this.box('exitD', EXITW, H * .85, .2, W.door, EXITW / 2, H * .425, 0, pivot);
-    leaf.metadata = { interact: 'exit' };
+    const leaf = this.box('exitD', EXITW, H * .85, .2, W.door, EXITW / 2, H * .425, 0, pivot); leaf.metadata = { interact: 'exit' };
     const chains = [];
-    for (let i = 0; i < 3; i++) {
-      const ch = this.box('chain' + i, EXITW + .3, .18, .26, W.metal, EXITW / 2, 1 + i * 1.2, .15, pivot);
-      ch.metadata = { interact: 'exit' }; chains.push(ch);
-    }
-    const lock = this.box('exitLock', .4, .5, .3, W.metal, EXITW - .4, 1.6, .2, pivot);
-    lock.metadata = { interact: 'exit' };
-    const light = new B.PointLight('exitLight', new B.Vector3(cx, y + 2, z + 2), RT.scene); light.intensity = 0; light.range = 20; light.diffuse = new B.Color3(1, 1, .95);
+    for (let i = 0; i < 3; i++) { const ch = this.box('chain' + i, EXITW + .3, .18, .26, W.metal, EXITW / 2, 1 + i * 1.2, .15, pivot); ch.metadata = { interact: 'exit' }; chains.push(ch); }
+    const lock = this.box('exitLock', .4, .5, .3, W.metal, EXITW - .4, 1.6, .2, pivot); lock.metadata = { interact: 'exit' };
+    const light = new B.PointLight('exitLight', new B.Vector3(cx, y + 2, z + 2), RT.scene); light.intensity = 0; light.range = 22; light.diffuse = new B.Color3(1, 1, .95);
     this.exitDoor = { pivot, leaf, chains, lock, light, state: 'chained', stage: 0, x: cx, z, f: 1, angle: 0 };
   },
-
-  buildPainting(W) { if (!this.painting) { const b = MAP.room('boss'), c = this.center(b); this.painting = { mesh: null, x: c.x, y: this.fy(4) + 2.6, z: c.z - 6, f: 4 }; } },
-
   buildExterior(W) {
-    const sc = RT.scene, y = 0;
-    const ground = this.box('ground', 200, .5, 200, W.stone, 16 * S, y - .4, 10 * S); ground.receiveShadows = true;
-    const facade = new B.TransformNode('facade', RT.scene);
+    this.ground = this.box('ground', 220, .5, 220, W.stone, 16 * S, -.4, 10 * S); this.ground.receiveShadows = true;
+    const facade = new B.TransformNode('facade', RT.scene); this.facade = facade;
     const bw = 32 * S, bd = 45 * S, bh = FLOORH * 3 + 4;
     this.box('fac', bw + 2, bh, bd + 2, W.wall, 16 * S, bh / 2, 7.5 * S, facade);
     const roof = this.cyl('roof', 6, 0, bw * 1.1, W.dark, 16 * S, bh + 3, 7.5 * S, facade, 4); roof.rotation.y = Math.PI / 4;
-    for (let fl = 0; fl < 3; fl++) for (let i = 0; i < 6; i++) {
-      const lit = Math.random() < .3;
-      const wm = lit ? W.flame : W.night;
-      this.box('fw' + fl + i, 2, 2.6, .3, wm, (4 + i * 5) * S, 2.5 + fl * FLOORH, 7.5 * S - bd / 2 - 1.2, facade);
-    }
-    this.facade = facade;
+    for (let fl = 0; fl < 3; fl++) for (let i = 0; i < 6; i++) this.box('fw' + fl + i, 2, 2.6, .3, Math.random() < .3 ? W.flame : W.night, (4 + i * 5) * S, 2.5 + fl * FLOORH, 7.5 * S - bd / 2 - 1.2, facade);
   },
-
+  buildFlashModel(W) {
+    const g = new B.TransformNode('flashModel', RT.scene); g.parent = RT.cam; g.position.set(.34, -.3, .62); g.rotation.set(.12, -.12, 0);
+    this.cyl('fmBody', .42, .09, .1, W.metal, 0, 0, 0, g).rotation.x = Math.PI / 2;
+    this.cyl('fmHead', .14, .16, .1, W.metal, 0, 0, .26, g).rotation.x = Math.PI / 2;
+    const lens = this.cyl('fmLens', .02, .13, .13, W.flame, 0, 0, .34, g); lens.rotation.x = Math.PI / 2;
+    for (let i = 0; i < 3; i++) this.cyl('fmRing' + i, .02, .105, .105, W.dark, 0, 0, -.1 + i * .09, g).rotation.x = Math.PI / 2;
+    this.flashModel = g;
+    const cone = this.cyl('flashCone', 13, .25, 6.5, W.cone, 0, 0, 6.8, RT.cam, 20); cone.rotation.x = Math.PI / 2; cone.isPickable = false;
+    this.cone = cone;
+  },
   buildDust() {
     const ps = new B.ParticleSystem('dust', 500, RT.scene);
-    ps.particleTexture = new B.DynamicTexture('dustT', 32, RT.scene, false);
-    const c = ps.particleTexture.getContext(); const g = c.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, 'rgba(255,240,220,.8)'); g.addColorStop(1, 'rgba(255,240,220,0)'); c.fillStyle = g; c.fillRect(0, 0, 32, 32); ps.particleTexture.update();
-    ps.emitter = RT.cam.position; ps.minEmitBox = new B.Vector3(-8, -2, -8); ps.maxEmitBox = new B.Vector3(8, 3, 8);
+    const t = new B.DynamicTexture('dustT', 32, RT.scene, false); const c = t.getContext();
+    const g = c.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, 'rgba(255,240,220,.8)'); g.addColorStop(1, 'rgba(255,240,220,0)'); c.fillStyle = g; c.fillRect(0, 0, 32, 32); t.update();
+    ps.particleTexture = t; ps.emitter = RT.cam.position;
+    ps.minEmitBox = new B.Vector3(-8, -2, -8); ps.maxEmitBox = new B.Vector3(8, 3, 8);
     ps.color1 = new B.Color4(.8, .75, .65, .12); ps.color2 = new B.Color4(.6, .6, .55, .06); ps.colorDead = new B.Color4(0, 0, 0, 0);
     ps.minSize = .02; ps.maxSize = .07; ps.minLifeTime = 4; ps.maxLifeTime = 9; ps.emitRate = 60;
     ps.direction1 = new B.Vector3(-.05, -.02, -.05); ps.direction2 = new B.Vector3(.05, .02, .05);
     ps.minEmitPower = .02; ps.maxEmitPower = .08; ps.blendMode = B.ParticleSystem.BLENDMODE_ADD;
     ps.start(); this.dust = ps;
   },
-
   buildPipeline() {
-    const sc = RT.scene, q = RT.quality;
-    try {
-      const p = new B.DefaultRenderingPipeline('pipe', true, sc, [RT.cam]);
-      p.fxaaEnabled = true; p.bloomEnabled = true; p.bloomThreshold = .7; p.bloomWeight = .35; p.bloomKernel = 64;
-      p.grainEnabled = q !== 'low'; p.grain.intensity = 10; p.grain.animated = true;
-      p.chromaticAberrationEnabled = q === 'high'; p.chromaticAberration.aberrationAmount = 6;
-      p.imageProcessing.vignetteEnabled = true; p.imageProcessing.vignetteWeight = 2.2; p.imageProcessing.vignetteColor = new B.Color4(0, 0, 0, 0);
-      p.imageProcessing.contrast = 1.15; p.imageProcessing.exposure = 1.0;
-      this.pipeline = p;
-    } catch (e) { L('pipeline', 'fallback', [], e, 'warn'); }
+    const p = new B.DefaultRenderingPipeline('pipe', true, RT.scene, [RT.cam]);
+    p.fxaaEnabled = true; p.bloomEnabled = true; p.bloomThreshold = .7; p.bloomWeight = .35; p.bloomKernel = 64;
+    p.grainEnabled = RT.quality !== 'low'; p.grain.intensity = 10; p.grain.animated = true;
+    p.chromaticAberrationEnabled = RT.quality === 'high'; p.chromaticAberration.aberrationAmount = 6;
+    p.imageProcessing.vignetteEnabled = true; p.imageProcessing.vignetteWeight = 2.2;
+    p.imageProcessing.contrast = 1.15; p.imageProcessing.exposure = 1.0;
+    this.pipeline = p;
   },
-
   setupShadows() {
     const st = window.Settings?.current?.shadows || 'medium';
     if (st === 'off' || st === 'simple' || RT.quality === 'low') return;
-    const size = st === 'ultra' ? 2048 : st === 'high' ? 1024 : 512;
-    try {
-      const sg = new B.ShadowGenerator(Math.min(size, RT.isMobile ? 1024 : size), this.flash);
-      sg.useBlurExponentialShadowMap = true; sg.blurKernel = 16; sg.bias = .002; sg.normalBias = .02;
-      for (const m of this.movables) if (m.mesh) sg.addShadowCaster(m.mesh, true);
-      for (const d of this.doors.values()) sg.addShadowCaster(d.leaf);
-      this.shadow = sg;
-    } catch (e) { L('shadows', 'fail', [], e, 'warn'); }
+    const size = Math.min(st === 'ultra' ? 2048 : st === 'high' ? 1024 : 512, RT.isMobile ? 1024 : 2048);
+    const sg = new B.ShadowGenerator(size, this.flash);
+    sg.useBlurExponentialShadowMap = true; sg.blurKernel = 16; sg.bias = .002; sg.normalBias = .02;
+    for (const d of this.doors.values()) sg.addShadowCaster(d.leaf);
+    for (const m of this.movables) for (const mm of m.mesh.getChildMeshes()) sg.addShadowCaster(mm);
+    this.shadow = sg;
   },
-
   spawnPickup(kind, n, x, y, z, f, scatter = true) {
     const W = MAT.W; let mesh;
     if (kind === 'coin') mesh = this.cyl('coin', .06, .4, .4, W.gold, x, y, z, null, 16);
     else if (kind === 'heart') mesh = this.sph('heart', .5, W.heart, x, y, z);
     else mesh = this.box('key', .5, .12, .2, W.key, x, y, z);
-    mesh.metadata = { interact: 'pickup', pid: 'pk' + this.pickups.length };
-    const p = { id: mesh.metadata.interact + this.pickups.length, kind, n, x, y, z, f, vx: scatter ? rnd(-2, 2) : 0, vy: scatter ? rnd(2, 4) : 0, vz: scatter ? rnd(-2, 2) : 0, mesh, rest: !scatter, taken: false, spin: rnd(0, 6) };
-    mesh.metadata.pid = p.id;
-    if (kind === 'key' || kind === 'exitkey') { const gl = this.sph('keyGlow', .7, W.flame, x, y, z); gl.parent = mesh; gl.visibility = .25; }
+    const p = { id: 'pk' + this.pickups.length + '_' + Math.round(x * 97 + z * 31), kind, n, x, y, z, f, vx: scatter ? rnd(-2, 2) : 0, vy: scatter ? rnd(2, 4) : 0, vz: scatter ? rnd(-2, 2) : 0, mesh, rest: !scatter, taken: false, spin: rnd(0, 6) };
+    mesh.metadata = { interact: 'pickup', pid: p.id };
+    if (kind === 'key' || kind === 'exitkey') { const gl = this.sph('keyGlow', .7, W.flame, 0, 0, 0, mesh); gl.visibility = .25; gl.isPickable = false; }
     this.pickups.push(p); return p;
   },
-
   spawnThrowables() {
     const cors = this.rooms.filter(r => r.def.type === 'corridor');
     const rng = mulberry32(RT.seed + 999);
     for (let i = 0; i < 14; i++) {
       const r = spick(rng, cors), x = srndI(rng, r.x0 + 1, r.x1 - 1), z = srndI(rng, r.z0 + 1, r.z1 - 1);
-      const kind = spick(rng, ['vase', 'box', 'chair', 'crate']);
-      this.spawnFurniture(kind, r.def, x, this.fy(r.f), z, 0, MAT.W, [], {}, rng);
+      this.spawnFurniture(spick(rng, ['vase', 'box', 'chair', 'crate']), r.def, x, this.fy(r.f), z, 0, MAT.W, [], {}, rng, r.root);
     }
   },
-
+  spawnShards(x, y, z, f) {
+    for (let i = 0; i < 5; i++) {
+      const m = this.box('shard', .12, .05, .12, MAT.W.tile, x, y + .4, z);
+      this.shards.push({ mesh: m, x, y: y + .4, z, f, vx: rnd(-2, 2), vy: rnd(1, 3), vz: rnd(-2, 2), t: 0 });
+    }
+  },
   updateLights(dt) {
     const p = RT.camPos;
     for (const c of this.candles) {
-      const near = c.f === p.f && d2(c.x, c.z, p.x, p.z) < 22;
+      const near = c.f === p.f && d2(c.x, c.z, p.x, p.z) < 24;
       c.pl.setEnabled(near);
       if (near) { const fl = 1 + Math.sin(performance.now() * .006 + c.ph) * .14 + Math.sin(performance.now() * .017 + c.ph * 2) * .08; c.pl.intensity = .8 * fl; c.flame.scaling.setAll(fl); }
     }
   },
-
+  updateFlash(dt) {
+    const P = RT.player; if (!P) return;
+    this._dipNext -= dt;
+    if (this._dipNext <= 0) { this._dipNext = rnd(6, 14); this._dipT = .22; }
+    let mul = 1;
+    if (this._dipT > 0) { this._dipT -= dt; mul = this._dipT > .12 ? .55 : this._dipT > .07 ? 1 : .7; }
+    const on = P.flashOn && RT.mode !== 'dead';
+    this.flash.intensity = on ? (3.2 + (P.bursting ? P.flashCharge * .3 : 0)) * mul : 0;
+    if (this.cone) { this.cone.setEnabled(on); this.cone.material.alpha = .04 * mul; }
+    if (this.flashModel) this.flashModel.setEnabled(RT.mode !== 'intro');
+    const fwd = RT.cam.getDirection(B.Axis.Z), right = RT.cam.getDirection(B.Axis.X);
+    this.flash.position.copyFrom(RT.cam.position).addInPlace(fwd.scale(.4)).addInPlace(right.scale(.22)).addInPlace(new B.Vector3(0, -.18, 0));
+    this.flash.direction = fwd;
+  },
+  updateVisibility(dt) {
+    this._visT -= dt; if (this._visT > 0) return; this._visT = .35;
+    const f = RT.player?.floor ?? 1, intro = RT.mode === 'intro';
+    for (const r of this.rooms) r.root.setEnabled(intro || r.f === f);
+    if (this.facade) this.facade.setEnabled(intro);
+    if (this.ground) this.ground.setEnabled(intro || f === 1);
+    for (const m of this.movables) m.mesh.setEnabled(m.held || m.f === f);
+    for (const p of this.pickups) if (!p.taken) p.mesh.setEnabled(p.f === f);
+  },
   lightning() {
-    for (const w of this.windows) { w.mat.emissiveColor = new B.Color3(.7, .75, 1); }
+    for (const w of this.windows) w.mat.emissiveColor = new B.Color3(.7, .75, 1);
     this.moon.intensity = 1.2;
     RT.later(() => { for (const w of this.windows) w.mat.emissiveColor = new B.Color3(.05, .07, .14); this.moon.intensity = .08; }, 180);
     RT.later(() => { this.moon.intensity = .6; RT.later(() => this.moon.intensity = .08, 120); }, 350);
   }
 };
 
-// ================= NAV: навигация, коллизии, LOS, физика =================
+// ================= NAV =================
 const NAV = {
   segs: [],
   init() { this.segs = []; },
@@ -744,18 +778,17 @@ const NAV = {
     const out = [];
     for (const d of WORLD.doors.values()) {
       if (d.f !== f || d.state === 'open') continue;
-      if (d.horiz) out.push({ x1: d.cx - DW / 2, z1: d.cz - .15, x2: d.cx + DW / 2, z2: d.cz + .15, f, kind: 'door', cx: d.cx, cz: d.cz, horiz: true, len: DW });
-      else out.push({ x1: d.cx - .15, z1: d.cz - DW / 2, x2: d.cx + .15, z2: d.cz + DW / 2, f, kind: 'door', cx: d.cx, cz: d.cz, horiz: false, len: DW });
+      if (d.horiz) out.push({ x1: d.cx - DW / 2, z1: d.cz - .15, x2: d.cx + DW / 2, z2: d.cz + .15, f, kind: 'door', cx: d.cx, cz: d.cz, horiz: true });
+      else out.push({ x1: d.cx - .15, z1: d.cz - DW / 2, x2: d.cx + .15, z2: d.cz + DW / 2, f, kind: 'door', cx: d.cx, cz: d.cz, horiz: false });
     }
     const e = WORLD.exitDoor;
-    if (e && f === 1 && e.state !== 'open') out.push({ x1: e.x - EXITW / 2, z1: e.z - .15, x2: e.x + EXITW / 2, z2: e.z + .15, f: 1, kind: 'door', cx: e.x, cz: e.z, horiz: true, len: EXITW });
+    if (e && f === 1 && e.state !== 'open') out.push({ x1: e.x - EXITW / 2, z1: e.z - .15, x2: e.x + EXITW / 2, z2: e.z + .15, f: 1, kind: 'door', cx: e.x, cz: e.z, horiz: true });
     return out;
   },
   inRoom(x, z, f) { return WORLD.rooms.find(r => r.f === f && x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) || null; },
   roomAt(x, z, f) { const r = this.inRoom(x, z, f); return r ? r.def : null; },
   distSeg(px, pz, s) {
-    const x1 = s.horiz ? s.x1 : s.cx, x2 = s.horiz ? s.x2 : s.cx;
-    const z1 = s.horiz ? s.cz : s.z1, z2 = s.horiz ? s.cz : s.z2;
+    const x1 = s.horiz ? s.x1 : s.cx, x2 = s.horiz ? s.x2 : s.cx, z1 = s.horiz ? s.cz : s.z1, z2 = s.horiz ? s.cz : s.z2;
     const dx = x2 - x1, dz = z2 - z1, l2 = dx * dx + dz * dz || 1;
     const t = clamp(((px - x1) * dx + (pz - z1) * dz) / l2, 0, 1);
     return Math.hypot(px - (x1 + t * dx), pz - (z1 + t * dz));
@@ -783,19 +816,34 @@ const NAV = {
   los(a, b) { if (a.f !== b.f) return false; const n = this.wallsBetween(a, b); return n.w === 0 && n.d === 0; },
   farthest(from) {
     let best = null, bd = -1;
-    for (const r of WORLD.rooms) {
-      if (!r.def.always || r.def.type === 'void') continue;
-      const d = Math.abs(r.f - from.f) * 40 + d2(r.cx, r.cz, from.x, from.z);
-      if (d > bd) { bd = d; best = { x: r.cx, z: r.cz, f: r.f }; }
-    }
+    for (const r of WORLD.rooms) { if (!r.def.always || r.def.type === 'void') continue; const d = Math.abs(r.f - from.f) * 40 + d2(r.cx, r.cz, from.x, from.z); if (d > bd) { bd = d; best = { x: r.cx, z: r.cz, f: r.f }; } }
     return best;
   },
-  randomWalkable(f) {
-    const rs = WORLD.rooms.filter(r => r.f === f && r.def.always && r.def.type !== 'void');
-    const r = pick(rs); return { x: rnd(r.x0 + 1, r.x1 - 1), z: rnd(r.z0 + 1, r.z1 - 1), f };
-  },
+  randomWalkable(f) { const rs = WORLD.rooms.filter(r => r.f === f && r.def.always && r.def.type !== 'void'); const r = pick(rs); return { x: rnd(r.x0 + 1, r.x1 - 1), z: rnd(r.z0 + 1, r.z1 - 1), f }; },
   update(dt) {
     const p = RT.player;
+    // анимации осмотра контейнеров
+    for (const c of WORLD.containers) {
+      if (!c.anim) continue;
+      c.animT += dt; const t = c.animT;
+      if (c.anim === 'wobble') { c.mesh.rotation.z = Math.sin(t * 30) * .05 * (1 - t / .3); if (t >= .3) { c.mesh.rotation.z = 0; c.anim = 'open'; c.animT = 0; } }
+      else if (c.anim === 'open') {
+        const k = easeOut(clamp(t / .5, 0, 1));
+        if (c.lidType === 'swing') c.lid.rotation.y = -1.7 * k;
+        else if (c.lidType === 'slide') c.lid.position.z = .5 * k;
+        else if (c.lidType === 'lid') c.lid.rotation.x = -1.15 * k;
+        else if (c.lidType === 'pop') { c.lid.position.y = .75 + .5 * k; c.lid.rotation.z = .8 * k; }
+        else if (c.lidType === 'break') { c.mesh.rotation.z = 1.4 * k; if (k >= 1 && !c._broke) { c._broke = true; c.mesh.setEnabled(false); WORLD.spawnShards(c.x, c.y, c.z, c.f); AU.play('break_1', { pos: { x: c.x, z: c.z, f: c.f }, vol: .9 }); } }
+        if (t >= .55 && !c.spawned) QUEST.spawnLoot(c);
+      }
+    }
+    // осколки
+    for (const s of [...WORLD.shards]) {
+      s.t += dt; s.vy -= 16 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+      if (s.y <= WORLD.fy(s.f) + .03) { s.y = WORLD.fy(s.f) + .03; s.vy = 0; s.vx *= .8; s.vz *= .8; }
+      s.mesh.position.set(s.x, s.y, s.z); s.mesh.rotation.x += dt * 6;
+      if (s.t > 6) { s.mesh.setEnabled(false); }
+    }
     // подвижные предметы
     for (const m of WORLD.movables) {
       if (m.held || m.flying) continue;
@@ -804,17 +852,13 @@ const NAV = {
       if (!this.canStand(m.x, m.z, m.f, m.size)) { m.x -= m.vx * dt * 2; m.z -= m.vz * dt * 2; m.vx *= -.4; m.vz *= -.4; }
       if (m.f === p.floor && !m.fallen) {
         const dd = d2(m.x, m.z, p.x, p.z);
-        if (dd < m.size + .5) {
-          const push = (p.running ? 3.6 : 1.8) / m.mass;
-          m.vx += (m.x - p.x) / (dd || 1) * push; m.vz += (m.z - p.z) / (dd || 1) * push;
-          if (push * m.mass > 2.2 && !m.fallen) this.knock(m);
-        }
+        if (dd < m.size + .5) { const push = (p.running ? 3.6 : 1.8) / m.mass; m.vx += (m.x - p.x) / (dd || 1) * push; m.vz += (m.z - p.z) / (dd || 1) * push; if (push * m.mass > 2.2) this.knock(m); }
       }
       if (m.vy !== 0 || m.y > WORLD.fy(m.f)) { m.vy -= 18 * dt; m.y += m.vy * dt; if (m.y <= WORLD.fy(m.f)) { m.y = WORLD.fy(m.f); m.vy = 0; } }
       m.mesh.position.set(m.x, m.y, m.z);
       if (m.fallen) m.mesh.rotation.z = lerp(m.mesh.rotation.z, Math.PI / 2, dt * 6);
     }
-    // пикапы: баллистика, покой, магнит
+    // пикапы — никогда не исчезают
     for (const pk of WORLD.pickups) {
       if (pk.taken) continue;
       if (!pk.rest) {
@@ -827,8 +871,8 @@ const NAV = {
       pk.mesh.rotation.y = pk.spin;
       if (pk.rest && pk.f === p.floor && d2(pk.x, pk.z, p.x, p.z) < 1.2) QUEST.collect(pk);
     }
-    // снаряды Воланда
-    for (const pr of [...WORLD.projectiles || []]) {
+    // снаряды
+    for (const pr of [...WORLD.projectiles]) {
       pr.t += dt; pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.z += pr.vz * dt;
       pr.mesh.position.set(pr.x, pr.y, pr.z);
       if (pr.snd) { pr.snd.pos = { x: pr.x, z: pr.z, f: pr.f }; AU.update3D(pr.snd); }
@@ -841,7 +885,7 @@ const NAV = {
         pr.mesh.dispose(); WORLD.projectiles.splice(WORLD.projectiles.indexOf(pr), 1);
       }
     }
-    // брошенные предметы
+    // броски
     for (const m of WORLD.movables) {
       if (!m.flying) continue;
       m.vy -= 16 * dt; m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt;
@@ -849,7 +893,7 @@ const NAV = {
       if (m.flySnd) { m.flySnd.pos = { x: m.x, z: m.z, f: m.f }; AU.update3D(m.flySnd); }
       const V = RT.voland;
       if (V.spawned && V.mode === 'boss' && m.f === V.f && d2(m.x, m.z, V.x, V.z) < 1.4 && Math.abs(m.y - WORLD.fy(V.f)) < 3) {
-        V.hit(RT.diff.throw); m.flying = false; m.vx = m.vz = 0; m.vy = 0; m.y = WORLD.fy(m.f);
+        V.hit(RT.diff.throw); m.flying = false; m.vx = m.vz = m.vy = 0; m.y = WORLD.fy(m.f);
         if (m.flySnd) { AU.stop(m.flySnd, .1); m.flySnd = null; }
         this.knock(m); continue;
       }
@@ -863,9 +907,9 @@ const NAV = {
   },
   knock(m) {
     if (m.fallen) return; m.fallen = true;
-    AU.play(m.kind === 'vase' ? 'break_1' : m.mass > 10 ? 'floor_sink_1' : 'fall', { pos: { x: m.x, z: m.z, f: m.f }, vol: .9 });
+    AU.play(m.kind === 'vase' || m.kind === 'vaseOnTable' ? 'break_1' : m.mass > 10 ? 'floor_sink_1' : 'fall', { pos: { x: m.x, z: m.z, f: m.f }, vol: .9 });
     RT.noise(m.x, m.z, m.f, C.HEAR.break, 'break'); HAP.spatial({ x: m.x, z: m.z, f: m.f }, [20, 40, 30]);
-    if (m.kind === 'vase') { const c = WORLD.containers.find(c => c.mesh === m.mesh && !c.opened); if (c) QUEST.openContainer(c, true); m.mesh.setEnabled(false); }
+    if (m.kind === 'vase' || m.kind === 'vaseOnTable') { const c = WORLD.containers.find(c => c.mesh === m.mesh && !c.opened); if (c) QUEST.openContainer(c, true); WORLD.spawnShards(m.x, m.y, m.z, m.f); m.mesh.setEnabled(false); }
   }
 };
 
@@ -876,9 +920,7 @@ class Health {
     this.pulse = lerp(this.pulse, this.target, dt * 1.6);
     if (this.fear > 0) { this.fearT -= dt; if (this.fearT <= 0) { this.fear = 0; this.target = C.PULSE.calm; this.cap = 100; } }
     if (this.invuln > 0) this.invuln -= dt;
-    if (RT.time - this.lastDmg > C.REGEN_DELAY && this.hp < this.cap && this.fear === 0) {
-      this.regenAcc += dt; if (this.regenAcc >= 1) { this.regenAcc = 0; this.hp = Math.min(this.cap, this.hp + 1); }
-    }
+    if (RT.time - this.lastDmg > C.REGEN_DELAY && this.hp < this.cap && this.fear === 0) { this.regenAcc += dt; if (this.regenAcc >= 1) { this.regenAcc = 0; this.hp = Math.min(this.cap, this.hp + 1); } }
     if (RT.player.running) { this.stamina = Math.max(0, this.stamina - C.STAM.drain * dt); if (this.stamina <= 0) RT.player.running = false; }
     else this.stamina = Math.min(100, this.stamina + C.STAM.regen * dt);
     this.heartGain = lerp(this.heartGain, this.fear > 0 ? clamp((this.pulse - 80) / 60, 0, 1) : 0, dt * 1.4);
@@ -888,7 +930,7 @@ class Health {
   damage(a) {
     if (this.invuln > 0 || RT.over) return false;
     this.hp = Math.max(0, this.hp - a); this.invuln = C.INVULN; this.lastDmg = RT.time; this.regenAcc = 0;
-    AU.play('damage', { vol: .9 }); RT.hud?.flashDamage(); HAP.damage(a / 20);
+    AU.play('damage', { vol: .9 }); RT.hud?.flashDamage(); HAP.damage(a / 20); RT.shake = Math.max(RT.shake, .6);
     if (this.hp <= 0) QUEST.die();
     return true;
   }
@@ -898,87 +940,74 @@ class Health {
     this.target = level === 2 ? C.PULSE.heavy : C.PULSE.light;
     if (level === 2) { this.cap = C.HEAVY_CAP; this.hp = Math.min(this.hp, this.cap); }
     AU.play('heart_jump', { vol: .9 }); HAP.scare(level); RT.shake = Math.max(RT.shake, level === 2 ? 1 : .5);
+    L('scare', 'level=' + level + ' cap=' + this.cap, [], null, 'debug');
   }
 }
 
 // ================= PLAYER =================
 const PLAYER = {
   x: 0, z: 0, floor: 1, health: null, running: false, crouch: false, flashOn: true,
-  bob: 0, distAcc: 0, keys: {}, joy: { x: 0, y: 0, id: null }, look: { id: null, lx: 0, ly: 0 },
-  held: null, bursting: false, flashCharge: 0, flashCd: 0, aimTarget: null,
+  bob: 0, breath: 0, distAcc: 0, keys: {}, joy: { x: 0, y: 0, id: null }, look: { id: null, lx: 0, ly: 0 },
+  held: null, bursting: false, flashCharge: 0, flashCd: 0, aimTarget: null, stairCd: 0, stairLock: false, _room: null, _gateT: 0,
   init() {
     this.health = new Health();
     const sp = MAP.spawn; this.x = sp.x * S; this.z = sp.z * S; this.floor = sp.f; RT.yaw = sp.yaw; RT.pitch = 0;
     const kb = (e, down) => {
       const k = e.key.toLowerCase(); this.keys[k] = down;
       if (!down) return;
+      if (k === 'escape') { if (RT.gbhOpen) HUD.gbClose(); else Game1.togglePause(); e.preventDefault(); return; }
+      if (RT.gbhOpen) return;
       if (RT.mode === 'dialogue' && (k === ' ' || k === 'e' || k === 'enter')) { QUEST.advanceDialogue(); e.preventDefault(); return; }
-      if (k === 'escape') { Game1.togglePause(); e.preventDefault(); return; }
       if (RT.paused || RT.over) return;
       if (k === 'e') this.action();
       if (k === 'f') this.toggleFlash();
       if (k === 'c') this.toggleCrouch();
       if (k === 'shift') this.running = true;
       if (k === 'q') this.startBurst();
-      if (k === 'tab') { RT.hud.gbToggleMap(); e.preventDefault(); }
+      if (k === 'tab') { HUD.gbOpen(); e.preventDefault(); }
     };
     RT.on(document, 'keydown', e => kb(e, true));
     RT.on(document, 'keyup', e => { const k = e.key.toLowerCase(); this.keys[k] = false; if (k === 'shift') this.running = false; if (k === 'q') this.releaseBurst(); });
-    RT.on(RT.canvas, 'click', () => { if (!RT.isMobile && !RT.paused && !RT.over && RT.mode === 'play') RT.canvas.requestPointerLock?.(); });
-    RT.on(document, 'mousemove', e => {
-      if (document.pointerLockElement !== RT.canvas || RT.paused) return;
-      RT.yaw += e.movementX * .0022; RT.pitch = clamp(RT.pitch + e.movementY * .0022, -1.35, 1.35);
-    });
+    RT.on(RT.canvas, 'click', () => { if (!RT.isMobile && !RT.paused && !RT.gbhOpen && !RT.over && RT.mode === 'play') RT.canvas.requestPointerLock?.(); });
+    RT.on(document, 'mousemove', e => { if (document.pointerLockElement !== RT.canvas || RT.paused || RT.gbhOpen) return; RT.yaw += e.movementX * .0022; RT.pitch = clamp(RT.pitch + e.movementY * .0022, -1.35, 1.35); });
     RT.on(document, 'mousedown', e => { if (document.pointerLockElement === RT.canvas && e.button === 0 && RT.mode === 'play') this.action(); });
     this.bindTouch();
   },
   bindTouch() {
-    const hud = RT.hud;
-    const joy = hud.el.joy, knob = hud.el.joyKnob;
-    const setJoy = e => {
-      const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-      let dx = (e.clientX - cx) / (r.width / 2), dy = (e.clientY - cy) / (r.height / 2);
-      const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
-      this.joy.x = dx; this.joy.y = dy;
-      knob.style.transform = `translate(calc(-50% + ${dx * 34}px), calc(-50% + ${dy * 34}px))`;
-    };
+    const joy = RT.hud.el.joy, knob = RT.hud.el.joyKnob;
+    const setJoy = e => { const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2; let dx = (e.clientX - cx) / (r.width / 2), dy = (e.clientY - cy) / (r.height / 2); const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; } this.joy.x = dx; this.joy.y = dy; knob.style.transform = `translate(calc(-50% + ${dx * 34}px), calc(-50% + ${dy * 34}px))`; };
     RT.on(joy, 'pointerdown', e => { this.joy.id = e.pointerId; joy.setPointerCapture(e.pointerId); setJoy(e); e.preventDefault(); });
     RT.on(joy, 'pointermove', e => { if (e.pointerId === this.joy.id) setJoy(e); });
     const endJoy = e => { if (e.pointerId === this.joy.id) { this.joy.id = null; this.joy.x = this.joy.y = 0; knob.style.transform = 'translate(-50%,-50%)'; } };
     RT.on(joy, 'pointerup', endJoy); RT.on(joy, 'pointercancel', endJoy);
-    const look = hud.el.look;
+    const look = RT.hud.el.look;
     RT.on(look, 'pointerdown', e => { this.look.id = e.pointerId; this.look.lx = e.clientX; this.look.ly = e.clientY; look.setPointerCapture(e.pointerId); e.preventDefault(); });
-    RT.on(look, 'pointermove', e => {
-      if (e.pointerId !== this.look.id || RT.paused) return;
-      RT.yaw += (e.clientX - this.look.lx) * .005; RT.pitch = clamp(RT.pitch + (e.clientY - this.look.ly) * .005, -1.35, 1.35);
-      this.look.lx = e.clientX; this.look.ly = e.clientY;
-    });
+    RT.on(look, 'pointermove', e => { if (e.pointerId !== this.look.id || RT.paused || RT.gbhOpen) return; RT.yaw += (e.clientX - this.look.lx) * .005; RT.pitch = clamp(RT.pitch + (e.clientY - this.look.ly) * .005, -1.35, 1.35); this.look.lx = e.clientX; this.look.ly = e.clientY; });
     const endLook = e => { if (e.pointerId === this.look.id) this.look.id = null; };
     RT.on(look, 'pointerup', endLook); RT.on(look, 'pointercancel', endLook);
   },
-  toggleFlash() { this.flashOn = !this.flashOn; AU.play(this.flashOn ? 'flashlight_on' : 'flashlight_off', { vol: .8 }); HAP.tap(); RT.hud.el.bFlash.classList.toggle('on', this.flashOn); },
-  toggleCrouch() { this.crouch = !this.crouch; if (this.crouch) this.running = false; HAP.tap(); RT.hud.el.bCrouch.classList.toggle('on', this.crouch); },
-  toggleRun() { if (this.crouch) return; this.running = !this.running && this.health.stamina > 15; RT.hud.el.bRun.classList.toggle('on', this.running); HAP.tap(); },
-  startBurst() { if (this.flashCd > 0 || this.bursting || RT.mode !== 'play') return; this.bursting = true; this.flashCharge = 0; AU.chargeStart(); },
+  toggleFlash() { this.flashOn = !this.flashOn; AU.play(this.flashOn ? 'flashlight_on' : 'flashlight_off', { vol: .8 }); HAP.tap(); RT.hud.el.flash.classList.toggle('on', this.flashOn); },
+  toggleCrouch() { this.crouch = !this.crouch; if (this.crouch) this.running = false; HAP.tap(); RT.hud.el.crouch.classList.toggle('on', this.crouch); },
+  toggleRun() { if (this.crouch) return; this.running = !this.running && this.health.stamina > 15; RT.hud.el.run.classList.toggle('on', this.running); HAP.tap(); },
+  startBurst() { if (this.flashCd > 0 || this.bursting || RT.mode !== 'play' || RT.gbhOpen || RT.paused) return; this.bursting = true; this.flashCharge = 0; AU.chargeStart(); },
   releaseBurst() {
     if (!this.bursting) return; this.bursting = false; AU.chargeStop();
     const p = clamp(this.flashCharge / C.FLASH_MAX, .15, 1);
     AU.flashBurst(p); this.flashCd = C.FLASH_CD; RT.hud.flashWhite(p);
     const V = RT.voland;
     if (V.spawned && V.f === this.floor) {
-      const d = d2(V.x, V.z, this.x, this.z);
-      const ang = Math.atan2(V.x - this.x, V.z - this.z) - RT.yaw;
-      if (d < 14 * p + 4 && Math.abs(Math.sin(ang)) < .8 && Math.cos(ang) > 0 && NAV.los({ x: this.x, z: this.z, f: this.floor }, { x: V.x, z: V.z, f: V.f })) V.blind(rnd(C.BLIND[0], C.BLIND[1]) * p + C.BLIND[0] * (1 - p));
+      const d = d2(V.x, V.z, this.x, this.z), ang = Math.atan2(V.x - this.x, V.z - this.z) - RT.yaw;
+      if (d < 14 * p + 4 && Math.cos(ang) > .2 && NAV.los({ x: this.x, z: this.z, f: this.floor }, { x: V.x, z: V.z, f: V.f })) V.blind(rnd(C.BLIND[0], C.BLIND[1]) * p + C.BLIND[0] * (1 - p));
     }
     this.flashCharge = 0;
   },
   aim() {
-    const sc = RT.scene, ray = RT.cam.getForwardRay(C.INTERACT);
-    const hit = sc.pickWithRay(ray, m => m.metadata && m.metadata.interact);
+    const ray = RT.cam.getForwardRay(C.INTERACT);
+    const hit = RT.scene.pickWithRay(ray, m => m.metadata && m.metadata.interact && m.isEnabled());
     if (hit?.hit && hit.pickedMesh) {
       const md = hit.pickedMesh.metadata;
       if (md.interact === 'door') { const d = WORLD.doors.get(md.id); return { type: 'door', obj: d, allowed: d.state !== 'hard' && d.state !== 'sealed' && (d.state !== 'locked' || RT.stats.keys > 0), label: d.state === 'locked' ? (RT.stats.keys > 0 ? 'Открыть ключом' : 'Заперто') : d.state === 'hard' ? 'Наглухо закрыто' : d.state === 'sealed' ? 'Запечатано' : d.state === 'open' ? 'Закрыть' : 'Открыть' }; }
-      if (md.interact === 'container') { const c = WORLD.containers.find(c => c.cid === md.cid); if (c && !c.opened) return { type: 'container', obj: c, allowed: true, label: 'Открыть' }; }
+      if (md.interact === 'container') { const c = WORLD.containers.find(c => c.cid === md.cid); if (c && !c.opened) return { type: 'container', obj: c, allowed: true, label: 'Осмотреть' }; }
       if (md.interact === 'pickup') { const pk = WORLD.pickups.find(p => p.id === md.pid); if (pk && !pk.taken) return { type: 'pickup', obj: pk, allowed: true, label: pk.kind === 'coin' ? 'Поднять монеты' : pk.kind === 'heart' ? 'Поднять сердце' : pk.kind === 'exitkey' ? 'Ключ от выхода' : 'Поднять ключ' }; }
       if (md.interact === 'movable') { const m = WORLD.movables.find(m => m.id === md.mvid); if (m) return { type: 'movable', obj: m, allowed: true, label: this.held ? 'Бросить' : RT.voland?.mode === 'boss' ? 'Взять' : 'Двинуть' }; }
       if (md.interact === 'exit') return { type: 'exit', obj: WORLD.exitDoor, allowed: WORLD.exitDoor.state === 'ready' || (RT.stats.exitKey && WORLD.exitDoor.state === 'chained'), label: WORLD.exitDoor.state === 'ready' ? 'Открыть выход' : RT.stats.exitKey ? 'Снять цепи' : 'Цепи. Нужен ключ' };
@@ -989,7 +1018,7 @@ const PLAYER = {
     return null;
   },
   action() {
-    if (RT.paused || RT.over) return;
+    if (RT.paused || RT.over || RT.gbhOpen) return;
     if (RT.mode === 'dialogue') { QUEST.advanceDialogue(); return; }
     if (RT.mode !== 'play') return;
     const t = this.aim(); HAP.action();
@@ -1007,7 +1036,7 @@ const PLAYER = {
   },
   grab(m) { this.held = m; m.held = true; AU.play('throw', { vol: .5 }); RT.hud.toast('Предмет в руках. Действие — бросить.'); },
   throwHeld() {
-    const m = this.held; if (!m) return; this.held = null; m.held = false; m.flying = true;
+    const m = this.held; if (!m) return; this.held = null; m.held = false; m.flying = true; RT.stats.throws++;
     const dir = RT.cam.getDirection(B.Axis.Z);
     m.x = this.x + dir.x; m.z = this.z + dir.z; m.y = RT.camPos.y;
     m.vx = dir.x * 15; m.vz = dir.z * 15; m.vy = 3 - RT.pitch * 8;
@@ -1017,6 +1046,7 @@ const PLAYER = {
   push(m) {
     const dir = RT.cam.getDirection(B.Axis.Z);
     m.vx += dir.x * 6 / m.mass; m.vz += dir.z * 6 / m.mass;
+    m.mesh.rotation.z = .06; RT.later(() => { if (!m.fallen) m.mesh.rotation.z = 0; }, 220);
     AU.play('fall', { vol: .4, pos: { x: m.x, z: m.z, f: m.f } });
     RT.noise(m.x, m.z, m.f, C.HEAR.loot, 'loot');
     if (m.mass < 5) NAV.knock(m);
@@ -1046,40 +1076,42 @@ const PLAYER = {
       }
       this.bob += dt * (this.running ? 14 : this.crouch ? 5 : 9);
     }
-    // лестницы
+    this.breath += dt * 1.3;
+    if (this.stairCd > 0) this.stairCd -= dt;
+    let inZone = false;
     for (const st of WORLD.stairs) {
       if (st.f !== this.floor || d2(this.x, this.z, st.x, st.z) > st.r) continue;
-      if (st.gate === 'k4f' && !RT.stats.k4f) { if (!this._gateT || RT.time - this._gateT > 3) { this._gateT = RT.time; RT.hud.toast('Чердак заперт. Нужен ключ 4 этажа (15 дверей).'); AU.play('door_locked_1', { vol: .7 }); } continue; }
+      inZone = true;
+      if (this.stairLock || this.stairCd > 0) continue;
+      if (st.gate === 'k4f' && !RT.stats.k4f) { if (RT.time - this._gateT > 3) { this._gateT = RT.time; RT.hud.toast('Чердак заперт. Нужен ключ 4 этажа (15 дверей).'); AU.play('door_locked_1', { vol: .7 }); } continue; }
       let dest = null;
       if (st.to === 'f2south') dest = { x: 16 * S, z: 19.2 * S, f: 2 };
-      else { const tr = MAP.room(st.to); if (tr) dest = { x: (tr.x + tr.w / 2) * S, z: (tr.z + tr.d / 2) * S, f: tr.f }; }
+      else { const tr = MAP.room(st.to); if (tr) dest = { x: (tr.x + tr.w / 2) * S, z: (tr.z + tr.d / 2) * S + (tr.down && tr.up ? 1.4 : 0), f: tr.f }; }
       if (dest && dest.f !== this.floor) {
         this.floor = dest.f; this.x = dest.x; this.z = dest.z;
+        this.stairCd = 1.0; this.stairLock = true;
         AU.step('wood', { x: this.x, z: this.z, f: this.floor }, .6);
-        RT.hud.blink();
-        if (dest.f === 4 && RT.quest.phase === 'k4f') QUEST.enterBossRoom();
+        RT.hud.blink(); L('stairs', 'этаж ' + dest.f, [], null, 'debug');
+        if (dest.f === 4 && QUEST.phase === 'k4f') QUEST.enterBossRoom();
       }
       break;
     }
-    // смена комнаты
+    if (!inZone) this.stairLock = false;
     const room = NAV.roomAt(this.x, this.z, this.floor);
     if (room && room.id !== this._room) {
       const prev = this._room; this._room = room.id;
       RT.hud.roomName(room.name); QUEST.ambience(room);
       if (prev && MAP.room(prev)?.door && room.type === 'corridor' && Math.random() < C.FLYBY) RT.voland.flyby();
     }
-    // вспышка
     if (this.bursting) this.flashCharge = Math.min(C.FLASH_MAX, this.flashCharge + dt);
     if (this.flashCd > 0) this.flashCd = Math.max(0, this.flashCd - dt);
-    // удержание предмета
-    if (this.held) { const dir = RT.cam.getDirection(B.Axis.Z); this.held.mesh.position.set(this.x + dir.x * 1.6, RT.camPos.y - .3, this.z + dir.z * 1.6); this.held.x = this.x + dir.x * 1.6; this.held.z = this.z + dir.z * 1.6; this.held.y = RT.camPos.y - .3; }
+    if (this.held) { const dir = RT.cam.getDirection(B.Axis.Z); this.held.x = this.x + dir.x * 1.6; this.held.z = this.z + dir.z * 1.6; this.held.y = RT.camPos.y - .3; this.held.mesh.position.set(this.held.x, this.held.y, this.held.z); }
     this.health.update(dt);
     this.aimTarget = this.aim();
-    // победа: проход через выход
     if (WORLD.exitDoor.state === 'open' && this.floor === 1 && this.z > 31.5 * S && Math.abs(this.x - WORLD.exitDoor.x) < EXITW) QUEST.win();
   },
   camera(dt) {
-    const y = WORLD.fy(this.floor) + (this.crouch ? EYE_CROUCH : EYE) + Math.sin(this.bob) * .035;
+    const y = WORLD.fy(this.floor) + (this.crouch ? EYE_CROUCH : EYE) + Math.sin(this.bob) * .035 + Math.sin(this.breath) * .012;
     if (RT.mode === 'dead') {
       const k = clamp(QUEST.deathT / C.DEATH.fall, 0, 1);
       RT.cam.position.set(this.x, lerp(y, WORLD.fy(this.floor) + .4, easeIn(k)), this.z);
@@ -1089,33 +1121,27 @@ const PLAYER = {
       RT.cam.position.set(lerp(this.x, p.x, k), lerp(y, p.y, k), lerp(this.z, p.z + .5, k));
       RT.cam.rotation.set(0, Math.atan2(p.x - this.x, p.z - this.z), k * 2);
       RT.cam.fov = lerp(.9, 1.6, k);
-    } else {
+    } else if (RT.mode !== 'intro') {
       RT.cam.position.set(this.x, y, this.z);
       RT.cam.rotation.set(RT.pitch, RT.yaw, RT.shake > 0 ? Math.sin(performance.now() * .05) * .012 * RT.shake : 0);
       RT.cam.fov = lerp(RT.cam.fov, this.running ? 1.0 : .9, dt * 4);
     }
     RT.camPos = { x: RT.cam.position.x, y: RT.cam.position.y, z: RT.cam.position.z, f: this.floor };
-    WORLD.flash.position.copyFrom(RT.cam.position);
-    WORLD.flash.direction = RT.cam.getDirection(B.Axis.Z);
-    WORLD.flash.intensity = this.flashOn && RT.mode !== 'dead' ? 3.2 + (this.bursting ? this.flashCharge * .3 : 0) : 0;
     if (RT.shake > 0) RT.shake = Math.max(0, RT.shake - dt * 1.8);
   }
 };
 
-// ================= VOLAND: ИИ + скримеры + босс =================
+// ================= VOLAND =================
 const VOLAND = {
-  spawned: false, mode: 'dormant', x: 0, z: 0, f: 1, hp: C.BOSS.hp, mesh: null, eyes: [],
-  target: null, stateT: 0, blindT: 0, scareCd: 12, losT: 0, corner: null, stuckT: 0, lastX: 0, lastZ: 0,
-  fireCd: 3, dashCd: 0, flybyEnt: null, peekEnt: null, seenBoss: false,
+  spawned: false, mode: 'dormant', x: 0, z: 0, f: 1, hp: C.BOSS.hp, mesh: null,
+  target: null, stateT: 0, blindT: 0, scareCd: 12, losT: 0, corner: null, stuckT: 0, fireCd: 3, dashCd: 0, flybyEnt: null, peekEnt: null,
   init() {
     const W = MAT.W, g = new B.TransformNode('voland', RT.scene);
-    this.cyl('vCloak', 2.6, .7, 1.6, W.dark, 0, 1.3, 0, g, 14);
-    this.sph('vHead', .75, W.paper, 0, 2.75, 0, g);
-    this.cyl('vHat', .5, .55, .6, W.dark, 0, 3.2, 0, g, 14);
-    const e1 = this.sph('vE1', .12, W.eye, -.16, 2.8, .32, g), e2 = this.sph('vE2', .12, W.eye, .16, 2.8, .32, g);
-    this.eyes = [e1, e2];
+    WORLD.cyl('vCloak', 2.6, .7, 1.6, W.dark, 0, 1.3, 0, g, 14);
+    WORLD.sph('vHead', .75, W.paper, 0, 2.75, 0, g);
+    WORLD.cyl('vHat', .5, .55, .6, W.dark, 0, 3.2, 0, g, 14);
+    WORLD.sph('vE1', .12, W.eye, -.16, 2.8, .32, g); WORLD.sph('vE2', .12, W.eye, .16, 2.8, .32, g);
     g.setEnabled(false); this.mesh = g;
-    WORLD.projectiles = [];
   },
   spawn() {
     const far = NAV.farthest({ x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor });
@@ -1123,14 +1149,14 @@ const VOLAND = {
     this.mesh.setEnabled(true); this.syncMesh();
     AU.play('scary_1', { vol: 1, reverb: true }); HAP.scare(1);
     RT.hud.toast('Что-то вошло в особняк...'); RT.hud.gbPing('СИГНАЛ: ДВИЖЕНИЕ');
+    L('voland', 'спавн f=' + far.f, [], null, 'debug');
   },
   despawn() { this.spawned = false; this.mode = 'dormant'; this.mesh.setEnabled(false); AU.stopLoop('chase', 1); AU.play('boo_vanish', { vol: .8 }); },
-  syncMesh() { this.mesh.position.set(this.x, WORLD.fy(this.f) + Math.sin(performance.now() * .002) * .1, this.z); this.mesh.rotation.y = Math.atan2(PLAYER.x - this.x, PLAYER.z - this.z); },
+  syncMesh() { this.mesh.position.set(this.x, WORLD.fy(this.f) + Math.sin(performance.now() * .002) * .1, this.z); this.mesh.rotation.y = Math.atan2(PLAYER.x - this.x, PLAYER.z - this.z); this.mesh.setEnabled(this.spawned && this.f === PLAYER.floor); },
   hear(x, z, f, r, type) {
-    if (!this.spawned || this.mode === 'boss' || this.mode === 'blind' || this.blindT > 0) return;
+    if (!this.spawned || this.mode === 'boss' || this.blindT > 0 || this.mode === 'chase') return;
     const d = d2(x, z, this.x, this.z) + Math.abs(f - this.f) * 8;
     if (d > r * RT.diff.hear) return;
-    if (this.mode === 'chase') return;
     this.target = { x, z, f }; this.mode = 'investigate'; this.stateT = 0;
   },
   blind(t) {
@@ -1144,23 +1170,21 @@ const VOLAND = {
     AU.play(pick(['voland_hit_1', 'voland_hit_2']), { pos: { x: this.x, z: this.z, f: this.f }, vol: 1 });
     HAP.bossHit(); RT.shake = Math.max(RT.shake, .4); RT.stats.hits++;
     this.x += rnd(-1.5, 1.5); this.z += rnd(-1.5, 1.5);
-    if (this.hp <= 0) QUEST.bossDefeated();
-    else QUEST.bossMusic();
+    if (this.hp <= 0) QUEST.bossDefeated(); else QUEST.bossMusic();
   },
   moveToward(tx, tz, tf, speed, dt) {
-    if (tf !== this.f) { const st = WORLD.stairs.find(s => s.f === this.f && ((s.to && MAP.room(s.to)?.f === tf) || (s.to === 'f2south' && tf === 2))); if (st && d2(this.x, this.z, st.x, st.z) < 2) { this.f = tf; const tr = MAP.room(st.to) || { x: 14, z: 18, w: 4, d: 2 }; this.x = (tr.x + tr.w / 2) * S; this.z = (tr.z + tr.d / 2) * S; } else { tx = st ? st.x : tx; tz = st ? st.z : tz; } }
+    if (tf !== this.f) {
+      const wantUp = tf > this.f;
+      const st = WORLD.stairs.find(s => s.f === this.f && !s.gate && ((wantUp && s.to !== 'st1' && s.to !== 'st2' && s.to !== 'st3' && MAP.room(s.to)?.f > this.f) || (!wantUp && (MAP.room(s.to)?.f < this.f || s.to === 'stA' || s.to === 'stB'))));
+      if (st) { if (d2(this.x, this.z, st.x, st.z) < 1.8) { this.f = tf; const tr = MAP.room(st.to); this.x = tr ? (tr.x + tr.w / 2) * S : 16 * S; this.z = tr ? (tr.z + tr.d / 2) * S : 19.2 * S; return false; } tx = st.x; tz = st.z; }
+    }
     const dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz);
     if (d < .3) return true;
     const vx = dx / d * speed * dt, vz = dz / d * speed * dt;
     let moved = false;
     if (NAV.canStand(this.x + vx, this.z, this.f, .45)) { this.x += vx; moved = true; }
     if (NAV.canStand(this.x, this.z + vz, this.f, .45)) { this.z += vz; moved = true; }
-    if (!moved) {
-      for (const dr of WORLD.doors.values()) {
-        if (dr.f === this.f && dr.state === 'closed' && d2(this.x, this.z, dr.cx, dr.cz) < 2.2) { QUEST.setDoor(dr, 'open', true); break; }
-      }
-      this.stuckT += dt;
-    } else this.stuckT = 0;
+    if (!moved) { for (const dr of WORLD.doors.values()) if (dr.f === this.f && dr.state === 'closed' && d2(this.x, this.z, dr.cx, dr.cz) < 2.2) { QUEST.setDoor(dr, 'open', true); break; } this.stuckT += dt; } else this.stuckT = 0;
     return false;
   },
   update(dt) {
@@ -1168,57 +1192,43 @@ const VOLAND = {
     if (this.peekEnt) this.updatePeek(dt);
     if (!this.spawned) return;
     this.stateT += dt;
-    const p = { x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor };
-    const me = { x: this.x, z: this.z, f: this.f };
+    const p = { x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor }, me = { x: this.x, z: this.z, f: this.f };
     const dist = d2(this.x, this.z, PLAYER.x, PLAYER.z) + Math.abs(this.f - PLAYER.floor) * 10;
     const see = NAV.los(me, p) && dist < (this.mode === 'boss' ? C.BOSS.seeRange : 13);
-    if (this.blindT > 0) { this.blindT -= dt; this.syncMesh(); if (this.blindT <= 0) { this.mode = this.hp < C.BOSS.hp && RT.quest.phase === 'boss' ? 'boss' : 'roam'; this.target = null; } return; }
+    if (this.blindT > 0) { this.blindT -= dt; this.syncMesh(); if (this.blindT <= 0) { this.mode = QUEST.phase === 'boss' ? 'boss' : 'roam'; this.target = null; } return; }
     if (this.mode === 'boss') { this.updateBoss(dt, see, dist); this.syncMesh(); return; }
-    // скримеры по кулдауну
     this.scareCd -= dt;
     if (this.scareCd <= 0 && RT.mode === 'play') { this.scareCd = rnd(20, 40); this.scare(p, dist); }
     switch (this.mode) {
-      case 'roam': {
+      case 'roam':
         if (!this.target || this.stateT > 12) { this.target = NAV.randomWalkable(rndI(1, 3)); this.stateT = 0; }
         if (see && dist < 12 && !PLAYER.crouch) { this.mode = 'chase'; this.stateT = 0; AU.loop('chase', 'chase', { vol: .8, bus: 'music' }); PLAYER.health.scare(1); break; }
         if (this.moveToward(this.target.x, this.target.z, this.target.f, 2.2 * RT.diff.spd, dt) || this.stuckT > 2.5) { this.target = null; this.stuckT = 0; }
         break;
-      }
-      case 'investigate': {
+      case 'investigate':
         if (see && dist < 12) { this.mode = 'chase'; this.stateT = 0; AU.loop('chase', 'chase', { vol: .8, bus: 'music' }); PLAYER.health.scare(1); break; }
         if (!this.target || this.moveToward(this.target.x, this.target.z, this.target.f, 3.2 * RT.diff.spd, dt) || this.stateT > 10) { this.mode = 'roam'; this.target = null; }
         break;
-      }
-      case 'chase': {
+      case 'chase':
         if (see) { this.corner = { x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor }; this.losT = 0; this.moveToward(PLAYER.x, PLAYER.z, PLAYER.floor, 4.6 * RT.diff.spd, dt); }
         else {
           this.losT += dt;
-          if (this.corner) {
-            const arrived = this.moveToward(this.corner.x, this.corner.z, this.corner.f, 4.2 * RT.diff.spd, dt);
-            if (arrived) { this.corner = null; this.mode = 'investigate'; this.target = NAV.randomWalkable(this.f); AU.stopLoop('chase', 1); }
-          } else { this.mode = 'investigate'; AU.stopLoop('chase', 1); }
+          if (this.corner) { if (this.moveToward(this.corner.x, this.corner.z, this.corner.f, 4.2 * RT.diff.spd, dt)) { this.corner = null; this.mode = 'investigate'; this.target = NAV.randomWalkable(this.f); AU.stopLoop('chase', 1); } }
+          else { this.mode = 'investigate'; AU.stopLoop('chase', 1); }
           if (this.losT > 8) { this.mode = 'roam'; this.corner = null; AU.stopLoop('chase', 1); }
         }
         if (dist < 1.8 && this.f === PLAYER.floor && this.dashCd <= 0) { this.dashCd = 2; PLAYER.health.damage(Math.round(12 * RT.diff.dmg)); PLAYER.health.scare(2); RT.shake = 1; }
         break;
-      }
     }
     if (this.dashCd > 0) this.dashCd -= dt;
-    // роняет вещи рядом
-    if (Math.random() < dt * .15) {
-      const near = WORLD.movables.find(m => !m.fallen && m.f === this.f && d2(m.x, m.z, this.x, this.z) < 2.5);
-      if (near) NAV.knock(near);
-    }
+    if (Math.random() < dt * .15) { const near = WORLD.movables.find(m => !m.fallen && m.f === this.f && d2(m.x, m.z, this.x, this.z) < 2.5); if (near) NAV.knock(near); }
     this.syncMesh();
   },
   updateBoss(dt, see, dist) {
-    if (see) { this.seenBoss = true; QUEST.bossMusic(); this.moveToward(PLAYER.x, PLAYER.z, PLAYER.floor, 3.4 * RT.diff.spd, dt); }
+    if (see) { QUEST.bossMusic(); this.moveToward(PLAYER.x, PLAYER.z, PLAYER.floor, 3.4 * RT.diff.spd, dt); }
     else { if (AU.musId !== 'boss_search') AU.music('boss_search', .8, 1.2); if (!this.target || this.stateT > 8) { this.target = { x: PLAYER.x + rnd(-6, 6), z: PLAYER.z + rnd(-6, 6), f: PLAYER.floor }; this.stateT = 0; } this.moveToward(this.target.x, this.target.z, this.target.f, 2.6 * RT.diff.spd, dt); }
     this.fireCd -= dt;
-    if (see && this.fireCd <= 0 && dist > 3) {
-      this.fireCd = rnd(C.BOSS.fireCd[0], C.BOSS.fireCd[1]);
-      this.fireball();
-    }
+    if (see && this.fireCd <= 0 && dist > 3) { this.fireCd = rnd(C.BOSS.fireCd[0], C.BOSS.fireCd[1]); this.fireball(); }
     if (dist < 2 && this.dashCd <= 0) { this.dashCd = 2.2; PLAYER.health.damage(Math.round(14 * RT.diff.dmg)); PLAYER.health.scare(2); RT.shake = 1; }
     if (this.dashCd > 0) this.dashCd -= dt;
   },
@@ -1233,34 +1243,26 @@ const VOLAND = {
   },
   scare(p, dist) {
     const roll = Math.random();
-    if (roll < .25 && dist > 6) { // за спиной
+    if (roll < .25 && dist > 6) {
       const bx = p.x - Math.sin(RT.yaw) * 2.2, bz = p.z - Math.cos(RT.yaw) * 2.2;
-      if (NAV.canStand(bx, bz, p.f, .4)) { this.peekEnt = { type: 'back', x: bx, z: bz, f: p.f, t: 0 }; this.mesh.position.set(bx, WORLD.fy(p.f), bz); AU.play('scary_' + rndI(2, 11), { vol: .6, pos: { x: bx, z: bz, f: p.f } }); }
-    } else if (roll < .45) { // подглядывает из угла
-      const t = NAV.randomWalkable(p.f);
-      this.peekEnt = { type: 'peek', x: t.x, z: t.z, f: t.f, t: 0 };
-    } else if (roll < .7) { // фейковый звук
-      AU.play(pick(['fall', 'crash', 'break_1']), { pos: { x: p.x + rnd(-8, 8), z: p.z + rnd(-8, 8), f: p.f }, vol: .8, reverb: true });
-    } else if (dist < 10) { // джампскер
-      RT.hud.jumpscare(); PLAYER.health.scare(2); AU.play('scary_' + rndI(2, 11), { vol: 1 }); AU.laugh();
-    }
+      if (NAV.canStand(bx, bz, p.f, .4)) { this.peekEnt = { type: 'back', x: bx, z: bz, f: p.f, t: 0 }; AU.play('scary_' + rndI(2, 11), { vol: .6, pos: { x: bx, z: bz, f: p.f } }); }
+    } else if (roll < .45) { const t = NAV.randomWalkable(p.f); this.peekEnt = { type: 'peek', x: t.x, z: t.z, f: t.f, t: 0 }; }
+    else if (roll < .7) AU.play(pick(['fall', 'crash', 'break_1']), { pos: { x: p.x + rnd(-8, 8), z: p.z + rnd(-8, 8), f: p.f }, vol: .8, reverb: true });
+    else if (dist < 10) { RT.hud.jumpscare(); PLAYER.health.scare(2); AU.play('scary_' + rndI(2, 11), { vol: 1 }); AU.laugh(); }
   },
   doorPeek(door) {
     if (!this.spawned || Math.random() > .25) return;
     this.peekEnt = { type: 'door', x: door.cx, z: door.cz, f: door.f, t: 0 };
-    this.mesh.position.set(door.cx, WORLD.fy(door.f), door.cz);
     RT.later(() => { if (this.peekEnt?.type === 'door') { this.peekEnt = null; AU.play('boo_vanish', { vol: .7, pos: { x: door.cx, z: door.cz, f: door.f } }); PLAYER.health.scare(1); this.syncMesh(); } }, 450);
   },
   flyby() {
     if (!this.spawned || this.mode === 'boss') return;
-    const p = PLAYER, dir = Math.random() < .5 ? 1 : -1;
-    const px = Math.cos(RT.yaw) * dir, pz = -Math.sin(RT.yaw) * dir;
-    this.flybyEnt = { x: p.x + Math.sin(RT.yaw) * 2, z: p.z + Math.cos(RT.yaw) * 2, f: p.floor, dx: px, dz: pz, t: 0 };
-    AU.play('boo_suck', { vol: .6, pos: { x: p.x, z: p.z, f: p.f } });
+    const dir = Math.random() < .5 ? 1 : -1;
+    this.flybyEnt = { x: PLAYER.x + Math.sin(RT.yaw) * 2, z: PLAYER.z + Math.cos(RT.yaw) * 2, f: PLAYER.floor, dx: Math.cos(RT.yaw) * dir, dz: -Math.sin(RT.yaw) * dir, t: 0 };
+    AU.play('boo_suck', { vol: .6, pos: { x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor } });
   },
   updateFlyby(dt) {
-    const f = this.flybyEnt; f.t += dt;
-    f.x += f.dx * 26 * dt; f.z += f.dz * 26 * dt;
+    const f = this.flybyEnt; f.t += dt; f.x += f.dx * 26 * dt; f.z += f.dz * 26 * dt;
     this.mesh.setEnabled(true); this.mesh.position.set(f.x, WORLD.fy(f.f), f.z);
     if (f.t > .7 || !NAV.canStand(f.x, f.z, f.f, .3)) { this.flybyEnt = null; this.syncMesh(); }
   },
@@ -1268,44 +1270,42 @@ const VOLAND = {
     const pk = this.peekEnt; pk.t += dt;
     if (pk.type === 'back') {
       const ang = Math.atan2(pk.x - PLAYER.x, pk.z - PLAYER.z) - RT.yaw;
-      if (Math.cos(ang) > .3) { this.peekEnt = null; AU.play('boo_vanish', { vol: .8, pos: { x: pk.x, z: pk.z, f: pk.f } }); PLAYER.health.scare(1); this.syncMesh(); return; }
-      this.mesh.position.set(pk.x, WORLD.fy(pk.f), pk.z);
+      if (Math.cos(ang) > .3) { this.peekEnt = null; AU.play('boo_vanish', { vol: .8, pos: pk }); PLAYER.health.scare(1); this.syncMesh(); return; }
+      this.mesh.setEnabled(pk.f === PLAYER.floor); this.mesh.position.set(pk.x, WORLD.fy(pk.f), pk.z);
       if (pk.t > 4) { this.peekEnt = null; this.syncMesh(); }
     } else if (pk.type === 'peek') {
-      this.mesh.position.set(pk.x, WORLD.fy(pk.f), pk.z);
+      this.mesh.setEnabled(pk.f === PLAYER.floor); this.mesh.position.set(pk.x, WORLD.fy(pk.f), pk.z);
       if (pk.t > 2.5) { this.peekEnt = null; AU.play('boo_vanish', { vol: .5, pos: pk }); this.syncMesh(); }
-    }
+    } else if (pk.type === 'door') { this.mesh.setEnabled(pk.f === PLAYER.floor); this.mesh.position.set(pk.x, WORLD.fy(pk.f), pk.z); }
   }
 };
 
-// ================= QUEST: сюжет, тайминги, амбиент, смерть/победа =================
+// ================= QUEST =================
 const QUEST = {
   phase: 'intro', startT: C.START_TIMER, scaryT: 8, thunderT: 35, introT: 0, deathT: 0, winT: 0, portalT: 0,
-  dlgIdx: 0, dlgChar: 0, dlgT: 0, unlockStage: 0, unlockT: 0, _fd: false, _rs: false,
+  dlgIdx: 0, dlgChar: 0, dlgT: 0, unlockStage: 0, unlockT: 0, _fd: false, _rs: false, _fadeWarn: false, _portalDone: false,
   init(resume) {
     if (resume) { this.phase = RT.save.phase || 'hunt'; this.startT = RT.save.startT ?? 0; }
     else { this.phase = 'intro'; this.introT = 0; }
     this.scaryT = rnd(C.SCARY[0], C.SCARY[1]); this.thunderT = rnd(C.THUNDER[0], C.THUNDER[1]);
   },
-  startIntro() {
-    RT.mode = 'intro'; AU.music('mansion_show', .9, 1);
-    RT.cam.position.set(16 * S, 8, -30 * S); RT.cam.setTarget(new B.Vector3(16 * S, 10, 7.5 * S));
-  },
+  startIntro() { RT.mode = 'intro'; AU.music('mansion_show', .9, 1); },
   updateIntro(dt) {
     this.introT += dt;
     const a = this.introT * .12;
     RT.cam.position.set(16 * S + Math.sin(a) * 40, 8 + Math.sin(this.introT * .3) * 2, 7.5 * S - Math.cos(a) * 45);
     RT.cam.setTarget(new B.Vector3(16 * S, 10, 7.5 * S));
-    if (this.introT > 9) {
+    if (this.introT > 9 && this.phase === 'intro') {
+      this.phase = 'explore_wait';
       RT.hud.fade(1, .8);
       RT.later(() => {
         RT.mode = 'play'; this.phase = 'explore'; this.startT = C.START_TIMER;
-        RT.cam.fov = .9; PLAYER.camera(0); RT.hud.fade(0, 1.2);
+        RT.cam.fov = .9; RT.cam.rotation.set(0, RT.yaw, 0); PLAYER.camera(0); RT.hud.fade(0, 1.2);
         AU.music('start_theme', .85, 1.5);
         RT.hud.toast('Особняк заперт. Найди ключи и открой 15 дверей.');
         RT.hud.gbPing('ЦЕЛЬ: 15 ДВЕРЕЙ');
+        RT.hud.el.hud.classList.add('playing');
       }, 900);
-      this.phase = 'explore_wait';
     }
   },
   update(dt) {
@@ -1315,24 +1315,19 @@ const QUEST = {
     if (RT.mode === 'portal') { this.updatePortal(dt); return; }
     if (RT.mode === 'dialogue') { this.updateDialogue(dt); return; }
     if (RT.mode !== 'play') return;
-    // таймер старта
     if (this.phase === 'explore' && !VOLAND.spawned) {
       this.startT -= dt;
       if (this.startT <= 3 && !this._fadeWarn) { this._fadeWarn = true; AU.stopMusic(2.5); }
       if (this.startT <= 0) { this.phase = 'hunt'; VOLAND.spawn(); }
     }
-    // страшные звуки 8–15 с
     this.scaryT -= dt;
     if (this.scaryT <= 0) { this.scaryT = rnd(C.SCARY[0], C.SCARY[1]); AU.scary({ x: PLAYER.x + rnd(-10, 10), z: PLAYER.z + rnd(-10, 10), f: PLAYER.floor }, rnd(.5, .85)); }
-    // гром 30–50 с
     this.thunderT -= dt;
     if (this.thunderT <= 0) { this.thunderT = rnd(C.THUNDER[0], C.THUNDER[1]); AU.thunder(); WORLD.lightning(); HAP.thunder(); }
-    // разблокировка выхода по этапам
     if (WORLD.exitDoor.state === 'unlocking') this.updateUnlock(dt);
   },
   ambience(room) {
-    const keep = ['chase', 'gramo'];
-    AU.stopLoopsExcept(keep, .8);
+    AU.stopLoopsExcept(['chase', 'gramo'], .8);
     const pos = { x: (room.x + room.w / 2) * S, z: (room.z + room.d / 2) * S, f: room.f };
     if (room.type === 'hall' || room.type === 'corridor') AU.loop('wind_hall_' + rndI(1, 4), 'amb', { vol: .3, pos, range: 30 });
     else if (room.outdoor || room.win?.length) AU.loop('wind_' + rndI(1, 4), 'amb', { vol: .35, pos, range: 30 });
@@ -1347,10 +1342,8 @@ const QUEST = {
     if (d.state === 'open') { this.setDoor(d, 'closed'); return; }
     if (d.state === 'closed') { this.setDoor(d, 'open'); VOLAND.doorPeek(d); return; }
     if (d.state === 'locked') {
-      if (RT.stats.keys > 0) {
-        RT.stats.keys--; AU.play('keys_take', { vol: .9 });
-        RT.later(() => { this.setDoor(d, 'open'); RT.stats.doors++; RT.hud.gbPing('ДВЕРЬ ' + RT.stats.doors + '/15'); this.checkDoors(); }, 400);
-      } else { AU.play(pick(['door_locked_1', 'door_locked_2', 'door_locked_3', 'door_locked_4']), { pos: { x: d.cx, z: d.cz, f: d.f }, vol: .9 }); RT.hud.toast('Заперто. Нужен ключ.'); HAP.buzz([15, 30, 15], .6); }
+      if (RT.stats.keys > 0) { RT.stats.keys--; AU.play('keys_take', { vol: .9 }); RT.later(() => { this.setDoor(d, 'open'); RT.stats.doors++; RT.hud.gbPing('ДВЕРЬ ' + RT.stats.doors + '/15'); this.checkDoors(); }, 400); }
+      else { AU.play(pick(['door_locked_1', 'door_locked_2', 'door_locked_3', 'door_locked_4']), { pos: { x: d.cx, z: d.cz, f: d.f }, vol: .9 }); RT.hud.toast('Заперто. Нужен ключ.'); HAP.buzz([15, 30, 15], .6); }
       return;
     }
     if (d.state === 'hard' || d.state === 'sealed') { AU.play('door_locked_2', { pos: { x: d.cx, z: d.cz, f: d.f }, vol: .9 }); RT.hud.toast(d.state === 'hard' ? 'Наглухо закрыто. Навсегда.' : 'Запечатано картиной.'); }
@@ -1366,18 +1359,22 @@ const QUEST = {
   },
   openContainer(c, silent = false) {
     if (c.opened) return; c.opened = true;
-    if (c.lid) { if (c.lid.rotation) c.lid.rotation.x = -1.2; else c.lid.position.z += .5; }
-    if (!silent) { AU.play(c.kind === 'vase' ? 'break_1' : 'door_open_1', { pos: { x: c.x, z: c.z, f: c.f }, vol: .6 }); RT.noise(c.x, c.z, c.f, C.HEAR.loot, 'loot'); }
+    c.anim = silent ? 'open' : 'wobble'; c.animT = 0;
+    if (!silent) { AU.play('door_open_1', { pos: { x: c.x, z: c.z, f: c.f }, vol: .45 }); RT.noise(c.x, c.z, c.f, C.HEAR.loot, 'loot'); HAP.tap(); }
+    SAVE.write(Game1.snapshot());
+  },
+  spawnLoot(c) {
+    c.spawned = true;
     const roll = c.roll;
-    if (roll.kind === 'none') { if (!silent) RT.hud.toast('Пусто...'); return; }
-    const y = WORLD.fy(c.f) + 1;
+    if (roll.kind === 'none') { RT.hud.toast('Пусто...'); return; }
+    const y = c.y + .6;
     if (roll.kind === 'coin') { WORLD.spawnPickup('coin', roll.n, c.x, y, c.z, c.f); AU.play('coin', { pos: { x: c.x, z: c.z, f: c.f }, vol: .7 }); }
     else if (roll.kind === 'heart') { WORLD.spawnPickup('heart', roll.n, c.x, y, c.z, c.f); AU.play('heart_appear', { pos: { x: c.x, z: c.z, f: c.f }, vol: .8 }); }
     else if (roll.kind === 'key') { WORLD.spawnPickup('key', 1, c.x, y, c.z, c.f); AU.play(pick(['key_drop_1', 'key_drop_2']), { pos: { x: c.x, z: c.z, f: c.f }, vol: .9 }); RT.hud.gbPing('КЛЮЧ ОБНАРУЖЕН'); }
-    c.spawned = true; SAVE.write(Game1.snapshot());
+    SAVE.write(Game1.snapshot());
   },
   collect(pk) {
-    if (pk.taken) return; pk.taken = true; pk.mesh.dispose();
+    if (pk.taken) return; pk.taken = true; pk.mesh.setEnabled(false);
     if (pk.kind === 'coin') { RT.stats.coins += pk.n; AU.play(pk.n > 75 ? 'money' : 'coin', { vol: .9 }); RT.hud.toast('+' + pk.n + ' монет'); HAP.tap(); }
     else if (pk.kind === 'heart') { PLAYER.health.heal(pk.n); RT.hud.toast('+' + pk.n + ' HP'); }
     else if (pk.kind === 'key') { RT.stats.keys++; AU.play(pick(['key_take_1', 'key_take_2']), { vol: 1 }); RT.hud.toast('Ключ! Осталось дверей: ' + Math.max(0, 15 - RT.stats.doors)); RT.hud.gbPing('КЛЮЧ +1'); HAP.action(); }
@@ -1392,17 +1389,12 @@ const QUEST = {
     VOLAND.mesh.setEnabled(true); VOLAND.syncMesh();
     AU.music('boss_talk', .8, 1);
     this.dlgIdx = 0; this.dlgChar = 0; this.dlgT = 0;
-    RT.hud.showDialogue(DIALOGUE[0].who, '');
-    AU.laugh();
+    RT.hud.showDialogue(DIALOGUE[0].who, ''); AU.laugh();
   },
   updateDialogue(dt) {
     const line = DIALOGUE[this.dlgIdx]; if (!line) return;
     this.dlgT += dt;
-    if (this.dlgChar < line.text.length && this.dlgT > .035) {
-      this.dlgT = 0; this.dlgChar++;
-      if (this.dlgChar % 3 === 0) AU.blip();
-      RT.hud.setDialogueText(line.text.slice(0, this.dlgChar));
-    }
+    if (this.dlgChar < line.text.length && this.dlgT > .035) { this.dlgT = 0; this.dlgChar++; if (this.dlgChar % 3 === 0) AU.blip(); RT.hud.setDialogueText(line.text.slice(0, this.dlgChar)); }
     VOLAND.syncMesh();
   },
   advanceDialogue() {
@@ -1413,11 +1405,7 @@ const QUEST = {
     this.dlgChar = 0; this.dlgT = 0;
     RT.hud.showDialogue(DIALOGUE[this.dlgIdx].who, ''); AU.blip();
   },
-  startPortal() {
-    RT.mode = 'portal'; this.portalT = 0; this.phase = 'portal';
-    RT.hud.hideDialogue(); AU.stopMusic(1);
-    AU.loop('suck_loop', 'suck', { vol: .9 }); AU.play('boo_suck', { vol: .9 });
-  },
+  startPortal() { RT.mode = 'portal'; this.portalT = 0; this.phase = 'portal'; RT.hud.hideDialogue(); AU.stopMusic(1); AU.loop('suck_loop', 'suck', { vol: .9 }); AU.play('boo_suck', { vol: .9 }); },
   updatePortal(dt) {
     this.portalT += dt;
     if (this.portalT >= 2.5 && !this._portalDone) {
@@ -1425,58 +1413,39 @@ const QUEST = {
       AU.stopLoop('suck', .3); AU.play('boss_portal', { vol: 1 });
       RT.hud.white(1, .4);
       RT.later(() => {
-        // запечатываем особняк
         for (const d of WORLD.doors.values()) { d.state = 'sealed'; d.target = 0; }
         WORLD.exitDoor.state = 'chained';
-        PLAYER.floor = 1; PLAYER.x = MAP.spawn.x * S; PLAYER.z = MAP.spawn.z * S; RT.yaw = Math.PI;
+        PLAYER.floor = 1; PLAYER.x = MAP.spawn.x * S; PLAYER.z = MAP.spawn.z * S; RT.yaw = Math.PI; PLAYER._room = null;
         WORLD.spawnThrowables();
         const far = NAV.farthest({ x: PLAYER.x, z: PLAYER.z, f: 1 });
-        VOLAND.x = far.x; VOLAND.z = far.z; VOLAND.f = far.f; VOLAND.mode = 'boss'; VOLAND.hp = C.BOSS.hp; VOLAND.seenBoss = false;
+        VOLAND.x = far.x; VOLAND.z = far.z; VOLAND.f = far.f; VOLAND.mode = 'boss'; VOLAND.hp = C.BOSS.hp;
         this.phase = 'boss'; RT.mode = 'play';
         AU.music('boss_search', .85, 1.5);
-        RT.hud.white(0, 1.2); RT.hud.toast('Особняк запечатан. Уничтожь Воланда!');
-        RT.hud.gbPing('УГРОЗА: ВОЛАНД');
+        RT.hud.white(0, 1.2); RT.hud.toast('Особняк запечатан. Уничтожь Воланда!'); RT.hud.gbPing('УГРОЗА: ВОЛАНД');
         SAVE.write(Game1.snapshot());
       }, 500);
     }
   },
-  bossMusic() {
-    const id = VOLAND.hp >= 70 ? 'boss_phase_3' : VOLAND.hp >= 40 ? 'boss_phase_2' : 'boss_phase_1';
-    AU.music(id, .85, 1.2);
-  },
+  bossMusic() { const id = VOLAND.hp >= 70 ? 'boss_phase_3' : VOLAND.hp >= 40 ? 'boss_phase_2' : 'boss_phase_1'; AU.music(id, .85, 1.2); },
   bossDefeated() {
     this.phase = 'exit';
     AU.stopMusic(1); AU.play('boss_defeated', { vol: 1, reverb: true });
     VOLAND.mesh.setEnabled(false); VOLAND.spawned = false; VOLAND.mode = 'dormant';
     RT.stats.boss = true; HAP.win();
-    RT.later(() => {
-      AU.play('key_appear', { vol: 1, reverb: true });
-      WORLD.spawnPickup('exitkey', 1, VOLAND.x, WORLD.fy(VOLAND.f) + 1, VOLAND.z, VOLAND.f, false);
-      RT.hud.toast('Ключ от выхода появился!'); RT.hud.gbPing('КЛЮЧ ВЫХОДА');
-    }, 1200);
+    RT.later(() => { AU.play('key_appear', { vol: 1, reverb: true }); WORLD.spawnPickup('exitkey', 1, VOLAND.x, WORLD.fy(VOLAND.f) + 1, VOLAND.z, VOLAND.f, false); RT.hud.toast('Ключ от выхода появился!'); RT.hud.gbPing('КЛЮЧ ВЫХОДА'); }, 1200);
     SAVE.write(Game1.snapshot());
   },
   useExit() {
     const e = WORLD.exitDoor;
-    if (e.state === 'ready') {
-      e.state = 'open'; AU.play('door_open_1', { vol: 1 }); AU.play('lock_open', { vol: .8 });
-      e.light.intensity = 6; RT.hud.white(.6, 1.5);
-      RT.hud.toast('Свет... Иди на свет!');
-      return;
-    }
-    if (e.state === 'chained' && RT.stats.exitKey) {
-      e.state = 'unlocking'; this.unlockStage = 0; this.unlockT = 0;
-      AU.play('key_show', { vol: 1 });
-      RT.hud.toast('Вставляем ключ...');
-      return;
-    }
+    if (e.state === 'ready') { e.state = 'open'; AU.play('door_open_1', { vol: 1 }); AU.play('lock_open', { vol: .8 }); e.light.intensity = 6; RT.hud.white(.6, 1.5); RT.hud.toast('Свет... Иди на свет!'); return; }
+    if (e.state === 'chained' && RT.stats.exitKey) { e.state = 'unlocking'; this.unlockStage = 0; this.unlockT = 0; AU.play('key_show', { vol: 1 }); RT.hud.toast('Вставляем ключ...'); return; }
     if (e.state === 'chained') { AU.play('door_locked_3', { vol: .9 }); RT.hud.toast('Цепи. Нужен ключ от выхода.'); }
   },
   updateUnlock(dt) {
     const e = WORLD.exitDoor; this.unlockT += dt;
     const durs = [AU.dur('door_unlock_1') || 2.5, AU.dur('door_unlock_2') || 2, AU.dur('door_unlock_3') || .6];
-    if (this.unlockStage === 0 && this.unlockT === dt) { AU.play('door_unlock_1', { vol: 1 }); }
     if (this.unlockStage === 0) {
+      if (this.unlockT === dt) AU.play('door_unlock_1', { vol: 1 });
       e.chains[0].position.x = EXITW / 2 + Math.sin(performance.now() * .04) * .1;
       if (this.unlockT >= durs[0]) { this.unlockStage = 1; this.unlockT = 0; e.chains[0].setEnabled(false); AU.play('door_unlock_2', { vol: 1 }); HAP.door(); }
     } else if (this.unlockStage === 1) {
@@ -1490,12 +1459,7 @@ const QUEST = {
   die() {
     if (RT.over) return; RT.over = true; RT.mode = 'dead'; this.deathT = 0; this._fd = false; this._rs = false;
     AU.stopMusic(.5); AU.stopLoopsExcept([], .5); HAP.death();
-    RT.later(() => {
-      AU.music('lose_theme', 1, .3);
-      RT.hud.showDeath();
-      RT.container.style.transition = `filter ${C.DEATH.gray}s ease`;
-      RT.container.style.filter = 'grayscale(1) brightness(.55) contrast(1.1)';
-    }, C.DEATH.musicAt * 1000);
+    RT.later(() => { AU.music('lose_theme', 1, .3); RT.hud.showDeath(); RT.container.style.transition = `filter ${C.DEATH.gray}s ease`; RT.container.style.filter = 'grayscale(1) brightness(.55) contrast(1.1)'; }, C.DEATH.musicAt * 1000);
   },
   updateDeath(dt) {
     this.deathT += dt;
@@ -1506,24 +1470,57 @@ const QUEST = {
   },
   win() {
     if (RT.over) return; RT.over = true; RT.mode = 'won'; this.winT = 0; this._fd = false; this._rs = false;
-    AU.stopMusic(.5); AU.stopLoopsExcept([], .5); AU.music('win_theme', 1, .5); HAP.win();
-    RT.hud.white(1, 1.5);
+    AU.stopMusic(.5); AU.stopLoopsExcept([], .5); AU.music('win_theme', 1, .5); HAP.win(); RT.hud.white(1, 1.5);
   },
   updateWin(dt) {
     this.winT += dt;
-    if (!this._fd && this.winT >= 4) { this._fd = true; RT.hud.fade(1, C.WIN.fade); }
-    if (!this._rs && this.winT >= 4 + C.WIN.fade) { this._rs = true; this.results(true); }
+    if (!this._fd && this.winT >= 4) { this._fd = true; RT.hud.fade(1, 2); }
+    if (!this._rs && this.winT >= 6) { this._rs = true; this.results(true); }
   },
-  results(won) {
-    SAVE.bankAdd(RT.stats.coins); SAVE.clear();
-    AU.stopMusic(.5); AU.music(won ? 'win_results' : 'lose_results', .85, .8);
-    RT.hud.showResults(won);
-  }
+  results(won) { SAVE.bankAdd(RT.stats.coins); SAVE.clear(); AU.stopMusic(.5); AU.music(won ? 'win_results' : 'lose_results', .85, .8); RT.hud.showResults(won); }
 };
+
+// ================= ТУННЕЛЬ ЗАГРУЗКИ (1:1 стиль index.html #load-gl) =================
+function createTunnel(canvasId) {
+  const cv = $id(canvasId); if (!cv) return null;
+  const gl = cv.getContext('webgl', { antialias: false, alpha: false, depth: false, powerPreference: 'low-power' });
+  if (!gl) return null;
+  const VS = 'attribute vec2 p;varying vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
+  const FS = `precision highp float;varying vec2 uv;uniform vec2 R;uniform float T;uniform float B;uniform float E;
+float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
+void main(){vec2 q=(uv-.5);q.x*=R.x/max(R.y,1.);float r=length(q);float a=atan(q.y,q.x);
+float sp=T*(1.2+B*3.0);float tun=fract(1.0/max(r,.06)*.35-sp*.25);
+float rings=smoothstep(.0,.5,tun)*smoothstep(1.,.5,tun);
+float spokes=pow(abs(sin(a*6.0+sp*.4)),8.0);
+vec3 col=mix(vec3(.05,.02,.08),vec3(.35,.06,.10),rings*.7+spokes*.25);
+col+=vec3(.6,.12,.14)*pow(max(0.,1.-r*1.6),3.0)*.6;
+col*=smoothstep(1.1,.25,r);col+=hs(uv*R+T)*.03;
+col=mix(col,vec3(.45,.02,.02),E*.6);
+gl_FragColor=vec4(col,1.);}`;
+  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) { gl.deleteShader(o); return null; } return o; };
+  const vs = sh(gl.VERTEX_SHADER, VS), fs = sh(gl.FRAGMENT_SHADER, FS); if (!vs || !fs) return null;
+  const pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.linkProgram(pr);
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return null;
+  gl.useProgram(pr);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+  const a = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+  const uR = gl.getUniformLocation(pr, 'R'), uT = gl.getUniformLocation(pr, 'T'), uB = gl.getUniformLocation(pr, 'B'), uE = gl.getUniformLocation(pr, 'E');
+  let on = false, raf = 0, t0 = performance.now(), last = 0, boost = 0, err = 0;
+  const size = () => { const w = Math.max(240, innerWidth), h = Math.max(160, innerHeight); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; gl.viewport(0, 0, w, h); } };
+  const loop = now => { if (!on) return; raf = requestAnimationFrame(loop); if (now - last < 33) return; last = now; size(); gl.uniform2f(uR, cv.width, cv.height); gl.uniform1f(uT, (now - t0) / 1000); gl.uniform1f(uB, boost); gl.uniform1f(uE, err); gl.drawArrays(gl.TRIANGLES, 0, 6); };
+  return {
+    start() { on = true; t0 = performance.now(); raf = requestAnimationFrame(loop); },
+    stop() { on = false; cancelAnimationFrame(raf); try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch (e) {} },
+    boost() { boost = 1; },
+    setError(v) { err = v ? 1 : 0; },
+    recover() { err = 0; }
+  };
+}
 
 // ================= HUD =================
 const HUD = {
-  el: {}, gb: { mode: 'boot', menuIdx: 0, floor: 1, t: 0, msg: '', msgT: 0 },
+  el: {}, gb: { mode: 'boot', menuIdx: 0, floor: 1, t: 0, msg: '', msgT: 0 }, tunnel: null, _loadMus: null,
   build() {
     const box = RT.container;
     box.innerHTML = `
@@ -1536,17 +1533,19 @@ const HUD = {
     <div class="g1-health__fgwrap" id="g1-hwrap"><img class="g1-health__fg" src="${window.GameAssets?.health || './Текстуры/Здоровье/Здоровье.png'}" alt=""></div>
     <div class="g1-health__num" id="g1-hnum">100</div>
   </div>
-  <div class="g1-gb" id="g1-gb">
+  <div class="g1-peek" id="g1-peek"><img src="${window.GameAssets?.gameboy || './Текстуры/gameboy/gameboy.png'}" alt=""><canvas id="g1-pkscreen" width="160" height="144"></canvas></div>
+  <div class="g1-gbback" id="g1-gbback"></div>
+  <div class="g1-gbfull" id="g1-gbfull">
     <img class="g1-gb__img" src="${window.GameAssets?.gameboy || './Текстуры/gameboy/gameboy.png'}" alt="GBH">
     <canvas class="g1-gb__screen" id="g1-gbscreen" width="160" height="144"></canvas>
-    <div class="g1-gb__btn" data-gb="up" style="left:22%;top:56%;width:13%;height:9%"></div>
-    <div class="g1-gb__btn" data-gb="down" style="left:22%;top:70%;width:13%;height:9%"></div>
-    <div class="g1-gb__btn" data-gb="left" style="left:14%;top:62%;width:10%;height:10%"></div>
-    <div class="g1-gb__btn" data-gb="right" style="left:33%;top:62%;width:10%;height:10%"></div>
-    <div class="g1-gb__btn" data-gb="a" style="left:70%;top:58%;width:12%;height:9%;border-radius:50%"></div>
-    <div class="g1-gb__btn" data-gb="b" style="left:57%;top:61%;width:12%;height:9%;border-radius:50%"></div>
-    <div class="g1-gb__btn" data-gb="select" style="left:41%;top:77%;width:10%;height:5%"></div>
-    <div class="g1-gb__btn" data-gb="start" style="left:52%;top:77%;width:10%;height:5%"></div>
+    <div class="g1-gb__btn" data-gb="up" style="left:21%;top:56.5%;width:14%;height:8%"></div>
+    <div class="g1-gb__btn" data-gb="down" style="left:21%;top:70%;width:14%;height:8%"></div>
+    <div class="g1-gb__btn" data-gb="left" style="left:13%;top:62%;width:10%;height:9%"></div>
+    <div class="g1-gb__btn" data-gb="right" style="left:33%;top:62%;width:10%;height:9%"></div>
+    <div class="g1-gb__btn" data-gb="a" style="left:70%;top:58%;width:12%;height:8.5%;border-radius:50%"></div>
+    <div class="g1-gb__btn" data-gb="b" style="left:57%;top:61%;width:12%;height:8.5%;border-radius:50%"></div>
+    <div class="g1-gb__btn" data-gb="select" style="left:41%;top:77.5%;width:10%;height:4.5%"></div>
+    <div class="g1-gb__btn" data-gb="start" style="left:52%;top:77.5%;width:10%;height:4.5%"></div>
   </div>
   <div class="g1-cross" id="g1-cross"><div class="g1-cross__ring" id="g1-ring"></div><div class="g1-cross__dot"></div><div class="g1-cross__lbl" id="g1-lbl"></div></div>
   <div class="g1-touch" id="g1-touch">
@@ -1569,14 +1568,13 @@ const HUD = {
   <div class="g1-blink" id="g1-blink"></div>
   <div class="g1-modal" id="g1-modal"><div class="g1-modal__card" id="g1-mcard"></div></div>
   <div class="g1-res" id="g1-res"></div>
-  <div class="g1-load" id="g1-load"><div class="g1-load__box"><div class="g1-load__title">WOLAND'S MANSION</div><div class="g1-load__sub">Особняк пробуждается</div><div class="g1-load__stage" id="g1-lstage">Подготовка...</div><div class="g1-load__bar"><i id="g1-lbar"></i></div></div></div>
 </div><style>${this.css()}</style>`;
-    const ids = ['hud', 'dmg', 'room', 'pause', 'health', 'hwrap', 'hnum', 'gb', 'gbscreen', 'cross', 'ring', 'lbl', 'touch', 'look', 'joy', 'joyknob', 'act', 'dlg', 'flash', 'crouch', 'run', 'burst', 'bcd', 'charge', 'chargebar', 'dlgbox', 'dwho', 'dtxt', 'toast', 'scare', 'lose', 'fade', 'white', 'blink', 'modal', 'mcard', 'res', 'load', 'lstage', 'lbar'];
+    const ids = ['hud', 'dmg', 'room', 'pause', 'health', 'hwrap', 'hnum', 'peek', 'pkscreen', 'gbback', 'gbfull', 'gbscreen', 'cross', 'ring', 'lbl', 'touch', 'look', 'joy', 'joyknob', 'act', 'dlg', 'flash', 'crouch', 'run', 'burst', 'bcd', 'charge', 'chargebar', 'dlgbox', 'dwho', 'dtxt', 'toast', 'scare', 'lose', 'fade', 'white', 'blink', 'modal', 'mcard', 'res'];
     for (const id of ids) this.el[id] = $id('g1-' + id);
-    this.el.bFlash = this.el.flash; this.el.bCrouch = this.el.crouch; this.el.bRun = this.el.run;
+    this.el.joyKnob = this.el.joyknob;
     this.gb.ctx = this.el.gbscreen.getContext('2d');
+    this.gb.pctx = this.el.pkscreen.getContext('2d');
     this.el.hud.classList.toggle('is-mobile', RT.isMobile);
-    this.el.hud.classList.add('playing');
     RT.on(this.el.pause, 'click', () => Game1.togglePause());
     RT.on(this.el.act, 'click', () => PLAYER.action());
     RT.on(this.el.dlg, 'click', () => QUEST.advanceDialogue());
@@ -1586,13 +1584,69 @@ const HUD = {
     RT.on(this.el.burst, 'pointerdown', e => { e.preventDefault(); PLAYER.startBurst(); });
     RT.on(this.el.burst, 'pointerup', () => PLAYER.releaseBurst());
     RT.on(this.el.burst, 'pointercancel', () => PLAYER.releaseBurst());
-    this.el.gb.querySelectorAll('.g1-gb__btn').forEach(b => RT.on(b, 'pointerdown', e => { e.preventDefault(); this.gbPress(b.dataset.gb); }));
+    RT.on(this.el.peek, 'click', () => this.gbOpen());
+    RT.on(this.el.gbback, 'click', () => this.gbClose());
+    this.el.gbfull.querySelectorAll('.g1-gb__btn').forEach(b => RT.on(b, 'pointerdown', e => { e.preventDefault(); this.gbPress(b.dataset.gb); }));
     RT.later(() => { this.gb.mode = 'menu'; }, 2200);
+  },
+  // ---- загрузка 1:1 из index.html ----
+  loadBegin() {
+    const ls = $id('loading-screen'); if (ls) { ls.classList.add('active'); ls.classList.remove('err'); }
+    const l1 = $id('load-line1'), l2 = $id('load-line2'), l3 = $id('load-line3');
+    if (l1) l1.textContent = 'Подготовка...'; if (l2) l2.textContent = ''; if (l3) l3.textContent = '';
+    this.tunnel = createTunnel('load-gl'); this.tunnel?.start();
+    const id = ['menu_loading', 'menu_titles', 'menu_theme'].find(i => AU.has(i)) || 'menu_titles';
+    AU.load(id).then(() => { AU.music(id, .8, .9); this._loadMus = id; });
+    L('load', 'загрузочный экран index активирован', ['loadBegin()']);
+  },
+  loadStage(t, p) {
+    const l1 = $id('load-line1'), l2 = $id('load-line2');
+    if (l1) l1.textContent = t;
+    if (l2) l2.textContent = Math.round(p * 100) + '%';
+  },
+  async loadFinish() {
+    AU.stopMusic(1.5);
+    this.tunnel?.boost();
+    const wo = $id('white-overlay');
+    if (wo) { wo.style.transition = 'opacity 1.5s cubic-bezier(.4,0,.2,1)'; wo.style.opacity = '1'; }
+    await sleep(1500);
+    this.tunnel?.stop(); this.tunnel = null;
+    $id('loading-screen')?.classList.remove('active');
+    if (wo) { wo.style.transition = 'none'; wo.style.opacity = '0'; }
+    L('load', 'белый переход завершён', ['loadFinish()']);
+  },
+  loadError(msg) {
+    const ls = $id('loading-screen'); ls?.classList.add('err');
+    this.tunnel?.setError(true);
+    const l3 = $id('load-line3'); if (l3) l3.textContent = msg;
+    AU.stopMusic(1);
+    L('load-error', msg, [], null, 'error');
+  },
+  // ---- GBH: пик → фулл ----
+  gbOpen() {
+    if (RT.gbhOpen || RT.over || RT.mode === 'intro') return;
+    RT.gbhOpen = true;
+    AU.play('btn_select', { vol: .6 }); HAP.tap();
+    this.el.peek.classList.add('away');
+    RT.setSlow(true);
+    RT.later(() => { this.el.gbback.classList.add('on'); this.el.gbfull.classList.remove('out'); this.el.gbfull.classList.add('in'); }, C.GBH_AWAY * 1000);
+    try { document.exitPointerLock?.(); } catch (e) {}
+    L('gbh', 'открыт (замедление 75%)', ['gbOpen()']);
+  },
+  gbClose() {
+    if (!RT.gbhOpen) return;
+    RT.gbhOpen = false;
+    AU.play('btn_click', { vol: .6 }); HAP.tap();
+    this.el.gbfull.classList.remove('in'); this.el.gbfull.classList.add('out');
+    this.el.gbback.classList.remove('on');
+    RT.setSlow(false);
+    RT.later(() => { this.el.peek.classList.remove('away'); }, C.GBH_OUT * 1000);
+    L('gbh', 'закрыт (0.75с вниз)', ['gbClose()']);
   },
   gbPress(btn) {
     AU.play('btn_click', { vol: .5 }); HAP.tap();
     const g = this.gb;
-    if (btn === 'start') { Game1.togglePause(); return; }
+    if (btn === 'start') { this.gbClose(); return; }
     if (btn === 'select') { g.mode = g.mode === 'map' ? 'stats' : 'map'; g.floor = PLAYER.floor; return; }
     if (g.mode === 'menu') {
       if (btn === 'up') g.menuIdx = (g.menuIdx + 2) % 3;
@@ -1602,23 +1656,19 @@ const HUD = {
       if (btn === 'up') g.floor = clamp(g.floor + 1, 1, 4);
       if (btn === 'down') g.floor = clamp(g.floor - 1, 1, 4);
       if (btn === 'b') g.mode = 'menu';
-    } else { if (btn === 'b') g.mode = 'menu'; }
+    } else if (btn === 'b') g.mode = 'menu';
   },
-  gbToggleMap() { this.gb.mode = this.gb.mode === 'map' ? 'menu' : 'map'; this.gb.floor = PLAYER.floor; AU.play('gameboy_message', { vol: .6 }); },
   gbPing(t) { this.gb.msg = t; this.gb.msgT = 3; AU.play('gameboy_message', { vol: .7 }); },
   renderGb(dt) {
     const c = this.gb.ctx, W = C.GB.W, Hh = C.GB.H, g = this.gb;
     g.t += dt;
     c.fillStyle = '#9bbc0f'; c.fillRect(0, 0, W, Hh);
     c.fillStyle = '#0f380f'; c.font = 'bold 9px monospace';
-    if (g.mode === 'boot') {
-      c.font = 'bold 12px monospace'; c.fillText('GAME BOY', 42, 60); c.fillText('HORROR', 52, 76);
-      if (Math.floor(g.t * 2) % 2) c.fillText('▶', 76, 100);
-    } else if (g.mode === 'menu') {
+    if (g.mode === 'boot') { c.font = 'bold 12px monospace'; c.fillText('GAME BOY', 42, 60); c.fillText('HORROR', 52, 76); if (Math.floor(g.t * 2) % 2) c.fillText('▶', 76, 100); }
+    else if (g.mode === 'menu') {
       c.fillText('≡ МЕНЮ GBH', 8, 14);
-      const items = ['КАРТА', 'СТАТУС', 'ПОМОЩЬ'];
-      items.forEach((it, i) => { c.fillStyle = i === g.menuIdx ? '#0f380f' : '#306230'; c.fillText((i === g.menuIdx ? '▶ ' : '  ') + it, 12, 40 + i * 18); });
-      c.fillStyle = '#306230'; c.fillText('A-выбор START-пауза', 8, 132);
+      ['КАРТА', 'СТАТУС', 'ПОМОЩЬ'].forEach((it, i) => { c.fillStyle = i === g.menuIdx ? '#0f380f' : '#306230'; c.fillText((i === g.menuIdx ? '▶ ' : '  ') + it, 12, 40 + i * 18); });
+      c.fillStyle = '#306230'; c.fillText('A-выбор START-выход', 8, 132);
     } else if (g.mode === 'map') {
       c.fillText('КАРТА  ЭТАЖ ' + g.floor, 8, 12);
       const rooms = WORLD.rooms.filter(r => r.f === g.floor && r.def.type !== 'void');
@@ -1627,39 +1677,28 @@ const HUD = {
       const sc = Math.min((W - 16) / (x1 - x0), (Hh - 30) / (z1 - z0));
       const ox = 8 - x0 * sc, oz = 20 - z0 * sc;
       c.strokeStyle = '#306230'; c.lineWidth = 1;
-      for (const r of rooms) {
-        c.fillStyle = r.def.always ? '#8bac0f' : '#9bbc0f';
-        c.fillRect(r.x0 * sc + ox, r.z0 * sc + oz, (r.x1 - r.x0) * sc, (r.z1 - r.z0) * sc);
-        c.strokeRect(r.x0 * sc + ox, r.z0 * sc + oz, (r.x1 - r.x0) * sc, (r.z1 - r.z0) * sc);
-      }
+      for (const r of rooms) { c.fillStyle = r.def.always ? '#8bac0f' : '#9bbc0f'; c.fillRect(r.x0 * sc + ox, r.z0 * sc + oz, (r.x1 - r.x0) * sc, (r.z1 - r.z0) * sc); c.strokeRect(r.x0 * sc + ox, r.z0 * sc + oz, (r.x1 - r.x0) * sc, (r.z1 - r.z0) * sc); }
       for (const d of WORLD.doors.values()) if (d.f === g.floor) { c.fillStyle = d.state === 'open' ? '#9bbc0f' : '#0f380f'; c.fillRect(d.cx * sc + ox - 1.5, d.cz * sc + oz - 1.5, 3, 3); }
       if (PLAYER.floor === g.floor) { c.fillStyle = Math.floor(g.t * 3) % 2 ? '#0f380f' : '#306230'; c.beginPath(); c.arc(PLAYER.x * sc + ox, PLAYER.z * sc + oz, 3, 0, 7); c.fill(); }
       if (VOLAND.spawned && VOLAND.f === g.floor && d2(VOLAND.x, VOLAND.z, PLAYER.x, PLAYER.z) < 24) { c.fillStyle = '#0f380f'; c.fillRect(VOLAND.x * sc + ox - 2, VOLAND.z * sc + oz - 2, 4, 4); }
       c.fillStyle = '#306230'; c.fillText('↑↓ этаж  B-назад', 8, 138);
     } else if (g.mode === 'stats') {
       c.fillText('СТАТУС', 8, 14);
-      c.fillText('ВРЕМЯ  ' + fmtTime(RT.time), 8, 34);
-      c.fillText('ДВЕРИ  ' + RT.stats.doors + '/15', 8, 50);
-      c.fillText('МОНЕТЫ ' + RT.stats.coins, 8, 66);
-      c.fillText('КЛЮЧИ  ' + RT.stats.keys, 8, 82);
-      c.fillText('HP     ' + Math.round(PLAYER.health.hp), 8, 98);
-      c.fillText('БАНК   ' + SAVE.bankGet(), 8, 114);
+      c.fillText('ВРЕМЯ  ' + fmtTime(RT.time), 8, 34); c.fillText('ДВЕРИ  ' + RT.stats.doors + '/15', 8, 50);
+      c.fillText('МОНЕТЫ ' + RT.stats.coins, 8, 66); c.fillText('КЛЮЧИ  ' + RT.stats.keys, 8, 82);
+      c.fillText('HP     ' + Math.round(PLAYER.health.hp), 8, 98); c.fillText('БАНК   ' + SAVE.bankGet(), 8, 114);
       c.fillStyle = '#306230'; c.fillText('B-назад', 8, 138);
     } else {
-      c.fillText('ПОМОЩЬ', 8, 14);
-      c.font = '8px monospace';
-      c.fillText('E/✋ действие', 8, 34); c.fillText('F/🔦 фонарь', 8, 48);
-      c.fillText('C/🧎 присед тихо', 8, 62); c.fillText('SHIFT/🏃 бег шум', 8, 76);
-      c.fillText('Q/⚡ вспышка зажать', 8, 90); c.fillText('TAB карта', 8, 104);
-      c.fillText('B-назад', 8, 138);
+      c.fillText('ПОМОЩЬ', 8, 14); c.font = '8px monospace';
+      c.fillText('E/✋ действие', 8, 34); c.fillText('F/🔦 фонарь', 8, 48); c.fillText('C/🧎 присед тихо', 8, 62);
+      c.fillText('SHIFT/🏃 бег шум', 8, 76); c.fillText('Q/⚡ вспышка зажать', 8, 90); c.fillText('TAB GBH', 8, 104); c.fillText('B-назад', 8, 138);
     }
     if (g.msgT > 0) { g.msgT -= dt; c.fillStyle = '#0f380f'; c.fillRect(0, Hh - 16, W, 16); c.fillStyle = '#9bbc0f'; c.font = 'bold 8px monospace'; c.fillText(g.msg.slice(0, 24), 4, Hh - 5); }
-    // scanlines
-    c.fillStyle = 'rgba(15,56,15,.08)';
-    for (let y = 0; y < Hh; y += 2) c.fillRect(0, y, W, 1);
+    c.fillStyle = 'rgba(15,56,15,.08)'; for (let y = 0; y < Hh; y += 2) c.fillRect(0, y, W, 1);
+    this.gb.pctx.drawImage(this.el.gbscreen, 0, 0);
   },
   update(dt) {
-    const hp = PLAYER.health.hp, h = PLAYER.health;
+    const h = PLAYER.health, hp = h.hp;
     const beat = 1 + Math.max(0, Math.sin(h.beat * Math.PI * 2)) * (.04 + .1 * h.heartGain);
     const sc = (.3 + .7 * clamp(hp / 100, 0, 1)) * beat;
     this.el.hwrap.style.transform = `scale(${sc.toFixed(3)})`;
@@ -1667,11 +1706,11 @@ const HUD = {
     this.el.hud.classList.toggle('low', hp < 32);
     this.el.dmg.style.opacity = String(clamp(this._dmg || 0, 0, .85)); this._dmg = Math.max(0, (this._dmg || 0) - dt * 1.6);
     const t = PLAYER.aimTarget;
-    this.el.cross.classList.toggle('hot', !!t);
+    this.el.cross.classList.toggle('hot', !!t && !RT.gbhOpen);
     this.el.cross.classList.toggle('blocked', !!t && !t.allowed);
     this.el.lbl.textContent = t ? t.label : '';
     this.el.act.classList.toggle('ready', !!t && t.allowed);
-    this.el.act.style.opacity = t ? '1' : '.15';
+    this.el.act.style.opacity = t && !RT.gbhOpen ? '1' : '.15';
     this.el.dlg.style.display = RT.mode === 'dialogue' ? 'flex' : 'none';
     this.el.charge.style.display = PLAYER.bursting ? 'block' : 'none';
     this.el.chargebar.style.width = (PLAYER.flashCharge / C.FLASH_MAX * 100) + '%';
@@ -1707,10 +1746,9 @@ const HUD = {
     $id('g1-again').onclick = () => { SAVE.clear(); location.reload(); };
     $id('g1-tomenu').onclick = () => Game1.exitToMenu();
   },
-  loadStage(t, p) { this.el.lstage.textContent = t; this.el.lbar.style.width = Math.round(p * 100) + '%'; },
-  loadDone() { this.el.load.classList.add('gone'); RT.later(() => this.el.load.style.display = 'none', 700); },
   css() { return `
-.g1-hud{position:absolute;inset:0;pointer-events:none;z-index:50;font-family:'WolandFont',system-ui,sans-serif;color:#f0e7d5;--ix:14px;--iy:12px;--btn:60px;--joy:128px;--gbw:min(30vmin,230px);--hbw:min(20vmin,120px)}
+.g1-hud{position:absolute;inset:0;pointer-events:none;z-index:50;font-family:'WolandFont',system-ui,sans-serif;color:#f0e7d5;--ix:14px;--iy:12px;--btn:60px;--joy:128px;--gbw:min(26vmin,200px);--hbw:min(20vmin,120px);opacity:0;transition:opacity .8s}
+.g1-hud.playing{opacity:1}
 .g1-hud button{pointer-events:auto;font-family:inherit}
 .g1-vig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,transparent 44%,rgba(4,2,8,.66) 100%)}
 .g1-dmg{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at 50% 50%,transparent 32%,rgba(200,31,46,.75) 100%)}
@@ -1724,11 +1762,19 @@ const HUD = {
 .g1-health__fgwrap{position:absolute;inset:0;transform-origin:50% 52%;transition:transform .12s linear}
 .g1-health__fg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .g1-health__num{position:absolute;left:105%;bottom:18%;font-size:clamp(15px,3vmin,24px);font-weight:900;color:#e8c86a;text-shadow:0 2px 6px #000,0 0 10px rgba(200,60,40,.6)}
-.g1-gb{position:absolute;right:var(--ix);bottom:calc(var(--iy) + env(safe-area-inset-bottom));width:var(--gbw);aspect-ratio:840/1200;transform:rotate(-6deg);filter:drop-shadow(-8px -6px 22px rgba(0,0,0,.8));pointer-events:auto}
+.g1-peek{position:absolute;right:6px;bottom:0;width:var(--gbw);aspect-ratio:840/1200;transform:translateY(56%);transition:transform .3s cubic-bezier(.4,0,.6,1);pointer-events:auto;cursor:pointer;filter:drop-shadow(-6px -4px 16px rgba(0,0,0,.8))}
+.g1-peek.away{transform:translateY(56%) translateX(150%)}
+.g1-peek img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.g1-peek canvas{position:absolute;left:29.3%;top:12.8%;width:41.2%;height:26.2%;image-rendering:pixelated;pointer-events:none;box-shadow:0 0 12px rgba(155,188,15,.3)}
+.g1-gbback{position:absolute;inset:0;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .45s}
+.g1-gbback.on{opacity:1;pointer-events:auto}
+.g1-gbfull{position:absolute;left:50%;bottom:0;height:min(94vh,780px);aspect-ratio:840/1200;transform:translate(-50%,115%);transition:transform .6s cubic-bezier(.2,.8,.2,1);pointer-events:none;filter:drop-shadow(0 10px 40px rgba(0,0,0,.9))}
+.g1-gbfull.in{transform:translate(-50%,1.5vh);pointer-events:auto}
+.g1-gbfull.out{transition:transform .75s cubic-bezier(.5,0,.8,.4);transform:translate(-50%,115%);pointer-events:none}
 .g1-gb__img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
-.g1-gb__screen{position:absolute;left:29.3%;top:12.8%;width:41.2%;height:26.2%;border-radius:3px;image-rendering:pixelated;box-shadow:0 0 14px rgba(155,188,15,.35),inset 0 0 10px rgba(0,0,0,.5)}
+.g1-gb__screen{position:absolute;left:29.3%;top:12.8%;width:41.2%;height:26.2%;border-radius:3px;image-rendering:pixelated;box-shadow:0 0 16px rgba(155,188,15,.4),inset 0 0 10px rgba(0,0,0,.5);pointer-events:none}
 .g1-gb__btn{position:absolute;cursor:pointer;pointer-events:auto;border-radius:8px}
-.g1-gb__btn:active{background:rgba(255,255,255,.18)}
+.g1-gb__btn:active{background:rgba(255,255,255,.2)}
 .g1-cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px}
 .g1-cross__dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:#f0e7d5;box-shadow:0 0 6px rgba(0,0,0,.9)}
 .g1-cross__ring{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px;border-radius:50%;border:2px solid rgba(240,231,213,.9);opacity:0;transform:scale(.5);transition:.22s cubic-bezier(.22,.9,.24,1)}
@@ -1760,7 +1806,7 @@ const HUD = {
 .g1-cd{position:absolute;left:0;bottom:0;width:100%;height:0;background:rgba(0,0,0,.6);pointer-events:none}
 .g1-charge{position:absolute;left:50%;top:58%;transform:translateX(-50%);width:180px;height:10px;border-radius:6px;background:rgba(0,0,0,.55);border:1px solid #d9a441;display:none}
 .g1-charge i{display:block;height:100%;width:0;background:linear-gradient(90deg,#f4d488,#fff);border-radius:6px}
-.g1-dlgbox{position:absolute;left:50%;bottom:calc(var(--iy) + var(--gbw)*.75);transform:translateX(-50%);width:min(92%,620px);background:rgba(10,7,16,.92);border:2px solid #d9a441;border-radius:12px;padding:14px 18px;display:none;z-index:60}
+.g1-dlgbox{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(92%,620px);background:rgba(10,7,16,.92);border:2px solid #d9a441;border-radius:12px;padding:14px 18px;display:none;z-index:60}
 .g1-dlgbox .who{color:#f4d488;font-weight:900;font-size:14px;margin-bottom:6px}
 .g1-dlgbox .txt{font-size:15px;line-height:1.45;min-height:44px}
 .g1-toast{position:absolute;left:50%;top:calc(var(--iy) + 50px);transform:translate(-50%,-8px);padding:8px 16px;border-radius:999px;font-size:12px;font-weight:700;opacity:0;transition:.26s;background:rgba(12,9,18,.86);border:1px solid rgba(217,164,65,.5);color:#f4d488;backdrop-filter:blur(8px);max-width:80vw;text-align:center}
@@ -1771,7 +1817,7 @@ const HUD = {
 .g1-fade{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:72}
 .g1-white{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:73}
 .g1-blink{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:74;transition:opacity .18s}
-.g1-modal{position:absolute;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:rgba(4,3,9,.82);backdrop-filter:blur(9px);pointer-events:auto}
+.g1-modal{position:absolute;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:rgba(4,3,9,.5);pointer-events:auto}
 .g1-modal.on{display:flex}
 .g1-modal__card{width:min(94vw,440px);padding:24px;border-radius:20px;text-align:center;background:linear-gradient(160deg,rgba(34,22,48,.96),rgba(13,10,20,.98));border:1px solid rgba(217,164,65,.4)}
 .g1-modal__card h2{font-size:22px;font-weight:900;margin:0 0 8px}
@@ -1787,25 +1833,25 @@ const HUD = {
 .g1-res h2{font-size:38px;letter-spacing:3px;margin:0}
 .g1-rank{font-size:26px;color:#f4d488;font-weight:900}
 .g1-res .rs{font-size:16px;color:#ccc}
-.g1-load{position:absolute;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;pointer-events:auto;background:radial-gradient(ellipse at 50% 45%,rgba(20,10,32,.6),rgba(5,4,10,.95) 72%);transition:opacity .6s}
-.g1-load.gone{opacity:0;pointer-events:none}
-.g1-load__box{width:min(92vw,560px);padding:26px;border-radius:20px;text-align:center;background:linear-gradient(160deg,rgba(30,20,44,.86),rgba(12,9,18,.92));border:1px solid rgba(217,164,65,.34)}
-.g1-load__title{font-size:clamp(20px,4.4vw,32px);font-weight:900;letter-spacing:.06em;background:linear-gradient(96deg,#f0e7d5,#f4d488 42%,#ff4a52);-webkit-background-clip:text;background-clip:text;color:transparent}
-.g1-load__sub{font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:#a2937c;margin-top:6px}
-.g1-load__stage{margin-top:18px;font-size:12.5px;font-weight:700;color:#f4d488;min-height:18px}
-.g1-load__bar{margin-top:10px;height:8px;border-radius:8px;background:rgba(255,255,255,.07);overflow:hidden}
-.g1-load__bar i{display:block;height:100%;width:0;border-radius:8px;background:linear-gradient(90deg,#c81f2e,#d9a441 60%,#5BE584);transition:width .18s}
-@media (max-height:430px){:root{--btn:52px;--joy:104px}}
+@media (max-height:430px){.g1-hud{--btn:52px;--joy:104px}}
 `; }
 };
 
-// ================= GAME1: оркестратор =================
+// ================= GAME1 =================
 const CDN = ['https://cdn.babylonjs.com/babylon.js', 'https://cdn.jsdelivr.net/npm/babylonjs@7.54.3/babylon.js', 'https://unpkg.com/babylonjs@7.54.3/babylon.js'];
 function loadScript(u) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = u; s.async = true; s.onload = () => res(true); s.onerror = () => { s.remove(); rej(new Error(u)); }; document.head.appendChild(s); }); }
-async function ensureBabylon() { if (window.BABYLON) return window.BABYLON; for (const u of CDN) { try { await loadScript(u); if (window.BABYLON) return window.BABYLON; } catch (e) {} } throw new Error('Babylon.js недоступен'); }
+async function ensureBabylon() { if (window.BABYLON) return window.BABYLON; for (const u of CDN) { try { await loadScript(u); if (window.BABYLON) return window.BABYLON; } catch (e) { L('cdn', u, [], e, 'warn'); } } throw new Error('Babylon.js недоступен'); }
 
 const Game1 = {
   async start(payload) {
+    try { await this._start(payload); }
+    catch (e) {
+      L('start-fatal', 'game1 упал: ' + (e.message || e), ['Game1.start()'], e, 'error');
+      try { window.WError?.runtime?.('game1 start failed', e); } catch (x) {}
+      HUD.loadError?.('Ошибка запуска: ' + (e.message || e));
+    }
+  },
+  async _start(payload) {
     RT.payload = payload || {};
     RT.container = $id('game-container');
     RT.isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches);
@@ -1820,17 +1866,17 @@ const Game1 = {
     RT.quality = RT.isMobile ? 'medium' : (st.render3D === 'low' ? 'low' : st.render3D === 'medium' ? 'medium' : 'high');
     MAT.size = st.textureQuality === 'low' ? 256 : st.textureQuality === 'ultra' ? 1024 : 512;
     HUD.build(); RT.hud = HUD;
-    HUD.loadStage('Движок...', .05);
+    HUD.loadBegin();
+    HUD.loadStage('Движок...', .04);
     B = await ensureBabylon();
     AU.init();
-    HUD.loadStage('Звук...', .1);
-    await AU.loadCritical((d, t) => HUD.loadStage('Звук ' + d + '/' + t, .1 + .25 * d / t));
+    HUD.loadStage('Звук...', .08);
+    await AU.loadCritical((d, t) => HUD.loadStage('Звук ' + d + '/' + t, .08 + .25 * d / t));
     RT.canvas = document.createElement('canvas');
     RT.canvas.id = 'g1-canvas'; RT.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none';
     RT.container.prepend(RT.canvas);
     RT.eng = new B.Engine(RT.canvas, true, { adaptToDeviceRatio: true, antialias: true, stencil: true });
-    const rh = st.renderHeight || 720;
-    RT.eng.setHardwareScalingLevel(clamp(window.innerHeight / rh, .6, 2));
+    RT.eng.setHardwareScalingLevel(clamp(window.innerHeight / (st.renderHeight || 720), .6, 2));
     RT.scene = new B.Scene(RT.eng);
     RT.scene.clearColor = new B.Color4(.01, .008, .02, 1);
     RT.scene.fogMode = B.Scene.FOGMODE_EXP2;
@@ -1838,11 +1884,11 @@ const Game1 = {
     RT.scene.fogColor = new B.Color3(.01, .008, .02);
     RT.scene.ambientColor = new B.Color3(.05, .05, .07);
     RT.cam = new B.UniversalCamera('cam', new B.Vector3(MAP.spawn.x * S, EYE, MAP.spawn.z * S), RT.scene);
-    RT.cam.minZ = .1; RT.cam.maxZ = 120; RT.cam.fov = .9; RT.cam.inertia = 0;
+    RT.cam.minZ = .1; RT.cam.maxZ = 130; RT.cam.fov = .9; RT.cam.inertia = 0;
     NAV.init(); RT.nav = NAV;
     MAT.build();
-    HUD.loadStage('Особняк...', .4);
-    await WORLD.build((t, p) => HUD.loadStage(t, .4 + p * .5));
+    HUD.loadStage('Особняк...', .38);
+    await WORLD.build((t, p) => HUD.loadStage(t, .38 + p * .55));
     RT.world = WORLD;
     VOLAND.init(); RT.voland = VOLAND;
     PLAYER.init(); RT.player = PLAYER;
@@ -1850,33 +1896,48 @@ const Game1 = {
     if (RT.save) this.restore(RT.save);
     QUEST.init(!!RT.save);
     this.bindGlobal();
-    HUD.loadStage('Готово', 1); HUD.loadDone();
-    if (RT.save) { RT.mode = 'play'; QUEST.phase = RT.save.phase === 'boss' || RT.save.phase === 'exit' ? RT.save.phase : (RT.stats.k4f ? 'k4f' : 'hunt'); if (RT.save.voland?.spawned && QUEST.phase !== 'k4f') { VOLAND.spawned = true; VOLAND.mode = RT.save.voland.mode || 'roam'; VOLAND.x = RT.save.voland.x; VOLAND.z = RT.save.voland.z; VOLAND.f = RT.save.voland.f; VOLAND.hp = RT.save.voland.hp ?? 100; VOLAND.mesh.setEnabled(true); } if (QUEST.phase === 'boss') AU.music('boss_search', .8, 1); else if (QUEST.phase === 'hunt') AU.music('start_theme', .6, 1); HUD.toast('Продолжение...'); }
-    else QUEST.startIntro();
-    RT.running = true; RT._last = performance.now(); RT._saveT = 0;
+    HUD.loadStage('Готово!', 1);
+    await HUD.loadFinish();
+    HUD.el.hud.classList.add('playing');
+    if (RT.save) {
+      RT.mode = 'play';
+      QUEST.phase = ['boss', 'exit'].includes(RT.save.phase) ? RT.save.phase : (RT.stats.k4f ? 'k4f' : 'hunt');
+      if (RT.save.voland?.spawned && QUEST.phase !== 'k4f') { VOLAND.spawned = true; VOLAND.mode = RT.save.voland.mode || 'roam'; VOLAND.x = RT.save.voland.x; VOLAND.z = RT.save.voland.z; VOLAND.f = RT.save.voland.f; VOLAND.hp = RT.save.voland.hp ?? 100; VOLAND.mesh.setEnabled(true); }
+      if (QUEST.phase === 'boss') AU.music('boss_search', .8, 1); else if (QUEST.phase === 'hunt') AU.music('start_theme', .6, 1);
+      PLAYER.camera(0); HUD.toast('Продолжение...');
+    } else QUEST.startIntro();
+    RT.running = true; RT._last = performance.now(); RT._saveT = 0; RT._fpsT = 0; RT._fpsN = 0;
     RT.eng.runRenderLoop(() => this.tick());
-    L('start', 'game1 запущен seed=' + RT.seed + ' diff=' + RT.diffId, ['Game1.start']);
+    L('start', 'game1 запущен seed=' + RT.seed + ' diff=' + RT.diffId + ' resume=' + !!RT.save, ['Game1.start()']);
   },
   bindGlobal() {
     RT.on(window, 'resize', () => RT.eng?.resize());
-    RT.on(document, 'visibilitychange', () => { if (document.hidden && !RT.paused && !RT.over && RT.mode === 'play') this.togglePause(); });
+    RT.on(document, 'visibilitychange', () => { if (document.hidden && !RT.paused && !RT.over && RT.mode === 'play' && !RT.gbhOpen) this.togglePause(); });
   },
   tick() {
     const now = performance.now();
-    let dt = Math.min(.05, (now - RT._last) / 1000); RT._last = now;
-    if (!RT.paused) {
+    const rawDt = Math.min(.05, (now - RT._last) / 1000); RT._last = now;
+    RT.timeScale = lerp(RT.timeScale, RT.targetScale, Math.min(1, rawDt * 4));
+    const dt = rawDt * RT.timeScale;
+    if (!RT.paused || true) {
       RT.time += dt;
-      if (RT.mode === 'play') { PLAYER.update(dt); VOLAND.update(dt); }
-      else if (RT.mode === 'dialogue' || RT.mode === 'portal' || RT.mode === 'intro') PLAYER.health.update(dt);
+      const canControl = !RT.paused && !RT.gbhOpen && !RT.over;
+      if (RT.mode === 'play' && canControl) PLAYER.update(dt);
+      else if (RT.mode === 'play') { PLAYER.health.update(dt); PLAYER.aimTarget = null; }
+      if (RT.mode === 'play' || RT.mode === 'dialogue') VOLAND.update(dt);
       QUEST.update(dt);
       NAV.update(dt);
       WORLD.updateLights(dt);
-      for (const d of WORLD.doors.values()) { d.angle = lerp(d.angle, d.target, Math.min(1, dt * 6)); const base = d.horiz ? 0 : Math.PI / 2; d.pivot.rotation.y = base + d.angle * d.sign; }
+      WORLD.updateFlash(rawDt);
+      WORLD.updateVisibility(rawDt);
+      for (const d of WORLD.doors.values()) { d.angle = lerp(d.angle, d.target, Math.min(1, dt * 6)); d.pivot.rotation.y = d.rot + d.angle * d.sign; }
       const e = WORLD.exitDoor; if (e.state === 'open') { e.angle = lerp(e.angle, 1.9, dt * 3); e.pivot.rotation.y = e.angle; }
-      PLAYER.camera(dt);
-      HUD.update(dt);
-      RT._saveT += dt;
-      if (RT._saveT > C.AUTOSAVE && !RT.over) { RT._saveT = 0; SAVE.write(this.snapshot()); }
+      if (RT.mode !== 'intro') PLAYER.camera(dt);
+      HUD.update(rawDt);
+      RT._saveT += rawDt;
+      if (RT._saveT > C.AUTOSAVE && !RT.over && RT.mode === 'play') { RT._saveT = 0; SAVE.write(this.snapshot()); }
+      RT._fpsT += rawDt; RT._fpsN++;
+      if (RT._fpsT > 10) { L('fps', Math.round(RT._fpsN / RT._fpsT) + ' fps q=' + RT.quality, [], null, 'debug'); RT._fpsT = 0; RT._fpsN = 0; }
     }
     RT.scene.render();
   },
@@ -1884,9 +1945,10 @@ const Game1 = {
     const doors = {}; for (const [id, d] of WORLD.doors) doors[id] = d.state;
     const cont = {}; for (const c of WORLD.containers) if (c.opened) cont[c.cid] = { opened: true, spawned: c.spawned };
     return {
-      v: 2, seed: RT.seed, diff: RT.diffId, time: RT.time, phase: QUEST.phase, startT: QUEST.startT,
+      v: 3, seed: RT.seed, diff: RT.diffId, time: RT.time, phase: QUEST.phase, startT: QUEST.startT,
       stats: { ...RT.stats }, doors, cont,
       pickups: WORLD.pickups.filter(p => !p.taken).map(p => ({ kind: p.kind, n: p.n, x: p.x, y: p.y, z: p.z, f: p.f })),
+      movables: WORLD.movables.map(m => ({ id: m.id, x: m.x, z: m.z, y: m.y, f: m.f, fallen: m.fallen, rot: m.mesh.rotation.z })),
       player: { x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor, hp: PLAYER.health.hp, cap: PLAYER.health.cap },
       voland: { spawned: VOLAND.spawned, mode: VOLAND.mode, x: VOLAND.x, z: VOLAND.z, f: VOLAND.f, hp: VOLAND.hp },
       exit: { state: WORLD.exitDoor.state === 'unlocking' ? 'chained' : WORLD.exitDoor.state }
@@ -1895,27 +1957,34 @@ const Game1 = {
   restore(s) {
     RT.stats = { ...RT.stats, ...s.stats };
     for (const [id, st] of Object.entries(s.doors || {})) { const d = WORLD.doors.get(id); if (d) { d.state = st; d.target = st === 'open' ? 1.9 : 0; d.angle = d.target; } }
-    for (const c of WORLD.containers) { const cs = s.cont?.[c.cid]; if (cs) { c.opened = true; c.spawned = cs.spawned; if (c.lid?.rotation) c.lid.rotation.x = -1.2; } }
+    for (const c of WORLD.containers) { const cs = s.cont?.[c.cid]; if (cs) { c.opened = true; c.spawned = cs.spawned; if (c.lid) { if (c.lidType === 'swing') c.lid.rotation.y = -1.7; else if (c.lidType === 'slide') c.lid.position.z = .5; else if (c.lidType === 'lid') c.lid.rotation.x = -1.15; else if (c.lidType === 'pop') { c.lid.position.y = 1.25; c.lid.rotation.z = .8; } else if (c.lidType === 'break') c.mesh.setEnabled(false); } } }
     for (const p of (s.pickups || [])) WORLD.spawnPickup(p.kind, p.n, p.x, p.y, p.z, p.f, false);
+    for (const ms of (s.movables || [])) { const m = WORLD.movables.find(m => m.id === ms.id); if (m) { m.x = ms.x; m.z = ms.z; m.y = ms.y; m.fallen = ms.fallen; m.mesh.position.set(m.x, m.y, m.z); m.mesh.rotation.z = ms.rot || 0; } }
     PLAYER.x = s.player.x; PLAYER.z = s.player.z; PLAYER.floor = s.player.f;
     PLAYER.health.hp = s.player.hp; PLAYER.health.cap = s.player.cap;
     if (s.exit?.state === 'ready' || s.exit?.state === 'open') { WORLD.exitDoor.state = s.exit.state; WORLD.exitDoor.chains.forEach(c => c.setEnabled(false)); WORLD.exitDoor.lock.setEnabled(false); if (s.exit.state === 'open') WORLD.exitDoor.light.intensity = 6; }
-    if (s.phase === 'boss' || s.phase === 'exit') { for (const d of WORLD.doors.values()) if (d.state !== 'sealed') { d.state = 'sealed'; d.target = 0; } WORLD.spawnThrowables(); }
+    if (['boss', 'exit'].includes(s.phase)) { for (const d of WORLD.doors.values()) if (d.state !== 'sealed') { d.state = 'sealed'; d.target = 0; } WORLD.spawnThrowables(); }
+    L('restore', 'сейв восстановлен phase=' + s.phase, ['restore()']);
   },
   togglePause() {
-    if (RT.over || RT.mode === 'intro') return;
+    if (RT.over || RT.mode === 'intro' || RT.gbhOpen) return;
     RT.paused = !RT.paused;
-    AU.setPaused(RT.paused);
     const m = HUD.el.modal;
-    if (!RT.paused) { m.classList.remove('on'); RT._last = performance.now(); return; }
+    if (!RT.paused) {
+      m.classList.remove('on'); RT.setSlow(false); AU.setPaused(false); AU.echoResume(); RT._last = performance.now();
+      L('pause', 'снята', [], null, 'debug');
+      return;
+    }
     try { document.exitPointerLock?.(); } catch (e) {}
-    HUD.el.mcard.innerHTML = `<h2>Пауза</h2><p class="g1-sub">Особняк ждёт. Звуки приглушены.</p>
+    RT.setSlow(true); AU.echoPause(); AU.setPaused(true);
+    HUD.el.mcard.innerHTML = `<h2>Пауза</h2><p class="g1-sub">Особняк замедлен. Эхо ещё звучит...</p>
       <div class="g1-stats"><span>Время<b>${fmtTime(RT.time)}</b></span><span>Двери<b>${RT.stats.doors}/15</b></span><span>HP<b>${Math.round(PLAYER.health.hp)}</b></span></div>
       <div class="g1-mbtns"><button class="g1-mb primary" id="g1-resume">Продолжить</button><button class="g1-mb ghost" id="g1-exit">В меню</button></div>`;
     m.classList.add('on');
     $id('g1-resume').onclick = () => this.togglePause();
     $id('g1-exit').onclick = () => this.exitToMenu();
     SAVE.flush(this.snapshot());
+    L('pause', 'замедление 75% + ч/б + эхо', ['togglePause()']);
   },
   async exitToMenu() {
     SAVE.flush(this.snapshot());
@@ -1931,12 +2000,12 @@ const Game1 = {
     for (const id of RT.timers) clearTimeout(id); RT.timers = [];
     for (const [t, ev, fn, opt] of RT.listeners) { try { t.removeEventListener(ev, fn, opt); } catch (e) {} }
     RT.listeners = [];
-    try { WORLD.dust?.dispose(); WORLD.pipeline?.dispose(); WORLD.glow?.dispose(); WORLD.shadow?.dispose(); RT.scene?.dispose(); RT.eng?.stopRenderLoop(); RT.eng?.dispose(); } catch (e) {}
+    try { HUD.tunnel?.stop(); WORLD.dust?.dispose(); WORLD.pipeline?.dispose(); WORLD.glow?.dispose(); WORLD.shadow?.dispose(); RT.scene?.dispose(); RT.eng?.stopRenderLoop(); RT.eng?.dispose(); } catch (e) {}
     RT.eng = null; RT.scene = null; RT.cam = null;
-    WORLD.doors.clear(); WORLD.pickups = []; WORLD.movables = []; WORLD.containers = []; WORLD.rooms = []; WORLD.projectiles = [];
+    WORLD.doors.clear(); WORLD.pickups = []; WORLD.movables = []; WORLD.containers = []; WORLD.rooms = []; WORLD.projectiles = []; WORLD.shards = [];
     NAV.segs = [];
     if (RT.container) { RT.container.innerHTML = ''; RT.container.style.filter = ''; }
-    L('leave', 'game1 выгружен', ['Game1.leave']);
+    L('leave', 'game1 выгружен', ['Game1.leave()']);
   }
 };
 window.Game1 = Game1;

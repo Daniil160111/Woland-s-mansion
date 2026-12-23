@@ -1,1073 +1,1944 @@
-// Блоки/game1.js
-// ============================================================================
-// Woland's Mansion — КЛАССИЧЕСКИЙ РЕЖИМ · полная реализация ТЗ.
-// Масштаб особняка ×1.5 (потолки 4.8, пролёты 6.0). Без Бу и пылесоса.
-// Сюжет: показ особняка → 1 мин «Начало» → Воланд в дальней точке → цепь 15
-// дверей (ключи цепочкой, сценарий проверяется генератором) → ключ 4 этажа →
-// диалог с Воландом (boss_talk + king_dialog_*) → засасывание в картину
-// (suck_loop + boss_portal) → особняк запечатан, boss_search → фазы босса по
-// HP (boss_phase_3/2/1) + огненные шары (projectile_*) + броски предметов
-// (throw/item_fly/voland_hit_*) → boss_defeated + key_appear → выход: 3 этапа
-// (door_unlock_1 цепь рвётся → door_unlock_2 цепь исчезает → door_unlock_3
-// щелчок) по длительности аудио → door_open_1 → белый свет → результаты.
-// Смерть: падение камеры на пол (90°, не сквозь), grayscale 1.5с, Good night
-// 4:3 по горизонтали, lose_theme с 0.8с, фейд = 0.8+max(1.5,dur-1.5) → результаты.
-// Кнопки: ✋ действие, 💬 диалог (появляются плавно), 🔦 фонарь, 🧎 присед,
-// 🏃 бег, ⚡ вспышка (зажать до 10с, перезарядка 20с). Пылесоса НЕТ.
-// Воланд: слух (шаги/бег/двери/лут/броски; присед бесшумен), ослепление
-// вспышкой 2-5с с потерей цели, память угла погони с проверкой за углом,
-// проверка комнат, открывает/закрывает двери, скримеры, роняет предметы.
-// Пауза: цикличные звуки ×0.3, короткие замораживаются (offset) и возобновляются.
-// Графика: процедурные PBR (albedo+normal/height+ORM) 512px, aniso 8, Glow,
-// DefaultRenderingPipeline (bloom/grain/vignette/chromatic), пыль, мерцание.
-// ============================================================================
-
+// Блоки/game1.js — Woland's Mansion · CLASSIC · полная реализация ТЗ (единый файл)
+// Контракт: Game1.start(payload) из select.js. Ассеты: SoundsEngine.loadedBuffers / GameAssets.
 let B = null;
-const $ = id => document.getElementById(id);
+const $id = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const rnd = (a, b) => a + Math.random() * (b - a);
-const rndI = (a, b) => Math.floor(rnd(a, b + 1));
+const rndI = (a, b) => Math.floor(a + Math.random() * (b - a + 1));
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const d2 = (x1, z1, x2, z2) => Math.hypot(x2 - x1, z2 - z1);
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+const easeIn = t => t * t * t;
 const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
-const L = (a, m, c, e, lv) => { try { if (window.WLogs) (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : WLogs.info)('game1', a, m, c, e); } catch (x) {} };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtTime = t => { t = Math.max(0, Math.floor(t)); return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+const L = (a, m, c, e, lv) => { try { if (window.WLogs) (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : lv === 'debug' ? WLogs.debug : WLogs.info)('game1', a, m, c, e); } catch (x) {} };
+function mulberry32(seed) { let x = (seed >>> 0) || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >> 17; x ^= x << 5; x >>>= 0; return (x >>> 0) / 4294967296; }; }
+const srndI = (r, a, b) => Math.floor(a + r() * (b - a + 1));
+const spick = (r, a) => a[Math.floor(r() * a.length)];
+const sshuffle = (r, arr) => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-const CDN = ['https://cdn.babylonjs.com/babylon.js', 'https://cdn.jsdelivr.net/npm/babylonjs@7.54.3/babylon.js', 'https://unpkg.com/babylonjs@7.54.3/babylon.js'];
-function loadScript(u) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = u; s.async = true; s.onload = () => res(true); s.onerror = () => { s.remove(); rej(new Error('script ' + u)); }; document.head.appendChild(s); }); }
-async function ensureBabylon() { if (window.BABYLON) return window.BABYLON; let last = null; for (const u of CDN) { try { await loadScript(u); if (window.BABYLON) return window.BABYLON; } catch (e) { last = e; } } throw new Error('Babylon.js недоступен: ' + (last && last.message)); }
-
-// ==================== КОНСТАНТЫ ТЗ ====================
-const S = 1.5;                 // масштаб особняка
-const H = 3.2 * S;             // высота потолка 4.8
-const FLOORH = 4.0 * S;        // пролёт этажа 6.0
-const EYE = 1.8, EYE_CROUCH = 1.05;
+// ================= КОНСТАНТЫ ТЗ =================
+const S = 1.5, H = 3.2 * S, FLOORH = 4.0 * S, EYE = 1.75, EYE_CROUCH = 1.02;
+const DW = 1.5 * S, AW = 1.8 * S, EXITW = 2.6 * S;
 const C = {
-  WALK: 4.6, RUN: 6.9, CROUCH: 2.2,
-  PULSE: { normal: 65, light: 120, heavy: 150 }, FEAR_LIGHT_CAP: 80, FEAR_HEAVY_CAP: 50,
-  REGEN_DELAY: 10, INVULN: 1.5,
-  ATT: { wall: .15, door: .25, floor: .05 }, LPF: { wall: 2400, door: 1600, floor: 4600 },
-  SHOWCASE: [0, 2.2, 4.5, 6.5, 8.7, 11.0],
-  ROOM_NAME: { appear: .75, hold: 1.5, fade: 1.5 },
-  START_TIMER: 60,
-  FLASH_MAX: 10, FLASH_CD: 20,
-  BLIND: [2, 5],
-  DOORS_GOAL: 15,
-  DEATH: { fall: .7, music: .8, gray: 1.5, fadeDur: 1.5 },
-  WIN: { fadeStart: 2.0, fadeDur: 2.0 },
+  WALK: 4.6, RUN: 7.0, CROUCH: 2.2, START_TIMER: 60,
+  SCARY: [8, 15], THUNDER: [30, 50], FLASH_MAX: 10, FLASH_CD: 20, BLIND: [2, 5],
+  FEAR_T: [10, 15], PULSE: { calm: 65, light: 120, heavy: 150 }, HEAVY_CAP: 50,
+  REGEN_DELAY: 20, INVULN: 1.2,
+  DOORS: { total: 23, open: 1, key: 15, hard: 7, hardOpen: [1, 4] },
   LOOT: { none: .20, coinLo: .25, coinHi: .15, heartSm: .25, heartBig: .15 },
-  BOSS_HP: 100, THROW_DMG: 12, FIRE_DMG: 18
+  LR: { coinLo: [10, 75], coinHi: [76, 150], heartSm: [10, 20], heartBig: 50 },
+  PUBLIC_KEY: { dining: .30, toilet: .10 },
+  BOSS: { hp: 100, seeRange: 17, fireCd: [2.6, 4.2] },
+  DEATH: { fall: .9, musicAt: .8, gray: 1.5, fade: 1.5 },
+  HEAR: { walk: 5.5, run: 9.5, door: 12, loot: 8.5, throw: 11, break: 14 },
+  ATT: { wall: .15, door: .25, floor: .06 },
+  FLYBY: .20, STAM: { drain: 20, regen: 14 }, AUTOSAVE: 5, GB: { W: 160, H: 144 },
+  INTERACT: 3.6
+};
+const DIFF = {
+  easy: { spd: .82, dmg: .7, hear: .8, throw: 15, fire: 12, hints: true },
+  normal: { spd: 1, dmg: 1, hear: 1, throw: 12, fire: 18, hints: true },
+  nightmare: { spd: 1.15, dmg: 1.3, hear: 1.25, throw: 9, fire: 24, hints: false }
 };
 const DIALOGUE = [
-  'Ты открыл все пятнадцать дверей... Впечатляет, смертный.',
-  'Но этот особняк — не дом. Это картина, и я в ней художник.',
-  'Загляни в полотно. Оно уже смотрит на тебя.',
-  'Добро пожаловать внутрь. Теперь мы поменяемся местами.'
+  { who: 'ВОЛАНД', text: 'Ты открыл все пятнадцать дверей... Впечатляет, смертный.' },
+  { who: 'ВОЛАНД', text: 'Но этот особняк — не дом. Это картина. И я в ней художник.' },
+  { who: 'ВОЛАНД', text: 'Загляни в полотно. Оно уже смотрит на тебя.' },
+  { who: 'ВОЛАНД', text: 'Добро пожаловать внутрь. Теперь мы поменяемся местами.' }
 ];
-
-// ==================== ЗВУКИ ====================
 const SND = {
   mansion_show: './Звуки/Игра/Показ особняка.mp3', start_theme: './Звуки/Игра/Начало.opus',
-  boss_search: './Звуки/Игра/Босс поиски.mp3', boss_portal: './Звуки/Игра/Босс портал.opus',
+  boss_talk: './Звуки/Игра/Разговор с боссом.opus', boss_search: './Звуки/Игра/Босс поиски.mp3',
   boss_phase_1: './Звуки/Игра/Босс0-39.mp3', boss_phase_2: './Звуки/Игра/Босс40-69.mp3', boss_phase_3: './Звуки/Игра/Босс100-70.mp3',
-  boss_talk: './Звуки/Игра/Разговор с боссом.opus', boss_defeated: './Звуки/Игра эффекты/Босс побеждён.mp3',
-  suck_loop: './Звуки/Игра/Всасывание.mp3', chase: './Звуки/Воланд/Погоня.opus',
-  voland_hit_1: './Звуки/Воланд/Воланд урон1.wav', voland_hit_2: './Звуки/Воланд/Воланд урон2.wav',
-  lose_theme: './Звуки/Игра/Проигрыш.mp3', lose_results: './Звуки/Игра/Проигрыш результаты.opus',
+  boss_portal: './Звуки/Игра/Босс портал.opus', suck_loop: './Звуки/Игра/Всасывание.mp3',
+  chase: './Звуки/Воланд/Погоня.opus', danger: './Звуки/Игра/Опасность.mp3',
+  noise: './Звуки/Игра эффекты/Шум.mp3', gramophone: './Звуки/Игра/Грамафон.opus', star: './Звуки/Игра/Звезда.opus',
   win_theme: './Звуки/Игра/Победа.opus', win_results: './Звуки/Игра/Победа результаты.opus',
-  noise: './Звуки/Игра эффекты/Шум.mp3',
+  lose_theme: './Звуки/Игра/Проигрыш.mp3', lose_results: './Звуки/Игра/Проигрыш результаты.opus',
+  boss_defeated: './Звуки/Игра эффекты/Босс побеждён.mp3',
+  voland_hit_1: './Звуки/Воланд/Воланд урон1.wav', voland_hit_2: './Звуки/Воланд/Воланд урон2.wav',
+  boo_vanish: './Звуки/БУ/БУ исчез.wav', boo_suck: './Звуки/БУ/БУ всасывание.wav',
+  king_dialog_1: './Звуки/Король БУ/Король БУ диалог1.wav', king_dialog_2: './Звуки/Король БУ/Король БУ диалог2.wav', king_dialog_3: './Звуки/Король БУ/Король Бу диалог3.wav',
+  king_laugh_1: './Звуки/Король БУ/Король БУ смеётся1.wav', king_laugh_2: './Звуки/Король БУ/Король БУ смеётся2.wav',
   wind_1: './Звуки/Игра эффекты/Ветер1.wav', wind_2: './Звуки/Игра эффекты/Ветер2.wav', wind_3: './Звуки/Игра эффекты/Ветер3.wav', wind_4: './Звуки/Игра эффекты/Ветер4.wav',
   wind_hall_1: './Звуки/Игра эффекты/Ветер холл1.wav', wind_hall_2: './Звуки/Игра эффекты/Ветер холл2.wav', wind_hall_3: './Звуки/Игра эффекты/Ветер холл3.wav', wind_hall_4: './Звуки/Игра эффекты/Ветер холл4.wav',
   storm_1: './Звуки/Игра эффекты/Гроза1.mp3', storm_2: './Звуки/Игра эффекты/Гроза2.mp3', storm_3: './Звуки/Игра эффекты/Гроза3.mp3', storm_4: './Звуки/Игра эффекты/Гроза4.mp3', storm_5: './Звуки/Игра эффекты/Гроза5.mp3', storm_6: './Звуки/Игра эффекты/Гроза6.mp3', storm_7: './Звуки/Игра эффекты/Гроза7.mp3', storm_8: './Звуки/Игра эффекты/Гроза8.mp3', storm_9: './Звуки/Игра эффекты/Гроза9.mp3',
-  break_1: './Звуки/Игра эффекты/Что-то разбилось1.wav', crash: './Звуки/Игра эффекты/Что-то рухнуло.wav', fall: './Звуки/Игра эффекты/Что-то упало.wav',
-  step_wood_1: './Звуки/Игра эффекты/Шаг дерево1.wav', step_wood_2: './Звуки/Игра эффекты/Шаг дерево2.wav',
-  step_carpet_1: './Звуки/Игра эффекты/Шаг ковер1.wav', step_carpet_2: './Звуки/Игра эффекты/Шаг ковер2.wav',
-  step_floor_1: './Звуки/Игра эффекты/Шаг пол1.wav', step_floor_2: './Звуки/Игра эффекты/Шаг пол2.wav', step_floor_3: './Звуки/Игра эффекты/Шаг пол3.wav',
+  scary_1: './Звуки/Страшные звуки/1.mp3', scary_2: './Звуки/Страшные звуки/2.mp3', scary_3: './Звуки/Страшные звуки/3.mp3', scary_4: './Звуки/Страшные звуки/4.mp3', scary_5: './Звуки/Страшные звуки/5.mp3', scary_6: './Звуки/Страшные звуки/6.mp3', scary_7: './Звуки/Страшные звуки/7.mp3', scary_8: './Звуки/Страшные звуки/8.mp3', scary_9: './Звуки/Страшные звуки/9.mp3', scary_10: './Звуки/Страшные звуки/10.mp3', scary_11: './Звуки/Страшные звуки/11.mp3',
   door_open_1: './Звуки/Игра эффекты/Дверь открылась1.wav', door_close_1: './Звуки/Игра эффекты/Дверь закрылась1.wav', door_close_2: './Звуки/Игра эффекты/Дверь закрылась2.wav',
   door_locked_1: './Звуки/Игра эффекты/Дверь заперта1.wav', door_locked_2: './Звуки/Игра эффекты/Дверь заперта2.wav', door_locked_3: './Звуки/Игра эффекты/Дверь заперта3.wav', door_locked_4: './Звуки/Игра эффекты/Дверь заперта4.wav',
   door_unlock_1: './Звуки/Игра эффекты/Разблокировка двери1.wav', door_unlock_2: './Звуки/Игра эффекты/Разблокировка двери2.wav', door_unlock_3: './Звуки/Игра эффекты/Разблокировка двери3.wav',
   lock_open: './Звуки/Игра эффекты/Открытие замка.wav', puzzle_solved: './Звуки/Игра эффекты/Секрет разгадан.mp3',
   key_take_1: './Звуки/Игра эффекты/Подобрали ключ.wav', key_take_2: './Звуки/Игра эффекты/Подобрали ключ2.mp3',
   key_exit_take_1: './Звуки/Игра эффекты/Подобрали ключ от выхода1.wav', key_exit_take_2: './Звуки/Игра эффекты/Подобрали ключ от выхода2.mp3',
-  key_appear: './Звуки/Игра эффекты/Появление ключа от выхода.wav', key_show: './Звуки/Игра эффекты/Достает ключ от выхода.wav', keys_take: './Звуки/Игра эффекты/Достаёт ключи.wav',
-  key_drop_1: './Звуки/Игра эффекты/Ключ выпадает1.wav', key_drop_2: './Звуки/Игра эффекты/Ключ выпадает2.wav',
+  key_appear: './Звуки/Игра эффекты/Появление ключа от выхода.wav', key_show: './Звуки/Игра эффекты/Достает ключ от выхода.wav',
+  keys_take: './Звуки/Игра эффекты/Достаёт ключи.wav', key_drop_1: './Звуки/Игра эффекты/Ключ выпадает1.wav', key_drop_2: './Звуки/Игра эффекты/Ключ выпадает2.wav',
   coin: './Звуки/Игра эффекты/Монета.wav', money: './Звуки/Эффекты/Деньги.wav',
-  heart_1: './Звуки/Игра эффекты/Сердце1.wav', heart_2: './Звуки/Игра эффекты/Сердце2.wav', heart_jump: './Звуки/Игра эффекты/Сердце подпрыгивает.wav', heal: './Звуки/Игра эффекты/Восстановление здоровья.wav',
+  heart_appear: './Звуки/Игра эффекты/Появление сердца.wav', heart_jump: './Звуки/Игра эффекты/Сердце подпрыгивает.wav',
+  heart_1: './Звуки/Игра эффекты/Сердце1.wav', heart_2: './Звуки/Игра эффекты/Сердце2.wav', heal: './Звуки/Игра эффекты/Восстановление здоровья.wav',
   damage: './Звуки/Игра эффекты/Урон.wav', flashlight_on: './Звуки/Игра эффекты/Фонарик вкл.wav', flashlight_off: './Звуки/Игра эффекты/Фонарик выкл.wav',
   throw: './Звуки/Игра эффекты/Кидает.wav', item_fly: './Звуки/Игра эффекты/Предмет летит.wav',
   projectile_fly_1: './Звуки/Игра эффекты/Снаряд летит1.wav', projectile_fly_2: './Звуки/Игра эффекты/Снаряд летит2.wav', projectile_fly_3: './Звуки/Игра эффекты/Снаряд летит3.wav',
   projectile_explode_1: './Звуки/Игра эффекты/Снаряд взорвался1.wav', projectile_explode_2: './Звуки/Игра эффекты/Снаряд взорвался2.wav', projectile_explode_3: './Звуки/Игра эффекты/Снаряд взорвался3.wav', projectile_explode_4: './Звуки/Игра эффекты/Снаряд взорвался4.wav',
-  king_dialog_1: './Звуки/Король БУ/Король БУ диалог1.wav', king_dialog_2: './Звуки/Король БУ/Король БУ диалог2.wav', king_dialog_3: './Звуки/Король БУ/Король Бу диалог3.wav',
-  scary_1: './Звуки/Страшные звуки/1.mp3', scary_2: './Звуки/Страшные звуки/2.mp3', scary_3: './Звуки/Страшные звуки/3.mp3', scary_4: './Звуки/Страшные звуки/4.mp3', scary_5: './Звуки/Страшные звуки/5.mp3', scary_6: './Звуки/Страшные звуки/6.mp3', scary_7: './Звуки/Страшные звуки/7.mp3', scary_8: './Звуки/Страшные звуки/8.mp3', scary_9: './Звуки/Страшные звуки/9.mp3', scary_10: './Звуки/Страшные звуки/10.mp3', scary_11: './Звуки/Страшные звуки/11.mp3',
-  gramophone: './Звуки/Игра/Грамафон.opus', radio_1: './Звуки/Радио/Радио1.opus', radio_2: './Звуки/Радио/Радио2.opus', radio_3: './Звуки/Радио/Радио3.opus', radio_4: './Звуки/Радио/Радио4.opus', radio_5: './Звуки/Радио/Радио5.opus',
-  gameboy_message: './Звуки/GameBoy Horror/Сообщение.opus', message: './Звуки/Эффекты/Сообщение.wav', star: './Звуки/Игра/Звезда.opus'
+  break_1: './Звуки/Игра эффекты/Что-то разбилось1.wav', crash: './Звуки/Игра эффекты/Что-то рухнуло.wav', fall: './Звуки/Игра эффекты/Что-то упало.wav',
+  floor_sink_1: './Звуки/Игра эффекты/Пол просел1.wav', floor_sink_2: './Звуки/Игра эффекты/Пол просел2.wav',
+  step_wood_1: './Звуки/Игра эффекты/Шаг дерево1.wav', step_wood_2: './Звуки/Игра эффекты/Шаг дерево2.wav',
+  step_carpet_1: './Звуки/Игра эффекты/Шаг ковер1.wav', step_carpet_2: './Звуки/Игра эффекты/Шаг ковер2.wav',
+  step_floor_1: './Звуки/Игра эффекты/Шаг пол1.wav', step_floor_2: './Звуки/Игра эффекты/Шаг пол2.wav', step_floor_3: './Звуки/Игра эффекты/Шаг пол3.wav',
+  radio_1: './Звуки/Радио/Радио1.opus', radio_2: './Звуки/Радио/Радио2.opus', radio_3: './Звуки/Радио/Радио3.opus',
+  gameboy_message: './Звуки/GameBoy Horror/Сообщение.opus', message: './Звуки/Эффекты/Сообщение.wav',
+  btn_click: './Звуки/Эффекты/Кнопка.wav', btn_select: './Звуки/Эффекты/Выбор.wav', transition: './Звуки/Эффекты/Переход.wav'
+};
+const SND_CRITICAL = ['mansion_show', 'start_theme', 'scary_1', 'noise', 'step_floor_1', 'step_floor_2', 'step_floor_3', 'step_wood_1', 'step_wood_2', 'step_carpet_1', 'step_carpet_2', 'door_open_1', 'door_close_1', 'door_close_2', 'door_locked_1', 'door_locked_2', 'door_locked_3', 'door_locked_4', 'keys_take', 'key_take_1', 'key_take_2', 'key_drop_1', 'key_drop_2', 'coin', 'money', 'heart_appear', 'heart_jump', 'heart_1', 'heart_2', 'heal', 'damage', 'flashlight_on', 'flashlight_off', 'fall', 'crash', 'break_1', 'wind_hall_1', 'wind_1', 'storm_1', 'gameboy_message', 'btn_click', 'btn_select'];
+
+const RT = {
+  eng: null, scene: null, cam: null, canvas: null, container: null, payload: null,
+  diff: DIFF.normal, diffId: 'normal', seed: 0, scen: null, world: null, nav: null,
+  player: null, voland: null, quest: null, hud: null,
+  camPos: { x: 0, y: EYE, z: 0, f: 1 }, yaw: Math.PI, pitch: 0,
+  mode: 'boot', paused: false, over: false, running: false, time: 0,
+  stats: null, flags: {}, quality: 'high', shake: 0, listeners: [], timers: [],
+  on(t, ev, fn, opt) { t.addEventListener(ev, fn, opt); this.listeners.push([t, ev, fn, opt]); },
+  later(fn, ms) { const id = setTimeout(fn, ms); this.timers.push(id); return id; },
+  noise(x, z, f, r, type) { if (this.voland) this.voland.hear(x, z, f, r, type); }
 };
 
-// ==================== AUDIO3: шины, окклюзия, циклы, заморозка коротких ======
-const Audio3 = {
-  ctx: null, master: null, musicBus: null, sfxBus: null, muted: false,
-  buffers: {}, loops: {}, shorts: new Set(), paused: false,
-  init() { if (this.ctx) return this.ctx; const sh = window.SoundsEngine; try { sh?.init?.(); } catch (e) {} this.ctx = sh?.ctx || null; if (!this.ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null; try { this.ctx = new AC({ latencyHint: 'interactive' }); } catch (e) { return null; } } this.master = this.ctx.createGain(); this.master.connect(this.ctx.destination); this.musicBus = this.ctx.createGain(); this.musicBus.gain.value = .6; this.musicBus.connect(this.master); this.sfxBus = this.ctx.createGain(); this.sfxBus.connect(this.master); if (sh?.loadedBuffers) this.buffers = sh.loadedBuffers; return this.ctx; },
-  resume() { try { if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {}); } catch (e) {} },
-  dur(id) { const b = this.buffers[id]; return b ? b.duration : 0; },
-  buf(id) { return this.buffers[id] || this._dec.get(id) || null; },
-  _dec: new Map(), _fail: new Set(),
-  async load(id) { if (this.buf(id) || this._fail.has(id)) return this.buf(id); const url = SND[id]; const c = this.ctx; if (!url || !c) { this._fail.add(id); return null; } try { const r = await fetch(url, { cache: 'force-cache' }); if (!r.ok) { this._fail.add(id); return null; } const d = await c.decodeAudioData(await (await r.blob()).arrayBuffer()); this._dec.set(id, d); return d; } catch (e) { this._fail.add(id); return null; } },
-  occl(pos) { const p = Game1.camPos; if (!p || !pos) return { v: 1, lp: 20000 }; let v = 1, lp = 20000; if (pos.f !== p.f) { v *= C.ATT.floor; lp = Math.min(lp, C.LPF.floor); } const n = Game1.wallsBetween ? Game1.wallsBetween(pos, p) : { w: 0, d: 0 }; for (let i = 0; i < n.w; i++) { v *= C.ATT.wall; lp = Math.min(lp, C.LPF.wall); } for (let i = 0; i < n.d; i++) { v *= C.ATT.door; lp = Math.min(lp, C.LPF.door); } return { v, lp }; },
+// ================= AU: звук поверх SoundsEngine =================
+const AU = {
+  eng: null, handles: new Set(), loops: new Map(), frozen: [], mus: null, musId: null, paused: false, _fc: null, _stepI: 0, _fail: new Set(), _loading: new Map(),
+  init() {
+    const e = window.SoundsEngine; if (!e) return null;
+    try { e.init(); e.unlock(); } catch (x) {}
+    this.eng = e;
+    const St = window.Settings;
+    const mL = St?.volumeToLinear?.(St.current?.masterVolume ?? 100) ?? 1;
+    const eL = St?.volumeToLinear?.(St.current?.effectsVolume ?? 115) ?? 1.15;
+    const mT = (St?.bases?.music ?? .85) * mL, eT = (St?.bases?.effects ?? 1.25) * eL;
+    try {
+      e.setMasterVolume('music', .0001); e.setMasterVolume('effects', .0001);
+      const t = e.ctx.currentTime;
+      for (const [n, v] of [[e.masterMusic, mT], [e.masterEffects, eT]]) { n.gain.cancelScheduledValues(t); n.gain.setValueAtTime(.0001, t); n.gain.linearRampToValueAtTime(Math.max(.0001, v), t + 1.2); }
+      e.volumes.music = mT; e.volumes.effects = eT;
+    } catch (x) { try { St?.apply?.(); } catch (y) {} }
+    return e;
+  },
+  ctx() { return this.eng?.ctx || null; },
+  buf(id) { return this.eng?.loadedBuffers?.[id] || null; },
+  has(id) { return !!this.buf(id); },
+  dur(id) { return this.buf(id)?.duration || 0; },
+  load(id) {
+    if (this.buf(id) || this._fail.has(id)) return Promise.resolve(this.buf(id));
+    if (this._loading.has(id)) return this._loading.get(id);
+    const url = SND[id], ctx = this.ctx();
+    if (!url || !ctx) { this._fail.add(id); return Promise.resolve(null); }
+    const p = (async () => {
+      try { const r = await fetch(url, { cache: 'force-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await ctx.decodeAudioData(await r.arrayBuffer()); this.eng.loadedBuffers[id] = b; (this.eng.normGain ||= {})[id] = 1; return b; }
+      catch (e) { this._fail.add(id); L('au-load', id, [], e, 'warn'); return null; }
+      finally { this._loading.delete(id); }
+    })();
+    this._loading.set(id, p); return p;
+  },
+  async loadCritical(cb) {
+    const todo = SND_CRITICAL.filter(id => !this.has(id)); let done = SND_CRITICAL.length - todo.length;
+    cb?.(done, SND_CRITICAL.length);
+    for (const id of todo) { await this.load(id); cb?.(++done, SND_CRITICAL.length); await nextFrame(); }
+  },
+  spatial(pos, range = 26) {
+    const p = RT.camPos; if (!pos || !p) return { vol: 1, pan: 0, occl: false };
+    const dx = pos.x - p.x, dz = pos.z - p.z, dist = Math.hypot(dx, dz);
+    let vol = clamp(1 - dist / range, .04, 1); vol *= vol; let occl = false;
+    if (pos.f !== undefined && pos.f !== p.f) { vol *= C.ATT.floor; occl = true; }
+    const n = RT.nav?.wallsBetween?.(pos, p) || { w: 0, d: 0 };
+    if (n.w) { vol *= Math.pow(C.ATT.wall, n.w); occl = true; }
+    if (n.d) { vol *= Math.pow(C.ATT.door, n.d); occl = true; }
+    const pan = clamp(Math.sin(Math.atan2(dx, dz) - RT.yaw), -1, 1) * clamp(dist / 3, 0, 1);
+    return { vol: clamp(vol, .0001, 1), pan, occl };
+  },
   play(id, o = {}) {
-    const c = this.ctx; if (!c) return null; const b = this.buf(id);
-    if (!b) { this.load(id).then(d => { if (d && o.retry !== false) this.play(id, Object.assign({}, o, { retry: false })); }); return null; }
-    let vol = o.vol ?? 1, lp = 20000;
-    if (o.pos) { const dd = d2(o.pos.x, o.pos.z, Game1.camPos.x, Game1.camPos.z); vol *= clamp(1 - dd / 26, .06, 1); const oc = this.occl(o.pos); vol *= oc.v; lp = oc.lp; }
-    const t = c.currentTime, src = c.createBufferSource(); src.buffer = b; if (o.rate) src.playbackRate.value = o.rate;
-    const g = c.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(vol, t + (o.fadeIn ?? .03));
-    src.connect(g); let out = g;
-    if (lp < 20000) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; g.connect(f); out = f; }
-    out.connect(o.bus === 'music' ? this.musicBus : this.sfxBus);
-    const off = o.offset || 0; src.start(t, off);
-    const h = { src, g, id, start: t, offset: off, vol, bus: o.bus, loop: !!o.loop, onEnd: o.onEnd };
-    if (o.loop) this.loops[id + (o.tag || '')] = h; else this.shorts.add(h);
-    src.onended = () => { this.shorts.delete(h); if (!o.loop && h.onEnd) { try { h.onEnd(); } catch (e) {} } };
+    const e = this.eng; if (!e) return null;
+    if (!this.buf(id)) { if (o.retry !== false) this.load(id).then(b => { if (b) this.play(id, Object.assign({}, o, { retry: false })); }); return null; }
+    let vol = o.vol ?? 1, pan = o.pan, reverb = !!o.reverb;
+    if (o.pos) { const sp = this.spatial(o.pos, o.range ?? 26); vol *= sp.vol; pan = sp.pan; reverb = reverb || sp.occl; }
+    if (vol <= .001 && o.pos) return null;
+    const src = e.play(id, { type: o.bus === 'music' ? 'music' : 'effects', volume: vol, loop: !!o.loop, loopEndOffset: 0, offset: o.offset || 0, pan: pan ?? 0, reverb, cutTo: o.cutTo, tailFade: o.tailFade });
+    if (!src) return null;
+    const h = { src, id, vol, loop: !!o.loop, bus: o.bus || 'effects', tag: o.tag || null, pos: o.pos || null, range: o.range ?? 26, t0: e.ctx.currentTime, offset: o.offset || 0, dead: false, onEnd: o.onEnd || null };
+    this.handles.add(h); if (h.loop && h.tag) this.loops.set(h.tag, h);
+    src.addEventListener('ended', () => { h.dead = true; this.handles.delete(h); if (h.tag && this.loops.get(h.tag) === h) this.loops.delete(h.tag); if (h.onEnd && !h._sil) { try { h.onEnd(); } catch (x) {} } });
     return h;
   },
-  stop(h, f = .3) { if (!h) return; const c = this.ctx; try { const t = c.currentTime; h.g.gain.cancelScheduledValues(t); h.g.gain.setValueAtTime(Math.max(.0001, h.g.gain.value), t); h.g.gain.linearRampToValueAtTime(.0001, t + f); h.src.stop(t + f + .02); } catch (e) {} Object.keys(this.loops).forEach(k => { if (this.loops[k] === h) delete this.loops[k]; }); this.shorts.delete(h); },
-  stopLoop(id) { const h = this.loops[id]; if (h) this.stop(h, .4); },
-  loop(id, pos, vol, tag) { const key = id + (tag || ''); if (this.loops[key]) return; this.play(id, { loop: true, pos, vol, tag }); },
-  music(id, vol) { if (this._mus?.id === id) return; this.stopMusic(.5); const h = this.play(id, { loop: true, vol, bus: 'music' }); this._mus = { h, id }; },
-  stopMusic(f = .5) { if (this._mus) { this.stop(this._mus.h, f); this._mus = null; } },
-  step(kind, pos, vol) { const ids = { wood: ['step_wood_1', 'step_wood_2'], carpet: ['step_carpet_1', 'step_carpet_2'], floor: ['step_floor_1', 'step_floor_2', 'step_floor_3'], stone: ['step_floor_1', 'step_floor_3'] }[kind] || ['step_wood_1', 'step_wood_2']; this._si = (this._si || 0) + 1; if (!this.play(ids[this._si % ids.length], { pos, vol })) { const c = this.ctx; if (!c) return; const t = c.currentTime, o = c.createOscillator(), g = c.createGain(); o.type = 'triangle'; o.frequency.value = kind === 'carpet' ? 140 : 220; g.gain.setValueAtTime(vol * .5, t); g.gain.exponentialRampToValueAtTime(.001, t + .08); o.connect(g); g.connect(this.sfxBus); o.start(t); o.stop(t + .09); } },
-  heart(strong) { if (this.play(strong ? 'heart_2' : 'heart_1', { vol: strong ? .5 : .3 })) return; const c = this.ctx; if (!c) return; const t = c.currentTime; [0, .17].forEach((d, i) => { const o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(62, t + d); o.frequency.exponentialRampToValueAtTime(38, t + d + .13); g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime((i ? .16 : .26) * (strong ? 1.4 : 1), t + d + .01); g.gain.exponentialRampToValueAtTime(.001, t + d + .16); o.connect(g); g.connect(this.sfxBus); o.start(t + d); o.stop(t + d + .2); }); },
-  click(hi) { const c = this.ctx; if (!c) return; const t = c.currentTime, o = c.createOscillator(), g = c.createGain(); o.type = 'square'; o.frequency.setValueAtTime(hi ? 900 : 520, t); o.frequency.exponentialRampToValueAtTime(hi ? 1500 : 300, t + .05); g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.14, t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + .1); o.connect(g); g.connect(this.sfxBus); o.start(t); o.stop(t + .12); },
-  flashCharge() { const c = this.ctx; if (!c || this._fc) return; const o = c.createOscillator(), g = c.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(110, c.currentTime); o.frequency.linearRampToValueAtTime(980, c.currentTime + C.FLASH_MAX); g.gain.setValueAtTime(.0001, c.currentTime); g.gain.linearRampToValueAtTime(.1, c.currentTime + .5); o.connect(g); g.connect(this.sfxBus); o.start(); this._fc = { o, g }; },
-  flashChargeStop() { if (this._fc) { const c = this.ctx; try { this._fc.g.gain.setTargetAtTime(.0001, c.currentTime, .05); this._fc.o.stop(c.currentTime + .25); } catch (e) {} this._fc = null; } },
-  flashBurst(p) { const c = this.ctx; if (!c) return; const t = c.currentTime, s = c.createBufferSource(), n = Math.floor(c.sampleRate * .5), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n); s.buffer = b; const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 700; const g = c.createGain(); g.gain.setValueAtTime(.2 + p * .55, t); g.gain.exponentialRampToValueAtTime(.001, t + .5); s.connect(f); f.connect(g); g.connect(this.sfxBus); s.start(t); this.play('flashlight_on', { vol: .8 }); },
-  // пауза: цикличные ×0.3, короткие замораживаются с запоминанием offset
+  update3D(h) {
+    if (!h || h.dead || !h.pos) return;
+    const sp = this.spatial(h.pos, h.range), rec = this.eng?._chains?.get?.(h.src); if (!rec) return;
+    try { const p = rec.chain.find(n => n && n.pan !== undefined); if (p) p.pan.value = sp.pan; this.eng.fadeSrcGain(h.src, Math.max(.0001, h.vol * sp.vol), .09); } catch (x) {}
+  },
+  stop(h, fade = .25) { if (!h || h.dead) return; h.dead = true; try { this.eng.fadeSrcGain(h.src, .0001, fade); h.src.loop = false; h.src.stop(this.ctx().currentTime + fade + .03); } catch (x) {} this.handles.delete(h); if (h.tag && this.loops.get(h.tag) === h) this.loops.delete(h.tag); },
+  loop(id, tag, o = {}) { if (this.loops.has(tag)) return this.loops.get(tag); return this.play(id, Object.assign({}, o, { loop: true, tag })); },
+  stopLoop(tag, f = .5) { const h = this.loops.get(tag); if (h) this.stop(h, f); },
+  stopLoopsExcept(keep, f = .6) { for (const [t, h] of [...this.loops]) if (!keep.includes(t)) this.stop(h, f); },
+  music(id, vol = 1, fade = .8) { if (this.musId === id && this.mus && !this.mus.dead) return; this.stopMusic(fade); this.mus = this.play(id, { bus: 'music', loop: true, vol }); this.musId = id; },
+  stopMusic(f = .8) { if (this.mus) { this.stop(this.mus, f); this.mus = null; this.musId = null; } },
   setPaused(on) {
-    const c = this.ctx; if (!c) return; this.paused = on;
+    const ctx = this.ctx(); if (!ctx || this.paused === on) return; this.paused = on;
     if (on) {
-      for (const k of Object.keys(this.loops)) { const h = this.loops[k]; try { h.g.gain.setTargetAtTime(h.vol * .3, c.currentTime, .2); } catch (e) {} }
-      if (this._mus) { try { this._mus.h.g.gain.setTargetAtTime(this._mus.h.vol * .3, c.currentTime, .2); } catch (e) {} }
-      for (const h of [...this.shorts]) { try { h.offset = h.offset + (c.currentTime - h.start); h.src.onended = null; h.src.stop(); } catch (e) {} this.shorts.delete(h); (this._frozen = this._frozen || []).push(h); }
+      for (const h of [...this.handles]) {
+        if (h.loop || h.bus === 'music') { try { this.eng.fadeSrcGain(h.src, Math.max(.0001, h.vol * .3), .25); } catch (x) {} }
+        else { const el = h.offset + (ctx.currentTime - h.t0), dur = this.dur(h.id) || 1; h._sil = true; try { h.src.stop(); } catch (x) {} h.dead = true; this.handles.delete(h); this.frozen.push({ id: h.id, offset: el % dur, vol: h.vol, bus: h.bus, pos: h.pos, range: h.range, onEnd: h.onEnd }); }
+      }
     } else {
-      for (const k of Object.keys(this.loops)) { const h = this.loops[k]; try { h.g.gain.setTargetAtTime(h.vol, c.currentTime, .2); } catch (e) {} }
-      if (this._mus) { try { this._mus.h.g.gain.setTargetAtTime(this._mus.h.vol, c.currentTime, .2); } catch (e) {} }
-      for (const h of (this._frozen || [])) { const src = c.createBufferSource(); src.buffer = this.buf(h.id); const g = c.createGain(); g.gain.value = h.vol; src.connect(g); g.connect(h.bus === 'music' ? this.musicBus : this.sfxBus); const nh = { src, g, id: h.id, start: c.currentTime, offset: h.offset, vol: h.vol, bus: h.bus, loop: false }; this.shorts.add(nh); src.onended = () => this.shorts.delete(nh); src.start(c.currentTime, h.offset % (this.buf(h.id)?.duration || 1)); }
-      this._frozen = [];
+      for (const h of this.handles) { try { this.eng.fadeSrcGain(h.src, Math.max(.0001, h.vol), .25); } catch (x) {} }
+      for (const f of this.frozen) this.play(f.id, { vol: f.vol, bus: f.bus, offset: f.offset, pos: f.pos, range: f.range, onEnd: f.onEnd, retry: false });
+      this.frozen = [];
     }
   },
-  stopAll() { this.flashChargeStop(); this.stopMusic(.2); Object.keys(this.loops).forEach(k => this.stop(this.loops[k], .2)); for (const h of [...this.shorts]) this.stop(h, .1); this._frozen = []; }
+  step(kind, pos, vol) { const ids = { wood: ['step_wood_1', 'step_wood_2'], carpet: ['step_carpet_1', 'step_carpet_2'], floor: ['step_floor_1', 'step_floor_2', 'step_floor_3'], stone: ['step_floor_1', 'step_floor_3'] }[kind] || ['step_floor_1', 'step_floor_2']; this._stepI = (this._stepI + 1) % ids.length; this.play(ids[this._stepI], { pos, vol, range: 14 }); },
+  heart(strong, vol) { this.play(strong ? 'heart_2' : 'heart_1', { vol }); },
+  blip() { this.play(pick(['king_dialog_1', 'king_dialog_2', 'king_dialog_3']), { vol: .75, cutTo: .34 }); },
+  laugh() { this.play(pick(['king_laugh_1', 'king_laugh_2']), { vol: .9, reverb: true }); },
+  thunder() { this.play('storm_' + rndI(1, 9), { vol: rnd(.7, 1), reverb: true, pan: rnd(-.6, .6) }); },
+  scary(pos, vol = .8) { this.play('scary_' + rndI(2, 11), { pos, vol, range: 34, reverb: true }); },
+  chargeStart() { const c = this.ctx(); if (!c || this._fc) return; try { const o = c.createOscillator(), g = c.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(110, c.currentTime); o.frequency.linearRampToValueAtTime(980, c.currentTime + C.FLASH_MAX); g.gain.setValueAtTime(.0001, c.currentTime); g.gain.linearRampToValueAtTime(.09, c.currentTime + .5); o.connect(g); g.connect(this.eng.masterEffects); o.start(); this._fc = { o, g }; } catch (x) {} },
+  chargeStop() { if (!this._fc) return; const c = this.ctx(); try { this._fc.g.gain.setTargetAtTime(.0001, c.currentTime, .05); this._fc.o.stop(c.currentTime + .25); } catch (x) {} this._fc = null; },
+  flashBurst(p) { const c = this.ctx(); if (!c) return; try { const n = Math.floor(c.sampleRate * .5), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n); const s = c.createBufferSource(); s.buffer = b; const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 700; const g = c.createGain(); g.gain.setValueAtTime(.2 + p * .55, c.currentTime); g.gain.exponentialRampToValueAtTime(.001, c.currentTime + .5); s.connect(f); f.connect(g); g.connect(this.eng.masterEffects); s.start(); } catch (x) {} this.play('flashlight_on', { vol: .8 }); },
+  stopAll() { this.chargeStop(); this.stopMusic(.2); for (const h of [...this.handles]) this.stop(h, .1); this.loops.clear(); this.frozen = []; this.mus = null; this.musId = null; this.paused = false; }
 };
-const Mu = { play: (id, vol) => Audio3.music(id, vol), stop: f => Audio3.stopMusic(f) };
 
-// ==================== ЗДОРОВЬЕ / ПУЛЬС / СТРАХ / СТАМИНА ====================
-class Health {
-  constructor() { this.hp = 100; this.cap = 100; this.pulse = C.PULSE.normal; this.target = C.PULSE.normal; this.fear = 0; this.fearT = 0; this.regenAcc = 0; this.beat = 0; this.invuln = 0; this.speedMul = 1; this.speedT = 0; this.stamina = 100; this.running = false; this.heartGain = 0; }
-  update(dt) {
-    this.pulse = lerp(this.pulse, this.target, dt * 1.6);
-    if (this.fear > 0) { this.fearT -= dt; this.speedT += dt; this.speedMul = Math.max(.8, 1.25 - .03 * this.speedT); if (this.fearT <= 0) { this.fear = 0; this.target = C.PULSE.normal; this.cap = 100; this.regenAcc = -C.REGEN_DELAY; } }
-    else { this.speedMul = lerp(this.speedMul, 1, dt * 2.5); this.regenAcc += dt; if (this.pulse < 80 && this.regenAcc >= 2 && this.hp < this.cap) { this.regenAcc = 0; this.hp = Math.min(this.cap, this.hp + 1); Audio3.play('heal', { vol: .25 }); } }
-    if (this.invuln > 0) this.invuln -= dt;
-    if (this.running) { this.stamina = Math.max(0, this.stamina - 22 * dt); if (this.stamina <= 0) this.running = false; } else this.stamina = Math.min(100, this.stamina + 16 * dt);
-    this.heartGain = lerp(this.heartGain, clamp((this.pulse - 80) / 60, 0, 1), dt * 1.4);
-    this.beat += dt * this.pulse / 60;
-    if (this.beat >= 1) { this.beat -= 1; if (this.heartGain > .05) Audio3.heart(this.pulse > 100); }
+// ================= HAP: 3D-вибрация =================
+const HAP = {
+  ok: !!navigator.vibrate, enabled: true,
+  buzz(p, g = 1) { if (!this.ok || !this.enabled || RT.paused) return; try { const s = v => Math.max(1, Math.round(v * clamp(g, 0, 1))); navigator.vibrate(Array.isArray(p) ? p.map(s) : s(p)); } catch (x) {} },
+  spatial(pos, base, range = 18) { if (!pos) return this.buzz(base); const p = RT.camPos, dist = d2(pos.x, pos.z, p.x, p.z), near = clamp(1 - dist / range, 0, 1), front = .6 + .4 * Math.cos(Math.atan2(pos.x - p.x, pos.z - p.z) - RT.yaw); this.buzz(base, near * front); },
+  tap() { this.buzz(8, .7); }, action() { this.buzz([10, 30, 12], .8); }, door() { this.buzz([14, 40, 20], .9); },
+  damage(k = 1) { this.buzz([30, 40, 60], clamp(k, .3, 1)); }, scare(l) { this.buzz(l === 2 ? [60, 50, 120, 60, 200] : [40, 40, 90], 1); },
+  heartbeat(i) { this.buzz([12, 60, 18], clamp(i, 0, 1) * .8); }, thunder() { this.buzz([20, 60, 40, 80, 30], .5); },
+  bossHit() { this.buzz([16, 30, 24], .9); }, death() { this.buzz([80, 100, 200, 120, 400], 1); }, win() { this.buzz([20, 60, 20, 60, 60], .9); }
+};
+
+// ================= SAVE =================
+const SAVE = {
+  KEY: 'wm_classic_v2', BANK: 'wm_bank_v1', _t: null,
+  load() { try { const s = JSON.parse(localStorage.getItem(this.KEY) || 'null'); return (s?.v === 2 && s.seed) ? s : null; } catch (e) { return null; } },
+  write(st) { clearTimeout(this._t); this._t = setTimeout(() => this.flush(st), 350); },
+  flush(st) { clearTimeout(this._t); try { localStorage.setItem(this.KEY, JSON.stringify(st)); } catch (e) { L('save', 'write fail', [], e, 'warn'); } },
+  clear() { clearTimeout(this._t); try { localStorage.removeItem(this.KEY); } catch (x) {} },
+  bankGet() { try { return Math.max(0, parseInt(localStorage.getItem(this.BANK) || '0', 10) || 0); } catch (x) { return 0; } },
+  bankAdd(n) { try { const v = this.bankGet() + Math.max(0, Math.round(n)); localStorage.setItem(this.BANK, String(v)); return v; } catch (x) { return this.bankGet(); } }
+};
+
+// ================= MAP: 4 этажа по чертежам (базовые ед., ×S) =================
+const MAP = {
+  spawn: { x: 16, z: 27.5, f: 1, yaw: Math.PI },
+  floors: {
+    1: [
+      { id: 'street', name: 'Улица', f: 1, x: 0, z: -15, w: 32, d: 7, type: 'stone', always: true, outdoor: true, win: ['n', 'e', 'w'], furn: ['plant', 'plant', 'lamp', 'box'] },
+      { id: 'rest1', name: 'Ресторан', f: 1, x: 0, z: -8, w: 32, d: 8, type: 'dining', always: true, win: ['n', 'e', 'w'], furn: ['table', 'table', 'table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'counter', 'lamp', 'lamp', 'plant', 'chest', 'box', 'rug', 'painting'] },
+      { id: 'zal', name: 'ЗАЛ', f: 1, x: 0, z: 0, w: 5, d: 30, type: 'hall', always: true, win: ['w'], furn: ['counter', 'table', 'chair', 'chair', 'lamp', 'lamp', 'rug', 'painting', 'painting', 'plant', 'plant'] },
+      { id: 'corN1', name: 'Коридор', f: 1, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting', 'plant'] },
+      { id: 'r107', name: 'Номер 107', f: 1, x: 5, z: 2.4, w: 8, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'chair', 'lamp', 'chest', 'painting', 'rug', 'vase'] },
+      { id: 'st1', name: 'Лестница', f: 1, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st2', furn: ['lamp', 'plant'] },
+      { id: 'r108', name: 'Номер 108', f: 1, x: 17, z: 2.4, w: 8, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'painting', 'box'] },
+      { id: 'corM1', name: 'Коридор', f: 1, x: 5, z: 10, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
+      { id: 'r105', name: 'Люкс 105', f: 1, x: 5, z: 12.4, w: 8, d: 7.6, type: 'lux', door: { side: 's', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'chest', 'rug', 'mirror', 'vase'] },
+      { id: 't1', name: 'Туалет', f: 1, x: 13, z: 12.4, w: 4, d: 7.6, type: 'toilet', always: true, arch: ['s'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
+      { id: 'r106', name: 'Люкс 106', f: 1, x: 17, z: 12.4, w: 8, d: 7.6, type: 'lux', door: { side: 's', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
+      { id: 'corS1', name: 'Коридор', f: 1, x: 5, z: 20, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting', 'plant'] },
+      { id: 'r101', name: 'Номер 101', f: 1, x: 5, z: 22.4, w: 6, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'chest', 'plant', 'vase'] },
+      { id: 'stA', name: 'Лестница ↑', f: 1, x: 11, z: 22.4, w: 3, d: 7.6, type: 'stairs', always: true, up: 'f2south', furn: ['lamp'] },
+      { id: 'foyer', name: 'Фойе', f: 1, x: 14, z: 22.4, w: 4, d: 7.6, type: 'hall', always: true, exit: true, furn: ['lamp', 'rug', 'plant', 'painting'] },
+      { id: 'stB', name: 'Лестница ↑', f: 1, x: 18, z: 22.4, w: 3, d: 7.6, type: 'stairs', always: true, up: 'f2south', furn: ['lamp'] },
+      { id: 'r102', name: 'Номер 102', f: 1, x: 21, z: 22.4, w: 4, d: 7.6, type: 'room', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'box'] },
+      { id: 'corE1', name: 'Коридор', f: 1, x: 25, z: 0, w: 2, d: 30, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
+      { id: 't2', name: 'Туалет', f: 1, x: 27, z: 0, w: 5, d: 8, type: 'toilet', always: true, arch: ['w'], win: ['e'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
+      { id: 'r104', name: 'Люкс 104', f: 1, x: 27, z: 8, w: 5, d: 10, type: 'lux', door: { side: 'w', at: .5 }, win: ['e'], furn: ['bed2', 'wardrobe', 'drawer', 'lamp', 'radio', 'chest', 'vase'] },
+      { id: 'r103', name: 'Номер 103', f: 1, x: 27, z: 18, w: 5, d: 12, type: 'room', door: { side: 'w', at: .4 }, win: ['e', 's'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'box'] }
+    ],
+    2: [
+      { id: 'corW2', name: 'Коридор', f: 2, x: 5, z: 0, w: 2, d: 30, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
+      { id: 'corN2', name: 'Коридор', f: 2, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'plant'] },
+      { id: 'r202', name: 'Люкс 202', f: 2, x: 7, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror'] },
+      { id: 'st2', name: 'Лестница', f: 2, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st3', down: 'st1', furn: ['lamp', 'plant'] },
+      { id: 'r201', name: 'Люкс 201', f: 2, x: 17, z: 2.4, w: 8, d: 7.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
+      { id: 't4', name: 'Туалет', f: 2, x: 13, z: 10, w: 4, d: 8, type: 'toilet', always: true, arch: ['w', 's'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
+      { id: 'r206', name: 'Номер 206', f: 2, x: 17, z: 10, w: 8, d: 8, type: 'room', door: { side: 's', at: .5 }, furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'vase'] },
+      { id: 'pocket2', name: 'Коридор', f: 2, x: 7, z: 12, w: 6, d: 6, type: 'corridor', always: true, furn: ['lamp'] },
+      { id: 'corM2', name: 'Коридор', f: 2, x: 5, z: 18, w: 22, d: 2.4, type: 'corridor', always: true, downPads: [{ x: 12.5, z: 19.2, to: 'stA' }, { x: 19.5, z: 19.2, to: 'stB' }], furn: ['lamp', 'painting', 'plant'] },
+      { id: 'corE2', name: 'Коридор', f: 2, x: 25, z: 0, w: 2, d: 30, type: 'corridor', always: true, furn: ['lamp'] },
+      { id: 'r209', name: 'Номер 209', f: 2, x: 27, z: 0, w: 5, d: 10, type: 'room', door: { side: 'w', at: .5 }, win: ['e', 'n'], furn: ['bed', 'wardrobe', 'lamp', 'chest'] },
+      { id: 't3', name: 'Туалет', f: 2, x: 0, z: 0, w: 5, d: 8, type: 'toilet', always: true, arch: ['e'], win: ['w', 'n'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
+      { id: 'r203', name: 'Номер 203', f: 2, x: 0, z: 8, w: 5, d: 12.4, type: 'room', door: { side: 'e', at: .5 }, win: ['w'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'vase'] },
+      { id: 'r204', name: 'Номер 204', f: 2, x: 0, z: 20.4, w: 11, d: 9.6, type: 'room', door: { side: 'n', at: .6 }, win: ['s', 'w'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'plant', 'box', 'rug'] },
+      { id: 'r205', name: 'Люкс 205', f: 2, x: 11, z: 20.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'chest', 'rug', 'vase'] },
+      { id: 'r207', name: 'Номер 207', f: 2, x: 17, z: 20.4, w: 8, d: 9.6, type: 'room', door: { side: 'n', at: .5 }, win: ['s'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'box'] },
+      { id: 'r208', name: 'Люкс 208', f: 2, x: 25, z: 20.4, w: 7, d: 9.6, type: 'lux', door: { side: 'n', at: .4 }, win: ['s', 'e'], furn: ['bed2', 'wardrobe', 'drawer', 'lamp', 'radio', 'chest', 'mirror'] }
+    ],
+    3: [
+      { id: 'balcony', name: 'Общий балкон', f: 3, x: 10, z: -6, w: 12, d: 6, type: 'balcony', always: true, outdoor: true, win: ['n', 'e', 'w'], furn: ['plant', 'plant', 'lamp', 'chair'] },
+      { id: 'corN3', name: 'Коридор', f: 3, x: 5, z: 0, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
+      { id: 'corW3', name: 'Коридор', f: 3, x: 5, z: 0, w: 2, d: 20.4, type: 'corridor', always: true, furn: ['lamp'] },
+      { id: 'r301', name: 'Люкс 301', f: 3, x: 7, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror', 'vase'] },
+      { id: 'st3', name: 'Чердак ↑', f: 3, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, up: 'st4', upGate: 'k4f', down: 'st2', furn: ['lamp', 'plant'] },
+      { id: 't5', name: 'Туалет', f: 3, x: 13, z: 10, w: 4, d: 8, type: 'toilet', always: true, arch: ['w', 's'], furn: ['sink', 'toilet', 'mirror', 'drawer'] },
+      { id: 'r302', name: 'Люкс 302', f: 3, x: 17, z: 2.4, w: 6, d: 9.6, type: 'lux', door: { side: 'n', at: .5 }, furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
+      { id: 'corE3', name: 'Коридор', f: 3, x: 23, z: 0, w: 4, d: 20.4, type: 'corridor', always: true, furn: ['lamp', 'painting', 'plant'] },
+      { id: 'r305', name: 'Номер 305', f: 3, x: 27, z: 0, w: 5, d: 10, type: 'room', door: { side: 'w', at: .5 }, win: ['e', 'n'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'chest', 'vase'] },
+      { id: 'r306', name: 'Номер 306', f: 3, x: 27, z: 10, w: 5, d: 10.4, type: 'room', door: { side: 'w', at: .5 }, win: ['e'], furn: ['bed', 'wardrobe', 'lamp', 'bookshelf', 'box'] },
+      { id: 'r303', name: 'Номер 303', f: 3, x: 0, z: 0, w: 5, d: 10, type: 'room', door: { side: 'e', at: .5 }, win: ['w', 'n'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'vase'] },
+      { id: 'r304', name: 'Номер 304', f: 3, x: 0, z: 10, w: 5, d: 10.4, type: 'room', door: { side: 'e', at: .5 }, win: ['w'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'box'] },
+      { id: 'pocket3', name: 'Коридор', f: 3, x: 7, z: 12, w: 6, d: 6, type: 'corridor', always: true, furn: ['lamp'] },
+      { id: 'corM3', name: 'Коридор', f: 3, x: 5, z: 18, w: 22, d: 2.4, type: 'corridor', always: true, furn: ['lamp', 'painting'] },
+      { id: 'hall3', name: 'Ресторан / Зал', f: 3, x: 0, z: 20.4, w: 32, d: 9.6, type: 'dining', always: true, win: ['s', 'e', 'w'], furn: ['table', 'table', 'table', 'table', 'table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'chair', 'chair', 'counter', 'lamp', 'lamp', 'lamp', 'plant', 'plant', 'chest', 'box', 'rug', 'painting', 'painting'] }
+    ],
+    4: [
+      { id: 'st4', name: 'Чердак', f: 4, x: 13, z: 2.4, w: 4, d: 7.6, type: 'stairs', always: true, down: 'st3', noWalls: true, furn: ['lamp'] },
+      { id: 'boss', name: 'Мастерская', f: 4, x: 5, z: 2.4, w: 22, d: 17.6, type: 'attic', always: true, win: ['n', 'e', 'w'], furn: ['paintingBig', 'easel', 'chair', 'chair', 'box', 'box', 'lamp', 'mirror', 'rug'] }
+    ]
+  },
+  allRooms() { const o = []; for (const f of [1, 2, 3, 4]) o.push(...this.floors[f]); return o; },
+  room(id) { return this.allRooms().find(r => r.id === id) || null; },
+  doorRooms() { return this.allRooms().filter(r => r.door); },
+  containersFor(r) { const k = ['wardrobe', 'drawer', 'chest', 'box', 'vase'], o = []; let i = 0; for (const f of (r.furn || [])) if (k.includes(f)) o.push({ cid: r.id + ':' + f + ':' + (i++), room: r.id, f: r.f, kind: f }); return o; },
+  allContainers() { return this.allRooms().flatMap(r => this.containersFor(r)); },
+  toilets() { return this.allRooms().filter(r => r.type === 'toilet'); },
+  dining() { return this.allRooms().filter(r => r.type === 'dining' || r.id === 'street'); }
+};
+
+// ================= SCEN: солвер сценария =================
+const SCEN = {
+  generate(seed) {
+    const rng = mulberry32(seed), ids = sshuffle(rng, MAP.doorRooms().map(r => r.id)), roles = {};
+    ids.slice(0, 1).forEach(id => roles[id] = 'open');
+    ids.slice(1, 16).forEach(id => roles[id] = 'key');
+    const hard = ids.slice(16); hard.forEach(id => roles[id] = 'hard');
+    sshuffle(rng, hard).slice(0, srndI(rng, 1, 4)).forEach(id => roles[id] = 'open');
+    const cbr = {}; for (const r of MAP.allRooms()) cbr[r.id] = MAP.containersFor(r);
+    const keyIn = {}, loot = {}; let pub = 0;
+    if (rng() < C.PUBLIC_KEY.dining) { const pool = MAP.dining().flatMap(r => cbr[r.id] || []); if (pool.length) { keyIn[spick(rng, pool).cid] = true; pub++; } }
+    for (const t of MAP.toilets()) if (rng() < C.PUBLIC_KEY.toilet) { const p = cbr[t.id] || []; if (p.length) { keyIn[spick(rng, p).cid] = true; pub++; } }
+    const reach = new Set(); for (const r of MAP.allRooms()) if (r.always || roles[r.id] === 'open') reach.add(r.id);
+    const left = ids.filter(id => roles[id] === 'key'); let need = Math.max(0, 15 - pub), last = null;
+    while (need > 0 && left.length) {
+      let pool = last && reach.has(last) ? (cbr[last] || []) : [];
+      if (!pool.length) { const rr = [...reach].filter(id => (cbr[id] || []).length); pool = cbr[spick(rng, rr)] || []; }
+      const free = pool.filter(c => !keyIn[c.cid]); const c = free.length ? spick(rng, free) : spick(rng, pool);
+      keyIn[c.cid] = true; const nx = left.shift(); reach.add(nx); last = nx; need--;
+    }
+    for (const c of MAP.allContainers()) {
+      if (keyIn[c.cid]) { loot[c.cid] = { kind: 'key' }; continue; }
+      const r = rng(); let a = 0;
+      if (r < (a += .20)) loot[c.cid] = { kind: 'none' };
+      else if (r < (a += .25)) loot[c.cid] = { kind: 'coin', n: srndI(rng, 10, 75) };
+      else if (r < (a += .15)) loot[c.cid] = { kind: 'coin', n: srndI(rng, 76, 150) };
+      else if (r < (a += .25)) loot[c.cid] = { kind: 'heart', n: spick(rng, [10, 20]) };
+      else loot[c.cid] = { kind: 'heart', n: 50 };
+    }
+    const ok = this.verify(roles, keyIn, cbr);
+    L('scen', 'seed=' + seed + ' pub=' + pub + ' solvable=' + ok, ['SCEN.generate']);
+    return { seed, roles, keyIn, loot, solvable: ok };
+  },
+  verify(roles, keyIn, cbr) {
+    const reach = new Set(); for (const r of MAP.allRooms()) if (r.always || roles[r.id] === 'open') reach.add(r.id);
+    let keys = 0, opened = 0; const taken = new Set();
+    for (let g = 0; g < 60; g++) {
+      for (const rid of [...reach]) for (const c of (cbr[rid] || [])) if (keyIn[c.cid] && !taken.has(c.cid)) { taken.add(c.cid); keys++; }
+      let prog = false;
+      for (const rid of Object.keys(roles)) if (roles[rid] === 'key' && !reach.has(rid) && keys > 0) { keys--; opened++; reach.add(rid); prog = true; }
+      if (opened >= 15) return true; if (!prog) return false;
+    }
+    return false;
   }
-  damage(a) { if (this.invuln > 0) return false; this.hp = Math.max(0, this.hp - a); this.invuln = C.INVULN; return true; }
-  scare(l) { this.fear = l; this.fearT = 10; this.target = l === 2 ? C.PULSE.heavy : C.PULSE.light; this.cap = l === 2 ? C.FEAR_HEAVY_CAP : C.FEAR_LIGHT_CAP; this.hp = Math.min(this.hp, this.cap); this.speedMul = 1.25; this.speedT = 0; Audio3.play('heart_jump', { vol: .9 }); }
-  speed(crouch) { return this.speedMul * (crouch ? .48 : 1) * (this.running && !crouch && this.stamina > 0 ? 1.5 : 1); }
-}
-
-// ==================== КАРТА (базовые координаты, ×S при сборке) ==============
-const ROOMS = {
-  1: [
-    { id: 'zal', name: 'ЗАЛ', x: 0, z: 0, w: 5, d: 24, type: 'hall', win: ['w'], furn: ['counter', 'table', 'chair', 'chair', 'lamp', 'rug', 'painting', 'plant'] },
-    { id: 'street', name: 'Улица', x: 0, z: -9, w: 5, d: 9, type: 'stone', win: ['n', 'w', 'e'], furn: ['plant', 'plant', 'lamp'], always: true, exit: true },
-    { id: 'r107', name: 'Номер 107', x: 5, z: 0, w: 8, d: 8, type: 'room', win: ['n'], furn: ['bed', 'wardrobe', 'table', 'chair', 'lamp', 'chest', 'painting', 'rug', 'vase'] },
-    { id: 'r108', name: 'Номер 108', x: 17, z: 0, w: 8, d: 8, type: 'room', win: ['n'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'painting', 'box'] },
-    { id: 'r105', name: 'Люкс 105', x: 5, z: 8, w: 8, d: 8, type: 'lux', win: ['s'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'chest', 'rug', 'mirror', 'vase'] },
-    { id: 't2', name: 'Туалет', x: 13, z: 8, w: 4, d: 8, type: 'toilet', furn: ['sink', 'toilet', 'mirror'], always: true },
-    { id: 'r106', name: 'Люкс 106', x: 17, z: 8, w: 8, d: 8, type: 'lux', win: ['s'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
-    { id: 'r101', name: 'Номер 101', x: 5, z: 16, w: 8, d: 8, type: 'room', win: ['s'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'chest', 'plant', 'vase'] },
-    { id: 'r102', name: 'Номер 102', x: 17, z: 16, w: 8, d: 8, type: 'room', win: ['s'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'box'] },
-    { id: 't1', name: 'Туалет', x: 25, z: 0, w: 5, d: 7, type: 'toilet', win: ['e'], furn: ['sink', 'toilet', 'mirror'], always: true },
-    { id: 'r104', name: 'Люкс 104', x: 25, z: 7, w: 5, d: 9, type: 'lux', win: ['e'], furn: ['bed2', 'wardrobe', 'drawer', 'lamp', 'radio', 'chest', 'vase'] },
-    { id: 'r103', name: 'Номер 103', x: 25, z: 16, w: 5, d: 8, type: 'room', win: ['e'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'box'] },
-    { id: 'st1', name: 'Лестница 1', x: 13, z: 0, w: 4, d: 8, type: 'stairs', furn: ['lamp', 'plant'], always: true, up: 'st2' }
-  ],
-  2: [
-    { id: 't3', name: 'Туалет', x: 0, z: 0, w: 5, d: 7, type: 'toilet', win: ['w'], furn: ['sink', 'toilet', 'mirror'], always: true },
-    { id: 'r203', name: 'Номер 203', x: 0, z: 7, w: 5, d: 9, type: 'room', win: ['w'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'vase'] },
-    { id: 'r202', name: 'Люкс 202', x: 5, z: 0, w: 8, d: 8, type: 'lux', win: ['n'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'rug', 'mirror'] },
-    { id: 'st2', name: 'Лестница 2', x: 13, z: 0, w: 4, d: 8, type: 'stairs', furn: ['lamp', 'plant'], always: true, up: 'st3', down: 'st1' },
-    { id: 'r201', name: 'Люкс 201', x: 17, z: 0, w: 8, d: 8, type: 'lux', win: ['n'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug', 'box'] },
-    { id: 't4', name: 'Туалет', x: 13, z: 8, w: 4, d: 8, type: 'toilet', furn: ['sink', 'toilet', 'mirror'], always: true },
-    { id: 'r206', name: 'Номер 206', x: 17, z: 8, w: 8, d: 8, type: 'room', win: ['s'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'bookshelf', 'vase'] },
-    { id: 'r209', name: 'Номер 209', x: 25, z: 0, w: 5, d: 8, type: 'room', win: ['e'], furn: ['bed', 'wardrobe', 'lamp', 'chest'] },
-    { id: 'r204', name: 'Номер 204', x: 5, z: 16, w: 8, d: 8, type: 'room', win: ['s'], furn: ['bed', 'wardrobe', 'chair', 'lamp', 'plant', 'box'] },
-    { id: 'r205', name: 'Люкс 205', x: 13, z: 16, w: 4, d: 8, type: 'lux', furn: ['bed2', 'wardrobe', 'lamp', 'drawer'] },
-    { id: 'r207', name: 'Номер 207', x: 17, z: 16, w: 8, d: 8, type: 'room', win: ['s'], furn: ['bed', 'wardrobe', 'table', 'lamp', 'chest', 'vase'] },
-    { id: 'r208', name: 'Люкс 208', x: 25, z: 16, w: 5, d: 8, type: 'lux', win: ['e'], furn: ['bed2', 'wardrobe', 'lamp', 'radio', 'box'] }
-  ],
-  3: [
-    { id: 'r303', name: 'Номер 303', x: 0, z: 0, w: 5, d: 9, type: 'room', win: ['w'], furn: ['bed', 'wardrobe', 'lamp', 'chest', 'vase'] },
-    { id: 'r304', name: 'Номер 304', x: 0, z: 9, w: 5, d: 7, type: 'room', win: ['w'], furn: ['bed', 'wardrobe', 'lamp', 'box'] },
-    { id: 'r301', name: 'Люкс 301', x: 5, z: 0, w: 8, d: 8, type: 'lux', win: ['n'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'chair', 'lamp', 'gramophone', 'chest', 'rug', 'mirror'] },
-    { id: 'st3', name: 'Лестница 3', x: 13, z: 0, w: 4, d: 8, type: 'stairs', furn: ['lamp', 'plant'], always: true, down: 'st2', up: 'attic' },
-    { id: 't5', name: 'Туалет', x: 13, z: 8, w: 4, d: 8, type: 'toilet', furn: ['sink', 'toilet', 'mirror'], always: true },
-    { id: 'attic', name: 'Чердак', x: 13, z: -4, w: 4, d: 4, type: 'attic', furn: ['chest', 'chest', 'lamp', 'box'], always: true },
-    { id: 'r302', name: 'Люкс 302', x: 17, z: 0, w: 8, d: 8, type: 'lux', win: ['n'], furn: ['bed2', 'wardrobe', 'drawer', 'table', 'lamp', 'radio', 'chest', 'rug'] },
-    { id: 'r305', name: 'Номер 305', x: 25, z: 0, w: 5, d: 9, type: 'room', win: ['e'], furn: ['bed', 'wardrobe', 'lamp', 'vase'] },
-    { id: 'r306', name: 'Номер 306', x: 25, z: 9, w: 5, d: 7, type: 'room', win: ['e'], furn: ['bed', 'wardrobe', 'lamp', 'chest'] },
-    { id: 'rest', name: 'Ресторан / Зал', x: 5, z: 16, w: 20, d: 8, type: 'hall', win: ['s'], furn: ['table', 'table', 'table', 'table', 'chair', 'chair', 'chair', 'chair', 'chair', 'counter', 'gramophone', 'lamp', 'lamp', 'rug', 'painting'], always: true },
-    { id: 'balc', name: 'Общий балкон', x: 9, z: -7, w: 12, d: 6, type: 'balcony', win: ['n', 'e', 'w'], furn: ['chair', 'chair', 'lamp', 'plant'], always: true }
-  ],
-  4: [
-    { id: 'boss', name: 'Зал картины', x: -6, z: -22, w: 20, d: 16, type: 'carpet', win: [], furn: ['painting', 'lamp', 'lamp', 'rug', 'chair', 'table'] }
-  ]
 };
-// соединения: kind main(цепь 15) | extra | always | floor4 | exit
-const LINKS = [
-  { a: 'zal', b: 'r107', kind: 'main' }, { a: 'r107', b: 'r108', kind: 'main' }, { a: 'r108', b: 'r106', kind: 'main' },
-  { a: 'r106', b: 'r102', kind: 'main' }, { a: 'r102', b: 'r101', kind: 'main' }, { a: 'r101', b: 'zal', kind: 'main' },
-  { a: 'st2', b: 'r201', kind: 'main' }, { a: 'r201', b: 'r206', kind: 'main' }, { a: 'r206', b: 'r207', kind: 'main' },
-  { a: 'r207', b: 'r205', kind: 'main' }, { a: 'r205', b: 'r204', kind: 'main' }, { a: 'r204', b: 'r203', kind: 'main' },
-  { a: 'st3', b: 'r301', kind: 'main' }, { a: 'r301', b: 'r303', kind: 'main' }, { a: 'r303', b: 'r304', kind: 'main' },
-  { a: 'zal', b: 'r105', kind: 'openroom' }, { a: 'zal', b: 'r101', kind: 'openroom' },
-  { a: 'r102', b: 'r103', kind: 'extra' }, { a: 'r103', b: 'r104', kind: 'extra' }, { a: 'r104', b: 'r108', kind: 'extra' },
-  { a: 'r201', b: 'r209', kind: 'extra' }, { a: 'r209', b: 'r208', kind: 'extra' }, { a: 'r208', b: 'r207', kind: 'extra' },
-  { a: 'r302', b: 'r305', kind: 'extra' }, { a: 'r305', b: 'r306', kind: 'extra' },
-  { a: 'zal', b: 't2', kind: 'always' }, { a: 'r105', b: 't2', kind: 'always' }, { a: 'r106', b: 't2', kind: 'always' },
-  { a: 'r104', b: 't1', kind: 'always' }, { a: 'r202', b: 't3', kind: 'always' }, { a: 'r203', b: 't3', kind: 'always' },
-  { a: 'r201', b: 't4', kind: 'always' }, { a: 'r205', b: 't4', kind: 'always' }, { a: 'r206', b: 't4', kind: 'always' },
-  { a: 'r301', b: 't5', kind: 'always' }, { a: 'rest', b: 't5', kind: 'always' },
-  { a: 'zal', b: 'st1', kind: 'always' }, { a: 'r107', b: 'st1', kind: 'always' }, { a: 'r108', b: 'st1', kind: 'always' },
-  { a: 'r202', b: 'st2', kind: 'always' }, { a: 'r302', b: 'st3', kind: 'always' }, { a: 'rest', b: 'st3', kind: 'always' },
-  { a: 'r304', b: 'rest', kind: 'always' }, { a: 'r301', b: 'rest', kind: 'always' }, { a: 'r302', b: 'rest', kind: 'always' }, { a: 'r306', b: 'rest', kind: 'always' },
-  { a: 'rest', b: 'balc', kind: 'always' }, { a: 'st3', b: 'attic', kind: 'always' },
-  { a: 'attic', b: 'boss', kind: 'floor4' }, { a: 'street', b: 'zal', kind: 'always' }, { a: 'street', b: 'OUT', kind: 'exit' }
-];
 
-// ==================== ГЕНЕРАТОР СЦЕНАРИЯ (с проверкой солвабельности) =======
-function roomById(id) { for (const f of Object.keys(ROOMS)) { const r = ROOMS[f].find(x => x.id === id); if (r) return Object.assign({ f: +f }, r); } return null; }
-function lootRoll() {
-  const r = Math.random(); let a = 0;
-  a += C.LOOT.none; if (r < a) return { type: 'none' };
-  a += C.LOOT.coinLo; if (r < a) return { type: 'coins', amount: rndI(10, 75) };
-  a += C.LOOT.coinHi; if (r < a) return { type: 'coins', amount: rndI(76, 150) };
-  a += C.LOOT.heartSm; if (r < a) return { type: 'heart', amount: pick([10, 20]) };
-  return { type: 'heart', amount: 50 };
-}
-function genScenario() {
-  const chain = LINKS.filter(l => l.kind === 'main');           // 15
-  const openCandidates = LINKS.filter(l => l.kind === 'openroom'); // 2 (выберем 1)
-  const extras = LINKS.filter(l => l.kind === 'extra');          // 8
-  const openPick = pick(openCandidates);
-  const openRoom = openPick.b;
-  const doors = {};
-  chain.forEach((l, i) => { doors[l.a + '|' + l.b] = { kind: 'main', idx: i + 1, locked: true, open: false, openable: true, key: 'k' + (i + 1) }; });
-  doors[openPick.a + '|' + openPick.b] = { kind: 'openroom', locked: false, open: true, openable: true, key: null };
-  const otherOpen = openCandidates.find(l => l !== openPick);
-  extras.push(otherOpen); // 9 доп дверей: 1-4 открыты
-  const openCount = rndI(1, 4);
-  const openSet = new Set(); while (openSet.size < openCount) openSet.add(rndI(0, extras.length - 1));
-  extras.forEach((l, i) => { const id = l.a + '|' + l.b; doors[id] = { kind: 'extra', locked: !openSet.has(i), open: openSet.has(i), openable: true, key: openSet.has(i) ? null : 'x' + i }; });
-  doors['attic|boss'] = { kind: 'floor4', locked: true, open: false, openable: true, key: 'k4f' };
-  doors['street|OUT'] = { kind: 'exit', locked: true, open: false, openable: true, key: 'kExit' };
-  // ключи цепи: k1 в openRoom, k(i+1) в комнате за дверью i
-  const keyRoom = { k1: openRoom };
-  chain.forEach((l, i) => { if (i < chain.length - 1) keyRoom['k' + (i + 2)] = l.b; });
-  // бонус-ключи для extra: столовая/улица 30%, туалеты 10%
-  const bonus = [];
-  if (Math.random() < .3) bonus.push('rest');
-  if (Math.random() < .3) bonus.push('street');
-  ['t1', 't2', 't3', 't4', 't5'].forEach(t => { if (Math.random() < .1) bonus.push(t); });
-  const lockedExtras = extras.map((l, i) => ({ id: l.a + '|' + l.b, i })).filter(e => doors[e.id].locked);
-  const shuf = lockedExtras.sort(() => Math.random() - .5);
-  shuf.forEach((e, n) => { if (n < bonus.length) { doors[e.id].key = 'b' + n; keyRoom['b' + n] = bonus[n]; } else { doors[e.id].openable = false; doors[e.id].key = null; } });
-  // контейнеры + лут + гарантия ключа
-  const containers = [];
-  for (const f of Object.keys(ROOMS)) for (const r of ROOMS[f]) {
-    if (r.type === 'stairs') continue;
-    const n = rndI(2, 4);
-    for (let i = 0; i < n; i++) containers.push({ room: r.id, floor: +f, type: pick(['wardrobe', 'drawer', 'vase', 'box', 'chest']), x: r.x + rnd(1, r.w - 1), z: r.z + rnd(1, r.d - 1), loot: lootRoll(), key: null, opened: false });
+// ================= MAT: процедурные PBR =================
+const MAT = {
+  cache: {}, size: 512,
+  tex(name, painter, bump) {
+    const key = name + (bump ? '_b' : ''); if (this.cache[key]) return this.cache[key];
+    const sz = this.size, t = new B.DynamicTexture('t_' + key, { width: sz, height: sz }, RT.scene, true);
+    const c = t.getContext(); painter(c, sz, mulberry32(name.length * 7919 + (bump ? 13 : 1))); t.update();
+    t.wrapU = t.wrapV = B.Texture.WRAP_ADDRESSMODE; t.anisotropicFilteringLevel = 8;
+    this.cache[key] = t; return t;
+  },
+  noise(c, sz, r, base, amp, scale = 6) {
+    c.fillStyle = base; c.fillRect(0, 0, sz, sz);
+    for (let i = 0; i < sz * scale; i++) { const g = Math.floor(r() * amp) - amp / 2; c.fillStyle = `rgba(${128 + g},${120 + g},${110 + g},.08)`; c.fillRect(r() * sz, r() * sz, 1 + r() * 3, 1 + r() * 3); }
+  },
+  pbr(name, painter, rough = .8, metal = 0, bumpPainter) {
+    const m = new B.PBRMaterial('m_' + name, RT.scene);
+    m.albedoTexture = this.tex(name, painter); m.roughness = rough; m.metallic = metal;
+    if (bumpPainter) { m.bumpTexture = this.tex(name, bumpPainter, true); m.bumpTexture.level = .6; }
+    m.maxSimultaneousLights = 8; return m;
+  },
+  build() {
+    const W = {};
+    W.wood = this.pbr('wood', (c, s, r) => { this.noise(c, s, r, '#4a3220', 40, 4); c.strokeStyle = 'rgba(30,18,8,.5)'; for (let y = 0; y < s; y += s / 8) { c.lineWidth = 2; c.beginPath(); c.moveTo(0, y); c.lineTo(s, y + r() * 4); c.stroke(); for (let i = 0; i < 14; i++) { c.strokeStyle = 'rgba(60,40,20,.25)'; c.beginPath(); const yy = y + r() * s / 8; c.moveTo(0, yy); c.bezierCurveTo(s * .3, yy + r() * 6, s * .6, yy - r() * 6, s, yy); c.stroke(); } } }, .75, 0, (c, s, r) => { this.noise(c, s, r, '#808080', 60, 5); c.strokeStyle = '#5a5a5a'; for (let y = 0; y < s; y += s / 8) { c.beginPath(); c.moveTo(0, y); c.lineTo(s, y); c.stroke(); } });
+    W.carpet = this.pbr('carpet', (c, s, r) => { this.noise(c, s, r, '#5a1f24', 30, 10); c.strokeStyle = 'rgba(120,60,50,.3)'; c.lineWidth = 3; c.strokeRect(s * .08, s * .08, s * .84, s * .84); c.strokeRect(s * .16, s * .16, s * .68, s * .68); }, .95);
+    W.wall = this.pbr('wall', (c, s, r) => { this.noise(c, s, r, '#3d3a33', 26, 5); c.fillStyle = 'rgba(70,64,52,.5)'; for (let x = 0; x < s; x += s / 6) c.fillRect(x, 0, s / 14, s); c.fillStyle = 'rgba(40,34,26,.35)'; for (let i = 0; i < 40; i++) { c.beginPath(); c.arc(r() * s, r() * s, 2 + r() * 8, 0, 7); c.fill(); } }, .9, 0, (c, s, r) => this.noise(c, s, r, '#808080', 50, 6));
+    W.wallLux = this.pbr('wallLux', (c, s, r) => { this.noise(c, s, r, '#4a3040', 24, 5); c.strokeStyle = 'rgba(140,100,90,.35)'; c.lineWidth = 2; for (let x = 0; x < s; x += s / 5) for (let y = 0; y < s; y += s / 5) { c.beginPath(); c.arc(x + s / 10, y + s / 10, s / 16, 0, 7); c.stroke(); } }, .85);
+    W.plaster = this.pbr('plaster', (c, s, r) => this.noise(c, s, r, '#2e2b28', 20, 6), .95);
+    W.tile = this.pbr('tile', (c, s, r) => { this.noise(c, s, r, '#5a6062', 18, 4); c.strokeStyle = 'rgba(20,22,24,.7)'; c.lineWidth = 3; for (let i = 0; i <= 4; i++) { c.beginPath(); c.moveTo(i * s / 4, 0); c.lineTo(i * s / 4, s); c.stroke(); c.beginPath(); c.moveTo(0, i * s / 4); c.lineTo(s, i * s / 4); c.stroke(); } }, .35, .05);
+    W.stone = this.pbr('stone', (c, s, r) => { this.noise(c, s, r, '#3a3a3e', 34, 7); c.strokeStyle = 'rgba(15,15,18,.6)'; c.lineWidth = 2; for (let i = 0; i < 10; i++) { c.beginPath(); c.moveTo(r() * s, r() * s); c.lineTo(r() * s, r() * s); c.stroke(); } }, .9);
+    W.door = this.pbr('door', (c, s, r) => { this.noise(c, s, r, '#3a2414', 30, 4); c.strokeStyle = 'rgba(20,10,4,.7)'; c.lineWidth = 4; c.strokeRect(s * .1, s * .06, s * .8, s * .4); c.strokeRect(s * .1, s * .54, s * .8, s * .4); }, .7);
+    W.metal = this.pbr('metal', (c, s, r) => this.noise(c, s, r, '#4e4a42', 26, 5), .4, .85);
+    W.fabric = this.pbr('fabric', (c, s, r) => this.noise(c, s, r, '#4a3a52', 22, 9), .95);
+    W.fabricRed = this.pbr('fabricRed', (c, s, r) => this.noise(c, s, r, '#5a2028', 22, 9), .95);
+    W.paper = this.pbr('paper', (c, s, r) => this.noise(c, s, r, '#8a7a5a', 20, 4), .9);
+    W.glass = new B.PBRMaterial('m_glass', RT.scene); W.glass.albedoColor = new B.Color3(.1, .14, .2); W.glass.alpha = .35; W.glass.roughness = .1; W.glass.metallic = .3;
+    W.mirror = new B.PBRMaterial('m_mirror', RT.scene); W.mirror.albedoColor = new B.Color3(.5, .55, .6); W.mirror.metallic = 1; W.mirror.roughness = .05;
+    W.dark = new B.StandardMaterial('m_dark', RT.scene); W.dark.diffuseColor = new B.Color3(.05, .04, .06); W.dark.specularColor = B.Color3.Black();
+    W.gold = new B.PBRMaterial('m_gold', RT.scene); W.gold.albedoColor = new B.Color3(.9, .7, .2); W.gold.metallic = 1; W.gold.roughness = .25; W.gold.emissiveColor = new B.Color3(.25, .18, .04);
+    W.heart = new B.PBRMaterial('m_heart', RT.scene); W.heart.albedoColor = new B.Color3(.85, .1, .15); W.heart.emissiveColor = new B.Color3(.4, .02, .05); W.heart.roughness = .4;
+    W.key = new B.PBRMaterial('m_key', RT.scene); W.key.albedoColor = new B.Color3(.95, .8, .3); W.key.emissiveColor = new B.Color3(.5, .4, .1); W.key.metallic = 1; W.key.roughness = .2;
+    W.flame = new B.StandardMaterial('m_flame', RT.scene); W.flame.emissiveColor = new B.Color3(1, .6, .2); W.flame.disableLighting = true;
+    W.eye = new B.StandardMaterial('m_eye', RT.scene); W.eye.emissiveColor = new B.Color3(.9, .2, .1); W.eye.disableLighting = true;
+    W.night = new B.StandardMaterial('m_night', RT.scene); W.night.emissiveColor = new B.Color3(.05, .07, .14); W.night.disableLighting = true;
+    W.paint = new B.StandardMaterial('m_paint', RT.scene); W.paint.diffuseColor = new B.Color3(.2, .16, .2); W.paint.emissiveColor = new B.Color3(.06, .03, .08);
+    this.W = W; return W;
   }
-  Object.entries(keyRoom).forEach(([kid, rid]) => { const cs = containers.filter(c => c.room === rid); if (cs.length) { const c = pick(cs); c.key = kid; c.loot = { type: 'key' }; } });
-  // симуляция солвабельности
-  const reach = new Set(['zal', openRoom]); const have = new Set(['k1']);
-  for (let i = 0; i < chain.length; i++) { const d = doors[chain[i].a + '|' + chain[i].b]; if (!have.has(d.key)) return genScenario(); have.add('k' + (i + 2)); reach.add(chain[i].b); }
-  return { doors, keyRoom, containers, openRoom, chain, reach };
-}
-
-// ==================== ТЕКСТУРЫ (гипер: 512, aniso 8) ====================
-function hash2(x, y, s) { let n = (x * 374761393 + y * 668265263 + s * 362437) | 0; n = (n ^ (n >>> 13)) * 1274126177 | 0; return ((n ^ (n >>> 16)) >>> 0) / 4294967295; }
-function vnoise(x, y, per, s) { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi; const w = (a, b) => ((a % b) + b) % b, sm = t => t * t * (3 - 2 * t); const x0 = w(xi, per), x1 = w(xi + 1, per), y0 = w(yi, per), y1 = w(yi + 1, per); return lerp(lerp(hash2(x0, y0, s), hash2(x1, y0, s), sm(xf)), lerp(hash2(x0, y1, s), hash2(x1, y1, s), sm(xf)), sm(yf)); }
-function fbm(u, v, base, oct, seed) { let a = .5, f = base, sum = 0, n = 0; for (let i = 0; i < oct; i++) { sum += a * vnoise(u * f, v * f, Math.max(2, Math.round(f)), seed + i * 97); n += a; a *= .5; f *= 2; } return sum / n; }
-const TEX = {
-  plaster: { rep: 3, rough: .86, metal: 0, h: (u, v, o) => .45 + fbm(u, v, 9, o, 11) * .34 + fbm(u, v, 40, 2, 71) * .18, c: h => [lerp(58, 104, h), lerp(52, 96, h), lerp(48, 88, h)] },
-  wallpaper: { rep: 2.4, rough: .78, metal: 0, h: (u, v, o) => { const st = Math.pow(Math.abs(Math.sin(u * Math.PI * 12)), 6) * .3; const dm = Math.pow(Math.max(0, Math.sin(u * Math.PI * 6) * Math.sin(v * Math.PI * 6)), 3) * .34; return .38 + st + dm + fbm(u, v, 26, o, 23) * .16; }, c: (h, u, v) => { const g = Math.pow(Math.max(0, Math.sin(u * Math.PI * 6) * Math.sin(v * Math.PI * 6)), 3); return [lerp(46, 92, h) + g * 46, lerp(20, 44, h) + g * 30, lerp(28, 52, h) + g * 12]; } },
-  wood: { rep: 4, rough: .58, metal: 0, h: (u, v, o) => { const pl = Math.abs(((v * 6) % 1) - .5) < .46 ? 1 : 0; const gr = Math.abs(Math.sin(u * 34 + fbm(u, v, 7, 3, 37) * 7)) * .3; return .34 + pl * .22 + gr + fbm(u, v, 44, 2, 91) * .12; }, c: (h, u, v) => { const pl = Math.abs(((v * 6) % 1) - .5) < .46 ? 1 : .55; return [lerp(40, 116, h) * pl, lerp(24, 74, h) * pl, lerp(14, 42, h) * pl]; } },
-  carpet: { rep: 3.2, rough: .95, metal: 0, h: (u, v, o) => { const wv = (Math.sin(u * Math.PI * 120) * Math.sin(v * Math.PI * 120)) * .5 + .5; const pt = Math.pow(Math.max(0, Math.sin(u * Math.PI * 4) * Math.sin(v * Math.PI * 4)), 2); return .3 + wv * .2 + pt * .3 + fbm(u, v, 30, o, 53) * .16; }, c: (h, u, v) => { const pt = Math.pow(Math.max(0, Math.sin(u * Math.PI * 4) * Math.sin(v * Math.PI * 4)), 2); return [lerp(52, 122, h) + pt * 40, lerp(12, 30, h) + pt * 12, lerp(18, 36, h) + pt * 8]; } },
-  stone: { rep: 3, rough: .8, metal: 0, h: (u, v, o) => { const bx = Math.abs(((u * 4) % 1) - .5) < .44 ? 1 : 0, by = Math.abs(((v * 8) % 1) - .5) < .44 ? 1 : 0; return .3 + bx * by * .3 + fbm(u, v, 22, o, 67) * .26; }, c: h => [lerp(44, 108, h), lerp(44, 104, h), lerp(46, 106, h)] },
-  ceiling: { rep: 2.6, rough: .9, metal: 0, h: (u, v, o) => .5 + fbm(u, v, 12, o, 83) * .3 + Math.pow(Math.abs(Math.sin(u * Math.PI * 8)), 8) * .16, c: h => [lerp(30, 62, h), lerp(26, 56, h), lerp(28, 58, h)] },
-  doorwood: { rep: 1.6, rough: .5, metal: .05, h: (u, v, o) => { const pn = (Math.abs(u - .5) < .3 && Math.abs(v - .3) < .2) || (Math.abs(u - .5) < .3 && Math.abs(v - .72) < .18) ? .34 : 0; const gr = Math.abs(Math.sin(v * 40 + fbm(u, v, 6, 3, 97) * 6)) * .2; return .38 + pn + gr + fbm(u, v, 38, 2, 13) * .1; }, c: h => [lerp(38, 104, h), lerp(20, 58, h), lerp(12, 32, h)] },
-  metal: { rep: 2, rough: .32, metal: .92, h: (u, v, o) => .46 + Math.pow(Math.abs(Math.sin(u * Math.PI * 20)), 3) * .2 + fbm(u, v, 34, o, 101) * .2, c: h => [lerp(66, 176, h), lerp(58, 152, h), lerp(40, 104, h)] }
 };
-async function forgeTexture(B, scene, key, size, onRow) {
-  const P = TEX[key], N = size * size, Hm = new Float32Array(N);
-  const alb = document.createElement('canvas'); alb.width = alb.height = size;
-  const nrm = document.createElement('canvas'); nrm.width = nrm.height = size;
-  const orm = document.createElement('canvas'); orm.width = orm.height = size;
-  const ac = alb.getContext('2d'), nc = nrm.getContext('2d'), oc = orm.getContext('2d');
-  const aD = ac.createImageData(size, size), nD = nc.createImageData(size, size), oD = oc.createImageData(size, size);
-  const oct = size >= 512 ? 5 : 3, chunk = Math.max(8, size >> 4);
-  for (let y0 = 0; y0 < size; y0 += chunk) { const y1 = Math.min(size, y0 + chunk); for (let y = y0; y < y1; y++) { const v = y / size; for (let x = 0; x < size; x++) { const u = x / size, i = y * size + x, o = i * 4; const h = clamp(P.h(u, v, oct), 0, 1); Hm[i] = h; const c = P.c(h, u, v); aD.data[o] = clamp(c[0], 0, 255); aD.data[o + 1] = clamp(c[1], 0, 255); aD.data[o + 2] = clamp(c[2], 0, 255); aD.data[o + 3] = 255; oD.data[o + 1] = Math.round(clamp(P.rough + (1 - h) * .14, .04, 1) * 255); oD.data[o + 2] = Math.round(clamp(P.metal, 0, 1) * 255); oD.data[o + 3] = 255; } } onRow && onRow(y1 / size * .6); await nextFrame(); }
-  const W = (a, b) => ((a % b) + b) % b, sc = 6.5;
-  for (let y0 = 0; y0 < size; y0 += chunk) { const y1 = Math.min(size, y0 + chunk); for (let y = y0; y < y1; y++) { const ym = W(y - 1, size) * size, yp = W(y + 1, size) * size, yc = y * size; for (let x = 0; x < size; x++) { const xm = W(x - 1, size), xp = W(x + 1, size), i = yc + x, o = i * 4; const tl = Hm[ym + xm], t = Hm[ym + x], tr = Hm[ym + xp], l = Hm[yc + xm], r = Hm[yc + xp], bl = Hm[yp + xm], b = Hm[yp + x], br = Hm[yp + xp]; let nx = ((tl + 2 * l + bl) - (tr + 2 * r + br)) * sc, ny = ((tl + 2 * t + tr) - (bl + 2 * b + br)) * sc, nz = 1; const len = Math.hypot(nx, ny, nz) || 1; nD.data[o] = Math.round((nx / len * .5 + .5) * 255); nD.data[o + 1] = Math.round((ny / len * .5 + .5) * 255); nD.data[o + 2] = Math.round((nz / len * .5 + .5) * 255); nD.data[o + 3] = Math.round(Hm[i] * 255); const cav = Math.max(0, (t + b + l + r) * .25 - Hm[i]); oD.data[o] = Math.round(clamp(1 - cav * 5.2, .16, 1) * 255); } } onRow && onRow(.6 + y1 / size * .4); await nextFrame(); }
-  ac.putImageData(aD, 0, 0); nc.putImageData(nD, 0, 0); oc.putImageData(oD, 0, 0);
-  const mk = (cv, gamma, name) => { const t = new B.DynamicTexture(name, { width: size, height: size }, scene, true); t.getContext().drawImage(cv, 0, 0); t.update(); t.gammaSpace = gamma; t.wrapU = t.wrapV = B.Texture.WRAP_ADDRESSMODE; t.anisotropicFilteringLevel = 8; return t; };
-  const a = mk(alb, true, key + '_a'), n = mk(nrm, false, key + '_n'), o = mk(orm, false, key + '_o');
-  n.hasAlpha = true; [a, n, o].forEach(t => { t.uScale = t.vScale = P.rep; });
-  return { a, n, o };
-}
-function makeMat(B, scene, name, set) { const m = new B.PBRMaterial(name, scene); m.albedoTexture = set.a; m.bumpTexture = set.n; m.metallicTexture = set.o; m.useRoughnessFromMetallicTextureGreen = true; m.useMetallnessFromMetallicTextureBlue = true; m.useAmbientOcclusionFromMetallicTextureRed = true; m.metallic = 1; m.roughness = 1; m.environmentIntensity = .45; m.maxSimultaneousLights = 6; return m; }
 
-// ==================== GAME1 ====================
-export const Game1 = {
-  state: 'off', mode: 'load', player: null, scen: null,
-  doors: new Map(), containers: [], pickups: [], movables: [], projectiles: [], windows: [], walls: [],
-  voland: null, mats: {}, extra: {},
-  stats: { doors: 0, coins: 0, keys: 0, time: 0, boss: false },
-  camPos: { x: 0, y: EYE, z: 0, f: 1 }, noiseEv: [],
-  engine: null, scene: null, cam: null, canvas: null, container: null, hud: null,
-  look: { yaw: Math.PI, pitch: 0 }, keys: {}, touch: { joyId: null, lookId: null, joyVec: { x: 0, y: 0 } },
-  flags: { flash: false, crouch: false }, holding: null,
-  flashCharge: 0, flashCd: 0, bursting: false,
-  _introT: 0, _deathT: 0, _winT: 0, _startT: 60, _lightT: 45, _scaryT: 35, _room: '', _last: 0, _bound: false, _listeners: [],
+// ================= WORLD: сборка мира =================
+const WORLD = {
+  rooms: [], doors: new Map(), containers: [], pickups: [], movables: [], windows: [], stairs: [], candles: [], throwables: [],
+  exitDoor: null, painting: null, flash: null, dust: null, pipeline: null, glow: null, shadow: null, hemi: null, moon: null, porch: null,
+  box(name, w, h, d, mat, x, y, z, parent) { const m = B.MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, RT.scene); m.material = mat; m.position.set(x, y, z); if (parent) m.parent = parent; return m; },
+  cyl(name, h, dt, db, mat, x, y, z, parent, tess = 12) { const m = B.MeshBuilder.CreateCylinder(name, { height: h, diameterTop: dt, diameterBottom: db, tessellation: tess }, RT.scene); m.material = mat; m.position.set(x, y, z); if (parent) m.parent = parent; return m; },
+  sph(name, d, mat, x, y, z, parent) { const m = B.MeshBuilder.CreateSphere(name, { diameter: d, segments: 10 }, RT.scene); m.material = mat; m.position.set(x, y, z); if (parent) m.parent = parent; return m; },
+  fy(f) { return (f - 1) * FLOORH; },
+  rect(r) { return { x0: r.x * S, z0: r.z * S, x1: (r.x + r.w) * S, z1: (r.z + r.d) * S, f: r.f }; },
+  center(r) { return { x: (r.x + r.w / 2) * S, z: (r.z + r.d / 2) * S, f: r.f }; },
 
-  async start(payload = {}) {
-    if (this._started) return; this._started = true;
-    this.payload = Object.assign({ difficulty: 'normal', quality: 'high', shake: .6, hints: true }, payload);
-    this.container = $('game-container'); if (!this.container) { this._started = false; return; }
-    this.container.innerHTML = '';
-    this.stats = { doors: 0, coins: 0, keys: 0, time: 0, boss: false };
-    try {
-      B = await ensureBabylon();
-      try { window.SoundsEngine?.stopAll?.(); } catch (e) {}
-      Audio3.init(); Audio3.resume();
-      this._initScene();
-      this.scen = genScenario();
-      this._buildLoader();
-      this.engine.runRenderLoop(() => { if (this.scene?.activeCamera) { try { this.scene.render(); } catch (e) {} } });
-      await this._generate();
-      await this._enterWorld();
-      L('start', 'игра запущена', ['Game1.start()']);
-    } catch (e) { L('start-fail', 'ошибка запуска', ['Game1.start()'], e, 'error'); this._fatal(e); }
-  },
-  _fatal(e) { if (!this.container) return; this.container.innerHTML = `<div style="position:absolute;inset:0;background:#0a0508;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:monospace;padding:20px;text-align:center"><div style="font-size:20px;color:#c81f2e;margin-bottom:12px">Не удалось запустить игру</div><div style="font-size:12px;color:#aaa;max-width:560px">${(e && e.message) || e}</div><button id="g1-retry" style="margin-top:18px;padding:10px 24px;background:#800;border:2px solid #f00;color:#fff;border-radius:8px;cursor:pointer">Повторить</button></div>`; $('g1-retry').onclick = () => { this.stop(); this.start(this.payload); }; },
-
-  _initScene() {
-    this.canvas = document.createElement('canvas');
-    this.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;background:#000';
-    this.container.appendChild(this.canvas);
-    this.engine = new B.Engine(this.canvas, true, { stencil: true, antialias: true }, false);
-    this.engine.setHardwareScalingLevel(this.payload.quality === 'low' ? 1.5 : this.payload.quality === 'high' ? .9 : 1.15);
-    this.scene = new B.Scene(this.engine);
-    this.scene.clearColor = new B.Color4(.015, .012, .03, 1);
-    this.scene.fogMode = B.Scene.FOGMODE_EXP2; this.scene.fogDensity = .028; this.scene.fogColor = new B.Color3(.05, .04, .09);
-    this.cam = new B.FreeCamera('cam', new B.Vector3(0, EYE, 0), this.scene);
-    this.cam.minZ = .05; this.cam.maxZ = 220; this.cam.fov = 1.12; this.cam.inputs.clear();
-    this.scene.activeCamera = this.cam;
-    this.amb = new B.HemisphericLight('amb', new B.Vector3(0, 1, 0), this.scene);
-    this.amb.intensity = .5; this.amb.diffuse = new B.Color3(.55, .53, .7); this.amb.groundColor = new B.Color3(.14, .12, .2);
-    this.flash = new B.SpotLight('flash', new B.Vector3(0, 0, 0), new B.Vector3(0, 0, 1), Math.PI / 3.2, 9, this.scene);
-    this.flash.diffuse = new B.Color3(1, .96, .85); this.flash.intensity = 0; this.flash.range = 30;
-    this._onResize = () => { try { this.engine.resize(); } catch (e) {} };
-    addEventListener('resize', this._onResize);
-  },
-
-  // ---------- загрузчик-туннель 1:1 index ----------
-  _buildLoader() {
-    const sc = new B.Scene(this.engine); this._loadScene = sc;
-    sc.clearColor = new B.Color4(.02, .015, .035, 1);
-    const cam = new B.UniversalCamera('lcam', new B.Vector3(0, 0, 0), sc); cam.fov = 1.15; sc.activeCamera = cam;
-    new B.HemisphericLight('lh', new B.Vector3(0, 1, 0), sc).intensity = .35;
-    const wire = new B.StandardMaterial('lw', sc); wire.emissiveColor = new B.Color3(.55, .22, .95); wire.diffuseColor = new B.Color3(0, 0, 0); wire.wireframe = true; wire.disableLighting = true;
-    const solid = new B.StandardMaterial('ls', sc); solid.emissiveColor = new B.Color3(.95, .28, .34); solid.diffuseColor = new B.Color3(0, 0, 0); solid.disableLighting = true; solid.alpha = .8;
-    this._tunnel = [];
-    for (let i = 0; i < 14; i++) { const c = B.MeshBuilder.CreateBox('lc' + i, { size: 1.5 + Math.random() * 1.1 }, sc); c.material = wire; c.position.set(rnd(-3.4, 3.4), rnd(-2.2, 2.2), 3 + i * 2.1); c.rotation.set(rnd(0, 3), rnd(0, 3), rnd(0, 3)); this._tunnel.push({ m: c, spin: rnd(.2, .8), kind: 0 }); }
-    for (let i = 0; i < 9; i++) { const f = B.MeshBuilder.CreateTorus('lf' + i, { diameter: 7.4, thickness: .1, tessellation: 4 }, sc); f.material = solid; f.rotation.z = Math.PI / 4; f.position.z = 2 + i * 3.3; this._tunnel.push({ m: f, spin: rnd(-.25, .25), kind: 1 }); }
-    this._lglow = new B.GlowLayer('lg', sc); this._lglow.intensity = .9;
-    this._loaderTick = sc.onBeforeRenderObservable.add(() => { const dt = Math.min(this.engine.getDeltaTime() / 1000, .05); for (const t of this._tunnel) { t.m.position.z -= dt * 8.5; if (t.kind === 0) { t.m.rotation.x += dt * t.spin; t.m.rotation.y += dt * t.spin * .7; } else t.m.rotation.z += dt * t.spin; if (t.m.position.z < -2) t.m.position.z += t.kind === 0 ? 29.4 : 29.7; } });
-    const ui = document.createElement('div'); ui.id = 'g1-ui'; this.container.appendChild(ui); this.ui = ui;
-    ui.innerHTML = `<style>${this._css()}</style><div class="g1-load" id="g1-load"><div class="g1-load__grain"></div><div class="g1-load__box"><div class="g1-load__title">WOLAND'S MANSION</div><div class="g1-load__sub">Классический режим · распаковка особняка</div><div class="g1-load__stage" id="g1-stage">Инициализация</div><div class="g1-load__bar"><i id="g1-fill"></i></div><div class="g1-load__meta"><span id="g1-pct">0%</span><span id="g1-bytes">0.0 / 0.0 МБ</span><span id="g1-eta">—:—</span></div><div class="g1-load__hint" id="g1-hint">Присед гасит шаги — Воланд слышит только громкое.</div></div></div>`;
-    this._loadEls = { stage: $('g1-stage'), fill: $('g1-fill'), pct: $('g1-pct'), bytes: $('g1-bytes'), eta: $('g1-eta'), hint: $('g1-hint'), root: $('g1-load') };
-    this._hints = ['Присед гасит шаги — Воланд слышит только громкое.', 'Вспышка ⚡ ослепляет Воланда на 2-5 секунд.', 'Ключи лежат цепочкой: комната за дверью хранит следующий.', 'Монеты и сердца не исчезают — особняк помнит всё.', 'Двери открываются и закрываются сами, когда он рядом.'];
-    this._hintI = 0; this._hintTimer = setInterval(() => { this._hintI = (this._hintI + 1) % this._hints.length; if (this._loadEls?.hint) this._loadEls.hint.textContent = this._hints[this._hintI]; }, 3200);
-  },
-  _progress(done, total, stage) { const e = this._loadEls; if (!e) return; const p = clamp(done / Math.max(1, total), 0, 1); e.fill.style.width = (p * 100).toFixed(1) + '%'; e.pct.textContent = Math.round(p * 100) + '%'; e.bytes.textContent = (done / 1048576).toFixed(1) + ' / ' + (total / 1048576).toFixed(1) + ' МБ'; if (stage) e.stage.textContent = stage; if (!this._t0) this._t0 = performance.now(); const el = (performance.now() - this._t0) / 1000; if (p > .02) { const left = Math.max(0, el / p - el); e.eta.textContent = Math.floor(left / 60) + ':' + String(Math.floor(left % 60)).padStart(2, '0'); } },
-
-  async _generate() {
-    const texSize = this.payload.quality === 'low' ? 256 : this.payload.quality === 'high' ? 512 : 384;
-    const keys = Object.keys(TEX);
-    const texBytes = keys.length * texSize * texSize * 4 * 3;
-    const geoBytes = 12_000_000, lightBytes = 1_600_000, aiBytes = 1_200_000, sndBytes = 3_200_000, uiBytes = 500_000;
-    const total = texBytes + geoBytes + lightBytes + aiBytes + sndBytes + uiBytes;
-    let done = 0; this._progress(0, total, 'Подготовка движка'); await nextFrame();
-    for (let i = 0; i < keys.length; i++) { const k = keys[i]; this._progress(done, total, 'Текстуры · ' + k); const base = done; const set = await forgeTexture(B, this.scene, k, texSize, f => this._progress(base + texBytes / keys.length * f, total)); this.mats[k] = makeMat(B, this.scene, 'm_' + k, set); done = base + texBytes / keys.length; this._progress(done, total); }
-    this._progress(done, total, 'Геометрия особняка ×1.5'); this._buildWorld(); done += geoBytes; this._progress(done, total); await nextFrame();
-    this._progress(done, total, 'Свет, тени, атмосфера'); this._buildLights(); done += lightBytes; this._progress(done, total); await nextFrame();
-    this._progress(done, total, 'Воланд'); this._spawnVoland(); done += aiBytes; this._progress(done, total); await nextFrame();
-    this._progress(done, total, 'Звуковая сцена'); Audio3.init(); for (const id of Object.keys(SND)) if (!Audio3.buf(id)) await Audio3.load(id); done += sndBytes; this._progress(done, total); await nextFrame();
-    this._progress(done, total, 'Интерфейс'); this._buildHUD(); done += uiBytes; this._progress(done, total, 'Готово'); await nextFrame();
-  },
-
-  // ---------- мир ----------
-  _box(n, w, h, d, x, y, z, m, coll = true, parent) { const b = B.MeshBuilder.CreateBox(n, { width: w, height: h, depth: d }, this.scene); b.position.set(x, y, z); b.material = m; b.checkCollisions = coll; b.receiveShadows = true; if (parent) b.parent = parent; return b; },
-  _linkGeom(l) {
-    const ra = roomById(l.a), rb = l.b === 'OUT' ? { x: ra.x, z: ra.z - 6, w: ra.w, d: 2, f: ra.f } : roomById(l.b);
-    const ox0 = Math.max(ra.x, rb.x), ox1 = Math.min(ra.x + ra.w, rb.x + rb.w);
-    const oz0 = Math.max(ra.z, rb.z), oz1 = Math.min(ra.z + ra.d, rb.z + rb.d);
-    const horiz = (ox1 - ox0) < (oz1 - oz0); // стена вдоль x (проём по x) если перекрытие по x мало
-    const x = (ox0 + ox1) / 2, z = (oz0 + oz1) / 2;
-    return { x: horiz ? x : (ra.x + ra.w > rb.x + rb.w ? Math.max(ra.x, rb.x) : Math.min(ra.x + ra.w, rb.x + rb.w)), z: horiz ? (ra.z + ra.d > rb.z + rb.d ? Math.max(ra.z, rb.z) : Math.min(ra.z + ra.d, rb.z + rb.d)) : z, horiz, f: ra.f };
-  },
-  _buildWorld() {
-    const M = this.mats, X = this.extra;
-    const pbr = (n, r, g, b, e, opts = {}) => { const m = new B.PBRMaterial(n, this.scene); m.albedoColor = new B.Color3(r, g, b); m.metallic = opts.metal ?? .08; m.roughness = opts.rough ?? .7; if (e) m.emissiveColor = new B.Color3(e[0], e[1], e[2]); if (opts.alpha != null) m.alpha = opts.alpha; return m; };
-    X.gold = pbr('gold', .85, .65, .25, [.3, .2, .05], { metal: 1, rough: .25 });
-    X.cloth = pbr('cloth', .45, .12, .16); X.sheet = pbr('sheet', .82, .78, .7);
-    X.glass = pbr('glass', .6, .75, .85, null, { alpha: .35, rough: .1, metal: .3 });
-    X.dark = pbr('dark', .06, .05, .09); X.sky = pbr('sky', .08, .11, .2, [.1, .14, .3]);
-    X.lamp = pbr('lamp', 1, .9, .7, [1, .62, .28]); X.mirror = pbr('mirror', .8, .88, .92, null, { metal: .95, rough: .08 });
-    X.plant = pbr('plant', .18, .42, .18); X.book = pbr('book', .5, .35, .2);
-    X.fire = pbr('fire', 1, .35, .05, [1, .25, .05]); X.vol = pbr('vol', .08, .06, .1, [.03, .02, .05]);
-    X.volEye = pbr('veye', 0, 0, 0, [1, .08, .08]); X.chain = pbr('chain', .35, .35, .4, null, { metal: 1, rough: .4 });
-    const floorMat = t => t === 'lux' ? M.carpet : (t === 'toilet' || t === 'stairs' || t === 'attic' || t === 'stone') ? M.stone : t === 'balcony' ? M.wood : M.wood;
-    // комнаты ×S
-    for (const f of Object.keys(ROOMS)) for (const r0 of ROOMS[f]) {
-      const r = { id: r0.id, name: r0.name, type: r0.type, win: r0.win, furn: r0.furn, always: r0.always, up: r0.up, down: r0.down, f: +f, x: r0.x * S, z: r0.z * S, w: r0.w * S, d: r0.d * S };
-      (this.R = this.R || {})[r.id] = r;
-      const y = (f - 1) * FLOORH;
-      const fl = B.MeshBuilder.CreateGround('fl' + r.id, { width: r.w, height: r.d }, this.scene); fl.position.set(r.x + r.w / 2, y + .02, r.z + r.d / 2); fl.material = floorMat(r.type); fl.checkCollisions = true;
-      if (r.type !== 'balcony' && r.type !== 'stone') { const cl = B.MeshBuilder.CreateGround('cl' + r.id, { width: r.w, height: r.d }, this.scene); cl.position.set(r.x + r.w / 2, y + H, r.z + r.d / 2); cl.rotation.x = Math.PI; cl.material = M.ceiling; }
-      // проёмы
-      const gaps = { n: [], s: [], w: [], e: [] };
-      for (const l of LINKS) { if (l.a !== r.id && l.b !== r.id) continue; const g = this._linkGeom(l); const side = Math.abs(g.z - r.z) < .01 ? 'n' : Math.abs(g.z - (r.z + r.d)) < .01 ? 's' : Math.abs(g.x - r.x) < .01 ? 'w' : 'e'; const u = side === 'n' || side === 's' ? g.x : g.z; gaps[side].push(u); }
-      const seg = (side, fixed, a0, a1) => { const gs = gaps[side].slice().sort((p, q) => p - q); let cur = a0; const put = (s0, s1) => { if (s1 - s0 < .05) return; const len = s1 - s0, c = (s0 + s1) / 2; const hz = side === 'n' || side === 's'; this._box('w', hz ? len : .3, H, hz ? .3 : len, hz ? c : fixed, y + H / 2, hz ? fixed : c, M.wallpaper, true); this.walls.push(hz ? { x0: s0, x1: s1, z: fixed, f: +f } : { x: fixed, z0: s0, z1: s1, f: +f }); }; const gw = 1.3 * S; for (const u of gs) { put(cur, u - gw / 2); cur = u + gw / 2; } put(cur, a1); };
-      if (r.type !== 'balcony' && r.type !== 'stone') { seg('n', r.z, r.x, r.x + r.w); seg('s', r.z + r.d, r.x, r.x + r.w); seg('w', r.x, r.z, r.z + r.d); seg('e', r.x + r.w, r.z, r.z + r.d); }
-      else if (r.type === 'balcony') { this._box('rail', r.w, 1.2, .15, r.x + r.w / 2, y + .6, r.z, M.doorwood, true); this._box('rail2', .15, 1.2, r.d, r.x, y + .6, r.z + r.d / 2, M.doorwood, true); this._box('rail3', .15, 1.2, r.d, r.x + r.w, y + .6, r.z + r.d / 2, M.doorwood, true); }
-      for (const wn of (r.win || [])) { const wx = wn === 'w' ? r.x : wn === 'e' ? r.x + r.w : r.x + r.w / 2; const wz = wn === 'n' ? r.z : wn === 's' ? r.z + r.d : r.z + r.d / 2; const hz = wn === 'n' || wn === 's'; this._box('wf', hz ? 2.2 : .2, 1.9, hz ? .2 : 2.2, wx, y + 2.4, wz, M.doorwood, false); this._box('wg', hz ? 2 : .08, 1.7, hz ? .08 : 2, wx, y + 2.4, wz, X.glass, false); const sky = this._box('sky', hz ? 4.5 : .25, 3.4, hz ? .25 : 4.5, wx + (wn === 'w' ? -2.4 : wn === 'e' ? 2.4 : 0), y + 2.4, wz + (wn === 'n' ? -2.4 : wn === 's' ? 2.4 : 0), X.sky, false); sky.isPickable = false; this.windows.push({ x: wx, z: wz, f: +f, mesh: sky }); }
-      // мебель + контейнеры + подвижные
-      const spots = this._spots(r);
-      (r.furn || []).forEach((fn, i) => { const sp = spots[i % spots.length]; if (sp) this._furn(fn, r, sp.x, y, sp.z, sp.ry, M, X); });
-      for (let i = 0; i < rndI(1, 3); i++) this._movable(r, y, X);
-      // лампы
-      const li = new B.PointLight('L' + r.id, new B.Vector3(r.x + r.w / 2, y + H - .8, r.z + r.d / 2), this.scene);
-      li.diffuse = new B.Color3(1, .8, .55); li.intensity = .7; li.range = Math.max(r.w, r.d) * 1.1;
-      (this.lights = this.lights || []).push(li);
+  async build(progress) {
+    const sc = RT.scene, W = MAT.W;
+    this.hemi = new B.HemisphericLight('hemi', new B.Vector3(0, 1, 0), sc); this.hemi.intensity = .12; this.hemi.diffuse = new B.Color3(.35, .38, .5); this.hemi.groundColor = new B.Color3(.02, .02, .03);
+    this.moon = new B.DirectionalLight('moon', new B.Vector3(-.4, -1, .3), sc); this.moon.intensity = .08; this.moon.diffuse = new B.Color3(.4, .45, .7);
+    this.flash = new B.SpotLight('flash', RT.cam.position.clone(), new B.Vector3(0, 0, 1), 1.0, 2.2, sc); this.flash.intensity = 0; this.flash.range = 30; this.flash.diffuse = new B.Color3(1, .92, .75);
+    const all = MAP.allRooms();
+    this.porch = { id: 'porch', name: '', f: 1, x: 14, z: 30, w: 4, d: 3, type: 'void', always: true, furn: [] };
+    all.push(this.porch);
+    for (let fi = 0; fi < 4; fi++) {
+      const f = fi + 1;
+      for (const r of MAP.floors[f]) this.buildRoom(r, W);
+      progress?.('Этаж ' + f, (fi + 1) / 5);
+      await nextFrame();
     }
-    // двери
-    for (const l of LINKS) {
-      const st = this.scen.doors[l.a + '|' + l.b]; if (!st) continue;
-      const g = this._linkGeom(l); const y = (g.f - 1) * FLOORH;
-      if (l.kind === 'always') continue;
-      const hinge = new B.TransformNode('h' + l.a + l.b, this.scene); hinge.position.set(g.x, y, g.z); hinge.rotation.y = g.horiz ? 0 : Math.PI / 2;
-      const panel = this._box('dp', 1.2 * S, 2.6 * S, .12, .6 * S, 1.3 * S, 0, M.doorwood, true, hinge);
-      panel.setPivotPoint(new B.Vector3(-.6 * S, 0, 0));
-      const knob = B.MeshBuilder.CreateSphere('dk', { diameter: .16, segments: 10 }, this.scene); knob.material = X.gold; knob.position.set(1.05 * S, 1.15 * S, .12); knob.parent = hinge; knob.isPickable = true;
-      const chain1 = this._box('ch1', .08, .08, 1.4 * S, .6 * S, 1.2 * S, .2, X.chain, false, hinge);
-      const chain2 = this._box('ch2', .08, .08, 1.4 * S, .6 * S, 1.6 * S, .2, X.chain, false, hinge);
-      chain1.isVisible = chain2.isVisible = (l.kind === 'exit');
-      panel.isPickable = true;
-      const door = { id: l.a + '|' + l.b, kind: l.kind, horiz: g.horiz, x: g.x, z: g.z, f: g.f, hinge, panel, chains: [chain1, chain2], locked: st.locked, open: st.open, openable: st.openable, key: st.key, angle: st.open ? -1.5 : 0, target: st.open ? -1.5 : 0, idx: st.idx || 0, label: l.kind === 'exit' ? 'Главная дверь · выход' : l.kind === 'floor4' ? 'Дверь на 4 этаж' : 'Дверь ' + (st.idx || '') };
-      panel.metadata = { door }; knob.metadata = { door };
-      this.doors.set(door.id, door);
-      this.walls.push(g.horiz ? { x0: g.x - .65 * S, x1: g.x + .65 * S, z: g.z, f: g.f, door } : { x: g.x, z0: g.z - .65 * S, z1: g.z + .65 * S, f: g.f, door });
-    }
-    // контейнеры
-    for (const c of this.scen.containers) { const r = this.R[c.room]; if (!r) continue; const y = (r.f - 1) * FLOORH; this._container(c, r, c.x * S, y, c.z * S, M, X); }
-    // стартовые монеты на полу
-    for (let i = 0; i < 10; i++) { const r = pick(Object.values(this.R)); this._coin(r.x + rnd(1, r.w - 1), (r.f - 1) * FLOORH + .6, r.z + rnd(1, r.d - 1), r.f, X); }
-  },
-  _spots(r) { const s = []; if (r.type === 'room' || r.type === 'lux') { s.push({ x: r.x + r.w - 1.8, z: r.z + 1.6, ry: 0 }, { x: r.x + r.w - 1.8, z: r.z + r.d - 1.8, ry: Math.PI }, { x: r.x + 1.6, z: r.z + 1.4, ry: Math.PI / 2 }, { x: r.x + 1.6, z: r.z + r.d - 1.4, ry: -Math.PI / 2 }, { x: r.x + r.w / 2, z: r.z + r.d / 2, ry: 0 }, { x: r.x + r.w / 2 + 1.6, z: r.z + r.d / 2, ry: 0 }); } else if (r.type === 'hall') { for (let i = 0; i < 6; i++) s.push({ x: r.x + 1.5 + (i % 3) * (r.w / 3.2), z: r.z + 2.5 + Math.floor(i / 3) * (r.d - 5), ry: 0 }); } else if (r.type === 'toilet') s.push({ x: r.x + r.w / 2, z: r.z + 1.2, ry: 0 }, { x: r.x + r.w / 2, z: r.z + r.d - 1.2, ry: Math.PI }); else s.push({ x: r.x + r.w / 2, z: r.z + r.d / 2, ry: 0 }, { x: r.x + 1.4, z: r.z + 1.4, ry: 0 }); return s; },
-  _furn(fn, r, x, y, z, ry, M, X) {
-    const g = new B.TransformNode('f' + fn + Math.random(), this.scene); g.position.set(x, y, z); g.rotation.y = ry;
-    const bx = (n, w, h, d, m, px, py, pz, coll = true) => { const b = B.MeshBuilder.CreateBox(n, { width: w, height: h, depth: d }, this.scene); b.material = m; b.position.set(px, py, pz); b.parent = g; b.checkCollisions = coll; b.receiveShadows = true; return b; };
-    const k = 1.25 * S / 1.5; // мебель чуть крупнее
-    if (fn === 'bed' || fn === 'bed2') { const w = (fn === 'bed2' ? 2.4 : 2.1) * k, d = (fn === 'bed2' ? 1.7 : 1.3) * k; bx('bf', w, .4, d, M.doorwood, 0, .2, 0); bx('bm', w - .1, .25, d - .1, X.sheet, 0, .52, 0); bx('bb', w * .6, .12, d - .06, X.cloth, -w * .12, .66, 0); bx('bp', .5, .16, d - .5, X.sheet, w * .36, .7, 0); bx('bh', .14, 1.1, d, M.wood, w / 2 - .07, .6, 0); }
-    else if (fn === 'wardrobe' || fn === 'chest' || fn === 'drawer' || fn === 'box') { const isW = fn === 'wardrobe'; const h = isW ? 2.6 : fn === 'drawer' ? 1.0 : .7; const b = bx('cb', isW ? 1.3 : .95, h, isW ? .7 : .6, M.wood, 0, h / 2, 0); const lid = bx('cl', isW ? .6 : 1.0, isW ? 2.4 : .18, .07, M.doorwood, isW ? -.32 : 0, isW ? 1.3 : h + .09, isW ? .38 : 0); lid.setPivotPoint(new B.Vector3(isW ? .3 : 0, isW ? 0 : -.09, isW ? 0 : -.3)); bx('ch', .06, .2, .06, X.gold, -.1, isW ? 1.3 : h - .1, .36, false); b.isPickable = false; }
-    else if (fn === 'table') { bx('tt', 1.5, .1, 1.0, M.wood, 0, .95, 0); for (const [lx, lz] of [[-.6, -.4], [-.6, .4], [.6, -.4], [.6, .4]]) bx('tl', .1, .95, .1, M.doorwood, lx, .48, lz); }
-    else if (fn === 'chair') { bx('cs', .55, .07, .55, M.wood, 0, .55, 0); bx('cu', .5, .1, .5, X.cloth, 0, .62, 0, false); bx('cb', .55, .8, .07, M.wood, 0, 1.0, -.26, false); for (const [lx, lz] of [[-.22, -.22], [-.22, .22], [.22, -.22], [.22, .22]]) bx('cl', .07, .55, .07, M.doorwood, lx, .28, lz, false); }
-    else if (fn === 'lamp') { bx('lb', .4, .08, .4, M.metal, 0, .04, 0, false); bx('lp', .08, 1.9, .08, M.metal, 0, 1.0, 0, false); const sh = bx('ls', .5, .5, .5, X.lamp, 0, 2.1, 0, false); const li = new B.PointLight('fl' + Math.random(), new B.Vector3(x, y + 2.0, z), this.scene); li.diffuse = new B.Color3(1, .78, .5); li.intensity = .9; li.range = 9; (this._candles = this._candles || []).push({ fl: sh, pl: li, ph: Math.random() * 9 }); }
-    else if (fn === 'gramophone' || fn === 'radio') { const b = bx('gb', fn === 'gramophone' ? .9 : .7, fn === 'gramophone' ? .45 : .5, fn === 'gramophone' ? .7 : .35, M.doorwood, 0, .25, 0); if (fn === 'gramophone') { const h = B.MeshBuilder.CreateCylinder('gh', { height: 1.1, diameterTop: 1.2, diameterBottom: .2, tessellation: 18 }, this.scene); h.material = M.metal; h.position.set(0, 1.2, .1); h.rotation.x = -.5; h.parent = g; } b.isPickable = true; b.metadata = { snd: fn, x, z }; }
-    else if (fn === 'counter') { bx('cb', 2.8, 1.2, .7, M.doorwood, 0, .6, 0); bx('ct', 3.0, .1, .9, M.wood, 0, 1.25, 0); }
-    else if (fn === 'sink') { bx('sc', .8, .9, .6, M.wood, 0, .45, 0); bx('sb', .8, .22, .6, X.glass, 0, .95, 0, false); bx('st', .06, .3, .06, M.metal, 0, 1.2, -.18, false); }
-    else if (fn === 'toilet') { bx('tb', .5, .45, .7, X.sheet, 0, .22, .1); bx('tt', .5, .6, .3, X.sheet, 0, .5, -.35); }
-    else if (fn === 'bookshelf') { bx('sb', 1.7, 2.4, .45, M.doorwood, 0, 1.2, 0); for (let yy = .5; yy < 2.2; yy += .55) { bx('sh', 1.6, .05, .42, M.wood, 0, yy, 0, false); for (let bxx = -.65; bxx < .65; bxx += .16) bx('bk', .12, rnd(.3, .48), .34, Math.random() < .5 ? X.book : X.cloth, bxx, yy + .25, 0, false); } }
-    else if (fn === 'painting') { bx('pf', 1.2, .95, .08, M.doorwood, 0, 2.1, 0, false); bx('pc', 1.0, .78, .03, X.dark, 0, 2.1, .05, false); }
-    else if (fn === 'mirror') { bx('mf', 1.0, 1.5, .08, M.doorwood, 0, 1.8, 0, false); bx('mg', .85, 1.35, .03, X.mirror, 0, 1.8, .05, false); }
-    else if (fn === 'rug') bx('rg', 2.6, .04, 1.8, X.cloth, 0, .03, 0, false);
-    else if (fn === 'plant') { bx('pt', .4, .5, .4, M.doorwood, 0, .25, 0, false); const l = B.MeshBuilder.CreateSphere('pl', { diameter: .7, segments: 8 }, this.scene); l.material = X.plant; l.position.set(0, .9, 0); l.parent = g; }
-    else if (fn === 'vase') { const v = B.MeshBuilder.CreateCylinder('vz', { diameterTop: .3, diameterBottom: .5, height: .8, tessellation: 12 }, this.scene); v.material = X.cloth; v.position.set(0, .4, 0); v.parent = g; }
-  },
-  _container(c, r, x, y, z, M, X) {
-    const g = new B.TransformNode('ct' + Math.random(), this.scene); g.position.set(x, y, z); g.rotation.y = rnd(0, 3);
-    const isW = c.type === 'wardrobe'; const h = isW ? 2.6 : c.type === 'drawer' ? 1.0 : c.type === 'vase' ? .8 : .7;
-    const body = isW || c.type === 'drawer' || c.type === 'box' || c.type === 'chest' ? this._box('cb', isW ? 1.3 : .95, h, isW ? .7 : .6, M.wood, 0, h / 2, 0, M.wood, true, g) : B.MeshBuilder.CreateCylinder('cv', { diameterTop: .35, diameterBottom: .55, height: .8, tessellation: 12 }, this.scene);
-    if (c.type === 'vase') { body.material = X.cloth; body.position.y = .4; body.parent = g; body.checkCollisions = true; }
-    const lid = isW ? this._box('cl', .6, 2.4, .07, M.doorwood, -.32, 1.3, .38, M.doorwood, false, g) : this._box('cl', 1.0, .18, .07, M.wood, 0, h + .09, 0, M.wood, false, g);
-    lid.setPivotPoint(new B.Vector3(isW ? .3 : 0, isW ? 0 : -.09, isW ? 0 : -.3));
-    body.isPickable = true; body.metadata = { container: c, lid };
-    c.node = g; c.lid = lid; c.mesh = body; c.x = x; c.z = z; c.f = r.f; c.openAngle = 0;
-    this.containers.push(c);
-  },
-  _movable(r, y, X) {
-    const kind = pick(['chair', 'bottle', 'book', 'crate']);
-    const x = r.x + rnd(1.2, r.w - 1.2), z = r.z + rnd(1.2, r.d - 1.2);
-    let mesh;
-    if (kind === 'chair') { mesh = this._box('mv', .55, .95, .55, this.mats.wood, x, y + .48, z, this.mats.wood, true); }
-    else if (kind === 'bottle') { mesh = B.MeshBuilder.CreateCylinder('mv', { diameter: .14, height: .4, tessellation: 8 }, this.scene); mesh.material = X.glass; mesh.position.set(x, y + .2, z); }
-    else if (kind === 'book') { mesh = this._box('mv', .3, .08, .22, X.book, x, y + .04, z, X.book, false); }
-    else { mesh = this._box('mv', .6, .5, .5, this.mats.woodD || this.mats.doorwood, x, y + .25, z, this.mats.doorwood, true); }
-    mesh.checkCollisions = false;
-    this.movables.push({ kind, mesh, x, z, y: mesh.position.y, vx: 0, vz: 0, mass: kind === 'chair' ? 9 : kind === 'crate' ? 6 : kind === 'bottle' ? 1.5 : 1, fallen: false, f: r.f, size: kind === 'chair' ? .5 : .3 });
-  },
-  _coin(x, y, z, f, X) {
-    const m = B.MeshBuilder.CreateCylinder('pk', { diameter: .26, height: .05, tessellation: 12 }, this.scene);
-    m.material = X.gold; m.position.set(x, y, z); m.rotation.x = Math.PI / 2; m.isPickable = true;
-    const pk = { type: 'coins', amount: 1, x, z, f, y, vy: 0, bounces: 0, rest: false, spin: 0, mesh: m, got: false };
-    m.metadata = { pickup: pk }; this.pickups.push(pk); return pk;
-  },
-  _buildLights() {
-    this._glow = new B.GlowLayer('glow', this.scene, { mainTextureFixedSize: 512, blurKernelSize: 40 }); this._glow.intensity = .8;
-    const sg = new B.ShadowGenerator(this.payload.quality === 'low' ? 512 : 1024, this.flash); sg.useBlurExponentialShadowMap = true; sg.blurKernel = 16; sg.darkness = .3; this._shadow = sg;
-    const dt = new B.DynamicTexture('dust', { width: 32, height: 32 }, this.scene, false); const dc = dt.getContext(); const rg = dc.createRadialGradient(16, 16, 0, 16, 16, 16); rg.addColorStop(0, 'rgba(255,255,255,1)'); rg.addColorStop(1, 'rgba(255,255,255,0)'); dc.fillStyle = rg; dc.fillRect(0, 0, 32, 32); dt.update(); dt.hasAlpha = true;
-    const ps = new B.ParticleSystem('dust', 500, this.scene); ps.particleTexture = dt; ps.emitter = new B.Vector3(0, 1.6, 0); ps.minEmitBox = new B.Vector3(-16, -1.6, -16); ps.maxEmitBox = new B.Vector3(16, 2, 16); ps.color1 = new B.Color4(1, .86, .6, .25); ps.color2 = new B.Color4(.6, .7, 1, .16); ps.colorDead = new B.Color4(0, 0, 0, 0); ps.minSize = .012; ps.maxSize = .05; ps.minLifeTime = 6; ps.maxLifeTime = 13; ps.emitRate = this.payload.quality === 'low' ? 30 : 80; ps.blendMode = B.ParticleSystem.BLENDMODE_ADD; ps.start(); this._dust = ps;
-    try {
-      const pipe = new B.DefaultRenderingPipeline('pp', true, this.scene, [this.cam]);
-      pipe.fxaaEnabled = true; pipe.samples = this.payload.quality === 'high' ? 4 : 1;
-      pipe.bloomEnabled = true; pipe.bloomThreshold = .6; pipe.bloomWeight = .5; pipe.bloomKernel = 48;
-      pipe.grainEnabled = true; if (pipe.grain) { pipe.grain.intensity = 6; pipe.grain.animated = true; }
-      pipe.chromaticAberrationEnabled = this.payload.quality === 'high';
-      pipe.imageProcessing.contrast = 1.35; pipe.imageProcessing.exposure = 1.08; pipe.imageProcessing.toneMappingEnabled = true;
-      pipe.imageProcessing.vignetteEnabled = true; pipe.imageProcessing.vignetteWeight = 3.4;
-      this._pipe = pipe;
-    } catch (e) {}
-  },
-  _spawnVoland() {
-    const g = new B.TransformNode('voland', this.scene);
-    const body = B.MeshBuilder.CreateCylinder('vb', { diameterTop: .8, diameterBottom: 1.4, height: 2.8, tessellation: 14 }, this.scene); body.material = this.extra.vol; body.position.y = 1.4; body.parent = g;
-    const head = B.MeshBuilder.CreateSphere('vh', { diameter: .7, segments: 12 }, this.scene); head.material = this.extra.vol; head.position.y = 3.1; head.parent = g;
-    const hat = B.MeshBuilder.CreateCylinder('vht', { diameter: .8, height: .7, tessellation: 12 }, this.scene); hat.material = this.extra.vol; hat.position.y = 3.7; hat.parent = g;
-    const brim = B.MeshBuilder.CreateCylinder('vbr', { diameter: 1.3, height: .08, tessellation: 14 }, this.scene); brim.material = this.extra.vol; brim.position.y = 3.4; brim.parent = g;
-    [-1, 1].forEach(s => { const e = B.MeshBuilder.CreateSphere('ve' + s, { diameter: .13 }, this.scene); e.material = this.extra.volEye; e.position.set(s * .17, 3.15, .3); e.parent = g; });
-    g.setEnabled(false);
-    this.voland = { mesh: g, x: 0, z: 0, f: 3, spawned: false, mode: 'roam', state: 'patrol', target: null, lastSeen: null, memT: 0, blindT: 0, hp: C.BOSS_HP, phase: 0, fireT: 3, scareT: rnd(20, 40), dropT: rnd(8, 18), doorT: 0, checkT: 0, throwT: 5 };
+    this.buildRoom(this.porch, W);
+    this.buildExit(W); this.buildPainting(W); this.buildExterior(W); this.buildDust(); this.buildPipeline();
+    this.glow = new B.GlowLayer('glow', sc, { blurKernelSize: 32 }); this.glow.intensity = .7;
+    progress?.('Свет и тени', .95);
+    this.setupShadows();
+    return this;
   },
 
-  // ---------- HUD ----------
-  _buildHUD() {
-    const A = window.GameAssets || {};
-    this.ui.insertAdjacentHTML('beforeend', `
-<div class="g1-hud" id="g1-hud">
-  <div class="g1-dmg" id="g1-dmg"></div><div class="g1-vig"></div>
-  <div class="g1-room" id="g1-room"></div>
-  <button class="g1-icon g1-pausebtn" id="g1-pause" type="button">❚❚</button>
-  <button class="g1-icon g1-mute" id="g1-mute" type="button" aria-pressed="true">♪</button>
-  <div class="g1-health"><img class="g1-health__bg" src="${esc(A.health_bg || './Текстуры/Здоровье/Здоровье фон.png')}" alt="" onerror="this.style.display='none'"><div class="g1-health__fgwrap" id="g1-hwrap"><img class="g1-health__fg" src="${esc(A.health || './Текстуры/Здоровье/Здоровье.png')}" alt="" onerror="this.parentNode.classList.add('noimg')"></div><span class="g1-health__num" id="g1-hnum">100</span></div>
-  <div class="g1-gb" id="g1-gb"><img class="g1-gb__img" src="${esc(A.gameboy || './Текстуры/gameboy/gameboy.png')}" alt="" onerror="this.style.display='none'"><canvas class="g1-gb__screen" id="g1-gbscreen"></canvas></div>
-  <div class="g1-cross" id="g1-cross"><span class="g1-cross__ring"></span><span class="g1-cross__dot"></span><span class="g1-cross__lbl" id="g1-crosslbl"></span></div>
-  <div class="g1-touch" id="g1-touch">
-    <div class="g1-look" id="g1-look"></div>
-    <div class="g1-joy" id="g1-joy"><i class="g1-joy__base"></i><i class="g1-joy__knob" id="g1-knob"></i></div>
-    <button class="g1-btn g1-btn--act" id="b-act" type="button"><span>✋</span></button>
-    <button class="g1-btn g1-btn--dlg" id="b-dlg" type="button"><span>💬</span></button>
-    <button class="g1-btn g1-btn--flash" id="b-fl" type="button"><span>🔦</span></button>
-    <button class="g1-btn g1-btn--crouch" id="b-cr" type="button"><span>🧎</span></button>
-    <button class="g1-btn g1-btn--run" id="b-run" type="button"><span>🏃</span></button>
-    <button class="g1-btn g1-btn--burst" id="b-burst" type="button"><span>⚡</span><i class="g1-cd"></i></button>
-  </div>
-  <div class="g1-charge" id="g1-charge"><i></i></div>
-  <div class="g1-dlgbox" id="g1-dlgbox"><div class="who">Воланд</div><div class="txt" id="g1-dlgtxt"></div></div>
-  <div class="g1-toast" id="g1-toast"></div>
-  <div class="g1-stream" id="g1-stream"><img src="${esc(A.voland_portrait || './Текстуры/Воланд/Воланд.png')}" alt=""></div>
-  <div class="g1-lose" id="g1-lose"></div><div class="g1-fade" id="g1-fade"></div><div class="g1-white" id="g1-white"></div>
-  <div class="g1-res" id="g1-res"><h2></h2><div class="rs"></div><div class="rs"></div><div class="rs"></div><div class="rs"></div><div class="rs"></div><div class="g1-mbtns"><button class="g1-mb primary" id="g1-again">Ещё раз</button><button class="g1-mb ghost" id="g1-tomenu">В меню</button></div></div>
-</div>
-<div class="g1-modal" id="g1-modal"><div class="g1-modal__card" id="g1-mcard"></div></div>`);
-    this.hud = { root: $('g1-hud'), dmg: $('g1-dmg'), room: $('g1-room'), hwrap: $('g1-hwrap'), hnum: $('g1-hnum'), cross: $('g1-cross'), crossLbl: $('g1-crosslbl'), gbScreen: $('g1-gbscreen'), joy: $('g1-joy'), knob: $('g1-knob'), look: $('g1-look'), bAct: $('b-act'), bDlg: $('b-dlg'), bFlash: $('b-fl'), bCrouch: $('b-cr'), bRun: $('b-run'), bBurst: $('b-burst'), charge: $('g1-charge'), dlg: $('g1-dlgbox'), dlgTxt: $('g1-dlgtxt'), toast: $('g1-toast'), stream: $('g1-stream'), lose: $('g1-lose'), fade: $('g1-fade'), white: $('g1-white'), res: $('g1-res'), modal: $('g1-modal'), mcard: $('g1-mcard'), mute: $('g1-mute'), pause: $('g1-pause') };
-    this.mobile = matchMedia('(pointer: coarse)').matches || ('ontouchstart' in window && innerWidth < 1100);
-    this.hud.root.classList.toggle('is-mobile', this.mobile);
-    this._layout(); this._bindInput();
-    this.hud.pause.onclick = () => this._togglePause();
-    this.hud.mute.onclick = () => { Audio3.muted = !Audio3.muted; if (Audio3.master) Audio3.master.gain.setTargetAtTime(Audio3.muted ? 0 : 1, Audio3.ctx.currentTime, .05); this.hud.mute.classList.toggle('off', Audio3.muted); this.hud.mute.textContent = Audio3.muted ? '✕' : '♪'; };
-    this.hud.res.querySelector('#g1-again').onclick = () => location.reload();
-    this.hud.res.querySelector('#g1-tomenu').onclick = () => this._exit();
-    const gb = this.hud.gbScreen; gb.style.left = (GB_SCREEN.x * 100) + '%'; gb.style.top = (GB_SCREEN.y * 100) + '%'; gb.style.width = (GB_SCREEN.w * 100) + '%'; gb.style.height = (GB_SCREEN.h * 100) + '%';
+  buildRoom(r, W) {
+    const sc = RT.scene, rc = this.rect(r), y = this.fy(r.f);
+    const rt = { def: r, ...rc, cx: (rc.x0 + rc.x1) / 2, cz: (rc.z0 + rc.z1) / 2 };
+    this.rooms.push(rt);
+    const w = rc.x1 - rc.x0, d = rc.z1 - rc.z0;
+    const floorMat = r.type === 'lux' ? W.carpet : r.type === 'toilet' ? W.tile : (r.type === 'stone' || r.type === 'balcony') ? W.stone : r.type === 'corridor' ? W.carpet : r.type === 'dining' || r.type === 'hall' ? W.wood : r.type === 'attic' ? W.stone : W.wood;
+    const fl = this.box('fl_' + r.id, w, .3, d, floorMat, rt.cx, y - .15, rt.cz); fl.receiveShadows = true; fl.metadata = { floor: true };
+    if (!r.outdoor) { const ce = this.box('ce_' + r.id, w, .3, d, W.plaster, rt.cx, y + H + .15, rt.cz); ce.metadata = { ceil: true }; }
+    const wallMat = r.type === 'lux' ? W.wallLux : r.type === 'toilet' ? W.tile : W.wall;
+    if (!r.noWalls) this.buildWalls(r, rt, wallMat, W);
+    if (r.door) this.buildDoor(r, rt, W);
+    this.buildWindows(r, rt, W);
+    if (r.type === 'stairs') this.buildStairs(r, rt, W);
+    this.furnish(r, rt, W);
   },
-  _layout() { const w = innerWidth, h = innerHeight, a = w / Math.max(1, h); const vmin = Math.min(w, h); const r = this.hud.root.style; r.setProperty('--ix', Math.round(clamp(h * .034, 10, 46)) + 'px'); r.setProperty('--iy', Math.round(clamp(h * .03, 10, 40)) + 'px'); r.setProperty('--gbw', Math.round(clamp(vmin * (a > 2 ? .40 : a > 1.5 ? .44 : .52), 150, 400)) + 'px'); r.setProperty('--gbout', Math.round(clamp(vmin * (a > 2 ? .40 : a > 1.5 ? .44 : .52), 150, 400) * (a > 2 ? .30 : a > 1.5 ? .24 : .18)) + 'px'); r.setProperty('--gbouty', Math.round(clamp(vmin * (a > 2 ? .40 : a > 1.5 ? .44 : .52), 150, 400) * .22) + 'px'); r.setProperty('--btn', Math.round(clamp(vmin * .115, 52, 92)) + 'px'); r.setProperty('--joy', Math.round(clamp(vmin * .24, 100, 176)) + 'px'); r.setProperty('--hbw', Math.round(clamp(vmin * .2, 84, 150)) + 'px'); const gb = this.hud.gbScreen; gb.width = 140; gb.height = 88; },
-  _bindInput() {
-    if (this._bound) return; this._bound = true;
-    const H = this.hud, cv = this.canvas;
-    const kd = e => { const k = e.key.toLowerCase(); this.keys[k] = true;
-      if (k === 'escape') { e.preventDefault(); this._togglePause(); return; }
-      if (this.mode !== 'play' && this.mode !== 'dialogue') return;
-      if (k === 'f') this._toggleFlash();
-      if (k === 'c') this._setCrouch(!this.flags.crouch);
-      if (k === 'shift') this.player.health.running = true;
-      if (k === 'e' || k === ' ') { e.preventDefault(); this.mode === 'dialogue' ? this._advanceDialogue() : this._action(); }
+
+  gapsFor(r, side) {
+    const gaps = [], opp = { n: 's', s: 'n', w: 'e', e: 'w' }[side];
+    const rc = this.rect(r);
+    const edgeLen = (side === 'n' || side === 's') ? rc.x1 - rc.x0 : rc.z1 - rc.z0;
+    if (r.door && r.door.side === side) { const c = r.door.at * edgeLen; gaps.push([c - DW / 2, c + DW / 2, 'door']); }
+    if (r.arch && r.arch.includes(side)) { const c = .5 * edgeLen; gaps.push([c - AW / 2, c + AW / 2, 'arch']); }
+    if (r.exit && side === 's') { const c = .5 * edgeLen; gaps.push([c - EXITW / 2, c + EXITW / 2, 'exit']); }
+    for (const o of MAP.allRooms().concat([this.porch])) {
+      if (o.id === r.id || o.f !== r.f) continue;
+      const oc = this.rect(o); let a = -1, b = -1;
+      if (side === 'n' && Math.abs(oc.z1 - rc.z0) < .01) { a = Math.max(rc.x0, oc.x0) - rc.x0; b = Math.min(rc.x1, oc.x1) - rc.x0; }
+      if (side === 's' && Math.abs(oc.z0 - rc.z1) < .01) { a = Math.max(rc.x0, oc.x0) - rc.x0; b = Math.min(rc.x1, oc.x1) - rc.x0; }
+      if (side === 'w' && Math.abs(oc.x1 - rc.x0) < .01) { a = Math.max(rc.z0, oc.z0) - rc.z0; b = Math.min(rc.z1, oc.z1) - rc.z0; }
+      if (side === 'e' && Math.abs(oc.x0 - rc.x1) < .01) { a = Math.max(rc.z0, oc.z0) - rc.z0; b = Math.min(rc.z1, oc.z1) - rc.z0; }
+      if (b <= a) continue;
+      if (o.door && o.door.side === opp) { const ocLen = (opp === 'n' || opp === 's') ? oc.x1 - oc.x0 : oc.z1 - oc.z0; const c = (opp === 'n' || opp === 's') ? (o.door.at * (o.w * S)) : (o.door.at * (o.d * S)); const gc = ((opp === 'n' || opp === 's') ? oc.x0 : oc.z0) + c - ((side === 'n' || side === 's') ? rc.x0 : rc.z0); gaps.push([gc - DW / 2, gc + DW / 2, 'door']); }
+      if (o.arch && o.arch.includes(opp)) { const gc = ((opp === 'n' || opp === 's') ? (oc.x0 + oc.x1) / 2 : (oc.z0 + oc.z1) / 2) - ((side === 'n' || side === 's') ? rc.x0 : rc.z0); gaps.push([gc - AW / 2, gc + AW / 2, 'arch']); }
+      const bothOpen = r.always && o.always && !r.door && !o.door && r.type !== 'toilet' && o.type !== 'toilet' && !r.exit && !o.exit;
+      if (bothOpen) gaps.push([a, b, 'open']);
+    }
+    return gaps;
+  },
+
+  buildWalls(r, rt, mat, W) {
+    const y = this.fy(r.f), sides = ['n', 's', 'w', 'e'];
+    for (const side of sides) {
+      const horiz = side === 'n' || side === 's';
+      const len = horiz ? rt.x1 - rt.x0 : rt.z1 - rt.z0;
+      const gaps = this.gapsFor(r, side).sort((a, b) => a[0] - b[0]);
+      let cur = 0; const segs = [];
+      for (const [a, b] of gaps) { if (a > cur) segs.push([cur, Math.min(a, len)]); cur = Math.max(cur, b); }
+      if (cur < len) segs.push([cur, len]);
+      for (const [a, b] of segs) {
+        if (b - a < .05) continue;
+        const mid = (a + b) / 2, sl = b - a;
+        let x, z, w, d;
+        if (side === 'n') { x = rt.x0 + mid; z = rt.z0; w = sl; d = .3; }
+        if (side === 's') { x = rt.x0 + mid; z = rt.z1; w = sl; d = .3; }
+        if (side === 'w') { x = rt.x0; z = rt.z0 + mid; w = .3; d = sl; }
+        if (side === 'e') { x = rt.x1; z = rt.z0 + mid; w = .3; d = sl; }
+        const m = this.box('w_' + r.id + side + a, w, H, d, mat, x, y + H / 2, z);
+        m.receiveShadows = true; m.metadata = { wall: true };
+        RT.nav.segs.push({ x1: x - w / 2, z1: z - d / 2, x2: x + w / 2, z2: z + d / 2, f: r.f, kind: 'wall', cx: x, cz: z, horiz: w > d, len: sl });
+      }
+    }
+  },
+
+  buildDoor(r, rt, W) {
+    const side = r.door.side, y = this.fy(r.f), horiz = side === 'n' || side === 's';
+    const len = horiz ? rt.x1 - rt.x0 : rt.z1 - rt.z0, c = r.door.at * len;
+    let hx, hz, rot;
+    if (side === 'n') { hx = rt.x0 + c - DW / 2; hz = rt.z0; rot = 0; }
+    if (side === 's') { hx = rt.x0 + c - DW / 2; hz = rt.z1; rot = 0; }
+    if (side === 'w') { hx = rt.x0; hz = rt.z0 + c - DW / 2; rot = Math.PI / 2; }
+    if (side === 'e') { hx = rt.x1; hz = rt.z0 + c - DW / 2; rot = Math.PI / 2; }
+    const pivot = new B.TransformNode('dp_' + r.id, RT.scene); pivot.position.set(hx, y, hz); pivot.rotation.y = rot;
+    const leaf = this.box('d_' + r.id, DW, H * .82, .14, W.door, DW / 2, H * .41, 0, pivot);
+    const knob = this.sph('dk_' + r.id, .16, W.metal, DW - .25, H * .4, .12, pivot);
+    leaf.metadata = { interact: 'door', id: r.id }; knob.metadata = { interact: 'door', id: r.id };
+    const frame = this.box('df_' + r.id, DW + .4, .3, .5, W.wood, hx + (horiz ? DW / 2 : 0), y + H * .82 + .15, hz + (horiz ? 0 : DW / 2));
+    const role = RT.scen.roles[r.id] || 'hard';
+    const state = role === 'open' ? 'open' : role === 'key' ? 'locked' : 'hard';
+    const door = { id: r.id, roomId: r.id, f: r.f, pivot, leaf, state, role, angle: state === 'open' ? 1.9 : 0, target: state === 'open' ? 1.9 : 0, hx, hz, horiz, cx: hx + (horiz ? DW / 2 : 0), cz: hz + (horiz ? 0 : DW / 2), sign: side === 's' || side === 'e' ? -1 : 1 };
+    pivot.rotation.y = rot + door.angle * door.sign;
+    this.doors.set(r.id, door);
+    if (state === 'open') leaf.metadata.interact = 'door';
+  },
+
+  buildWindows(r, rt, W) {
+    if (!r.win) return; const y = this.fy(r.f);
+    for (const side of r.win) {
+      const horiz = side === 'n' || side === 's';
+      const len = horiz ? rt.x1 - rt.x0 : rt.z1 - rt.z0;
+      const n = Math.max(1, Math.floor(len / 7));
+      for (let i = 0; i < n; i++) {
+        const c = (i + .5) / n * len;
+        let x, z, w, d;
+        if (side === 'n') { x = rt.x0 + c; z = rt.z0 + .16; w = 2.2; d = .06; }
+        if (side === 's') { x = rt.x0 + c; z = rt.z1 - .16; w = 2.2; d = .06; }
+        if (side === 'w') { x = rt.x0 + .16; z = rt.z0 + c; w = .06; d = 2.2; }
+        if (side === 'e') { x = rt.x1 - .16; z = rt.z0 + c; w = .06; d = 2.2; }
+        const pane = this.box('win_' + r.id + i, w, 2.4, d, W.night.clone('wm_' + r.id + i), x, y + 2.6, z);
+        const fr = this.box('wf_' + r.id + i, w + .3, 2.7, d + .1, W.wood, x, y + 2.6, z); fr.position.y = y + 2.6;
+        pane.metadata = { window: true };
+        this.windows.push({ f: r.f, x, z, mat: pane.material, room: r.id });
+      }
+    }
+  },
+
+  buildStairs(r, rt, W) {
+    const y = this.fy(r.f), n = 8;
+    for (let i = 0; i < n; i++) {
+      const st = this.box('st_' + r.id + i, (rt.x1 - rt.x0) * .8, .3, (rt.z1 - rt.z0) / n, W.wood, rt.cx, y + .15 + i * .28, rt.z0 + (i + .5) * (rt.z1 - rt.z0) / n);
+      st.metadata = { wall: false };
+    }
+    if (r.up) this.stairs.push({ f: r.f, x: rt.cx, z: rt.cz, r: 1.7 * S, to: r.up, gate: r.upGate, label: r.upGate ? 'Чердак (нужен ключ)' : 'Вверх' });
+    if (r.down) this.stairs.push({ f: r.f, x: rt.cx, z: rt.cz + 1.2, r: 1.4 * S, to: r.down, label: 'Вниз' });
+    if (r.downPads) for (const p of r.downPads) this.stairs.push({ f: r.f, x: p.x * S, z: p.z * S, r: 1.3 * S, to: p.to, label: 'Вниз' });
+  },
+
+  furnish(r, rt, W) {
+    const rng = mulberry32(RT.seed + r.id.length * 31 + r.f * 7), y = this.fy(r.f);
+    const slots = [];
+    const margin = 1.2;
+    for (let i = 0; i < 4; i++) {
+      const t = (i + .5) / 4;
+      slots.push({ x: rt.x0 + t * (rt.x1 - rt.x0), z: rt.z0 + margin, rot: 0 });
+      slots.push({ x: rt.x0 + t * (rt.x1 - rt.x0), z: rt.z1 - margin, rot: Math.PI });
+      slots.push({ x: rt.x0 + margin, z: rt.z0 + t * (rt.z1 - rt.z0), rot: Math.PI / 2 });
+      slots.push({ x: rt.x1 - margin, z: rt.z0 + t * (rt.z1 - rt.z0), rot: -Math.PI / 2 });
+    }
+    const shuffled = sshuffle(rng, slots);
+    let si = 0;
+    const contDefs = MAP.containersFor(r);
+    const contIdx = {};
+    for (const kind of (r.furn || [])) {
+      const slot = shuffled[si++ % shuffled.length];
+      const x = clamp(slot.x + srndI(rng, -1, 1) * .3, rt.x0 + .8, rt.x1 - .8);
+      const z = clamp(slot.z + srndI(rng, -1, 1) * .3, rt.z0 + .8, rt.z1 - .8);
+      this.spawnFurniture(kind, r, x, y, z, slot.rot, W, contDefs, contIdx, rng);
+    }
+  },
+
+  spawnFurniture(kind, r, x, y, z, rot, W, contDefs, contIdx, rng) {
+    const g = new B.TransformNode('f_' + kind + x.toFixed(1), RT.scene); g.position.set(x, y, z); g.rotation.y = rot;
+    const reg = (mesh, interact, cid) => { mesh.metadata = { interact, cid }; };
+    const addMov = (mesh, mass, size, throwable) => { const mv = { id: 'mv' + this.movables.length, kind, x, z, f: r.f, y, vx: 0, vz: 0, vy: 0, mass, size, mesh: g, fallen: false, held: false, throwable: !!throwable, flying: false }; g.metadata = { interact: 'movable', mvid: mv.id }; this.movables.push(mv); return mv; };
+    const cont = (mesh, lid) => {
+      const idx = contIdx[kind] = (contIdx[kind] || 0);
+      const def = contDefs.find(c => c.kind === kind && c.cid.endsWith(':' + idx));
+      contIdx[kind]++;
+      if (!def) return;
+      const c = { ...def, x, z, y, mesh: g, lid, opened: false, spawned: false, roll: RT.scen.loot[def.cid] || { kind: 'none' } };
+      reg(mesh, 'container', def.cid); if (lid) lid.metadata = { interact: 'container', cid: def.cid };
+      this.containers.push(c);
     };
-    const ku = e => { const k = e.key.toLowerCase(); this.keys[k] = false; if (k === 'shift') this.player.health.running = false; };
-    addEventListener('keydown', kd); addEventListener('keyup', ku); this._listeners.push(['keydown', kd], ['keyup', ku]);
-    let drag = false, lx = 0, ly = 0;
-    const mm = e => { if (this.mobile || this.mode !== 'play') return; if (document.pointerLockElement === cv) { this.look.yaw += e.movementX * .0022; this.look.pitch = clamp(this.look.pitch + e.movementY * .002, -1.4, 1.4); } else if (drag) { this.look.yaw += (e.clientX - lx) * .004; this.look.pitch = clamp(this.look.pitch + (e.clientY - ly) * .004, -1.4, 1.4); lx = e.clientX; ly = e.clientY; } };
-    const md = e => { if (this.mobile || this.mode !== 'play') return; Audio3.resume(); if (document.pointerLockElement !== cv) { try { cv.requestPointerLock(); } catch (x) {} return; } if (e.button === 0) this._action(); if (e.button === 2) this._burstStart(); };
-    const mu = e => { if (e.button === 2) this._burstRelease(); drag = false; };
-    addEventListener('mousemove', mm); cv.addEventListener('mousedown', md); addEventListener('mouseup', mu);
-    this._listeners.push(['mousemove', mm], ['mouseup', mu]); cv.addEventListener('contextmenu', e => e.preventDefault());
-    const joy = H.joy, knob = H.knob, jv = this.touch.joyVec; let jid = null;
-    const js = e => { if (jid !== null) return; jid = e.pointerId; try { joy.setPointerCapture(e.pointerId); } catch (x) {} joy.classList.add('on'); jm(e); e.preventDefault(); };
-    const jm = e => { if (e.pointerId !== jid) return; const r = joy.getBoundingClientRect(); let dx = (e.clientX - r.left - r.width / 2) / (r.width / 2), dy = (e.clientY - r.top - r.height / 2) / (r.height / 2); const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; } jv.x = dx; jv.y = dy; knob.style.transform = `translate(calc(-50% + ${dx * r.width * .28}px),calc(-50% + ${dy * r.height * .28}px))`; };
-    const je = e => { if (e.pointerId !== jid) return; jid = null; jv.x = jv.y = 0; joy.classList.remove('on'); knob.style.transform = 'translate(-50%,-50%)'; };
-    joy.addEventListener('pointerdown', js); joy.addEventListener('pointermove', jm); joy.addEventListener('pointerup', je); joy.addEventListener('pointercancel', je);
-    const look = H.look; let cid = null, cx = 0, cy = 0;
-    look.addEventListener('pointerdown', e => { if (cid !== null) return; cid = e.pointerId; cx = e.clientX; cy = e.clientY; try { look.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
-    look.addEventListener('pointermove', e => { if (e.pointerId !== cid || this.mode !== 'play') return; this.look.yaw += (e.clientX - cx) * .0042; this.look.pitch = clamp(this.look.pitch + (e.clientY - cy) * .0038, -1.4, 1.4); cx = e.clientX; cy = e.clientY; });
-    const le = e => { if (e.pointerId === cid) cid = null; };
-    look.addEventListener('pointerup', le); look.addEventListener('pointercancel', le);
-    const hold = (el, on, off) => { el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); el.classList.add('down'); try { el.setPointerCapture(e.pointerId); } catch (x) {} on(); }); const up = e => { e.stopPropagation(); el.classList.remove('down'); off && off(); }; el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); };
-    hold(H.bAct, () => this.mode === 'dialogue' ? this._advanceDialogue() : this._action());
-    hold(H.bDlg, () => this._advanceDialogue());
-    hold(H.bFlash, () => this._toggleFlash());
-    hold(H.bCrouch, () => this._setCrouch(true), () => this._setCrouch(false));
-    hold(H.bRun, () => { this.player.health.running = true; }, () => { this.player.health.running = false; });
-    hold(H.bBurst, () => this._burstStart(), () => this._burstRelease());
-    this._vis = () => { if (document.hidden && this.running && !this.over) this._pause(true); else Audio3.resume(); };
-    document.addEventListener('visibilitychange', this._vis); this._listeners.push(['visibilitychange', this._vis, document]);
+    switch (kind) {
+      case 'bed': case 'bed2': {
+        const w = kind === 'bed2' ? 3.2 : 2.2;
+        this.box('bed', w, .5, 4, W.wood, 0, .25, 0, g); this.box('mat', w - .2, .35, 3.8, W.fabric, 0, .65, 0, g);
+        this.box('head', w, 1.6, .25, W.wood, 0, .8, -2, g); this.box('pillow', w * .6, .25, .8, W.paper, 0, .95, -1.4, g);
+        break;
+      }
+      case 'wardrobe': {
+        this.box('wd', 2.2, 3.4, 1, W.wood, 0, 1.7, 0, g);
+        const lid = this.box('wdDoor', 1.05, 3.2, .08, W.door, -.55, 1.7, .55, g);
+        const piv = new B.TransformNode('wdp', RT.scene); piv.parent = g; piv.position.set(-1.1, 0, .55); lid.parent = piv; lid.position.set(.55, 1.7, 0);
+        cont(g.getChildMeshes()[0], piv); break;
+      }
+      case 'drawer': { const m = this.box('dr', 1.2, 1.1, .9, W.wood, 0, .55, 0, g); const lid = this.box('drD', 1.1, .3, .8, W.door, 0, .8, .1, g); cont(m, lid); break; }
+      case 'chest': { const m = this.box('ch', 1.6, .9, 1, W.wood, 0, .45, 0, g); const lid = this.box('chL', 1.6, .2, 1, W.door, 0, 1, 0, g); cont(m, lid); break; }
+      case 'box': { const m = this.box('bx', .9, .7, .9, W.paper, 0, .35, 0, g); const lid = this.box('bxL', .95, .1, .95, W.paper, 0, .75, 0, g); cont(m, lid); addMov(m, 4, .5, true); break; }
+      case 'vase': { const m = this.cyl('vs', 1, .3, .55, W.tile, 0, .5, 0, g); cont(m, null); addMov(m, 2, .3, true); break; }
+      case 'table': { this.box('tb', 2.2, .12, 1.4, W.wood, 0, 1.05, 0, g); for (const [lx, lz] of [[-1, -.6], [1, -.6], [-1, .6], [1, .6]]) this.box('tl', .12, 1, .12, W.wood, lx, .5, lz, g); break; }
+      case 'chair': { this.box('cs', .8, .1, .8, W.wood, 0, .6, 0, g); this.box('cb', .8, 1, .1, W.wood, 0, 1.1, -.4, g); for (const [lx, lz] of [[-.35, -.35], [.35, -.35], [-.35, .35], [.35, .35]]) this.box('cl', .08, .6, .08, W.wood, lx, .3, lz, g); addMov(null, 6, .45, true); break; }
+      case 'lamp': {
+        this.cyl('lp', 1.8, .08, .12, W.metal, 0, .9, 0, g); const shade = this.cyl('ls', .5, .5, .7, W.fabricRed, 0, 1.9, 0, g);
+        const flame = this.sph('lf', .18, W.flame, 0, 1.85, 0, g);
+        const pl = new B.PointLight('pl' + this.candles.length, new B.Vector3(x, y + 2, z), RT.scene); pl.intensity = .8; pl.range = 12; pl.diffuse = new B.Color3(1, .65, .3);
+        this.candles.push({ pl, flame, ph: rng() * 7, x, z, f: r.f }); break;
+      }
+      case 'bookshelf': { this.box('bs', 2, 3, .6, W.wood, 0, 1.5, 0, g); for (let i = 0; i < 4; i++) this.box('bk' + i, 1.8, .5, .4, W.fabricRed, 0, .5 + i * .7, .1, g); break; }
+      case 'rug': { const m = this.box('rug', 3.5, .04, 2.5, W.carpet, 0, .02, 0, g); m.metadata = {}; break; }
+      case 'mirror': { this.box('mr', 1.2, 2.2, .1, W.mirror, 0, 1.8, 0, g); this.box('mrf', 1.4, 2.4, .08, W.wood, 0, 1.8, -.03, g); break; }
+      case 'painting': { const m = this.box('pt', 1.6, 1.2, .08, W.paint, 0, 2.4, 0, g); this.box('ptf', 1.8, 1.4, .06, W.gold, 0, 2.4, -.02, g); break; }
+      case 'paintingBig': { const m = this.box('ptb', 4, 3.4, .1, W.paint, 0, 2.6, 0, g); this.box('ptbf', 4.4, 3.8, .08, W.gold, 0, 2.6, -.03, g); m.metadata = { interact: 'painting' }; this.painting = { mesh: m, x, y: y + 2.6, z, f: r.f }; break; }
+      case 'gramophone': { this.box('gr', .8, .6, .8, W.wood, 0, .3, 0, g); this.cyl('grh', .8, .9, .2, W.metal, 0, 1, 0, g); g.getChildMeshes()[0].metadata = { interact: 'gramophone' }; break; }
+      case 'radio': { const m = this.box('rd', .9, .6, .5, W.wood, 0, .9, 0, g); this.box('rdt', .8, .5, .4, W.wood, 0, .35, 0, g); m.metadata = { interact: 'radio' }; break; }
+      case 'plant': { this.cyl('pp', .6, .5, .4, W.tile, 0, .3, 0, g); this.sph('pl', 1.1, W.fabric, 0, 1.1, 0, g); addMov(null, 8, .5, false); break; }
+      case 'sink': { this.box('sk', 1, .9, .7, W.tile, 0, .45, 0, g); this.cyl('skb', .2, .7, .7, W.tile, 0, 1, 0, g); break; }
+      case 'toilet': { this.box('tt', .7, .8, .9, W.tile, 0, .4, 0, g); this.box('ttt', .7, .8, .25, W.tile, 0, 1, -.4, g); break; }
+      case 'counter': { this.box('ct', 4, 1.2, 1, W.wood, 0, .6, 0, g); break; }
+      case 'easel': { this.box('ea', 1.4, 2, .1, W.paper, 0, 1.4, 0, g); this.box('eal', .1, 2.4, .1, W.wood, -.6, 1.2, .2, g); this.box('ear', .1, 2.4, .1, W.wood, .6, 1.2, .2, g); break; }
+      case 'crate': { const m = this.box('cr', 1.1, 1.1, 1.1, W.wood, 0, .55, 0, g); addMov(m, 14, .6, true); break; }
+    }
   },
-  _toggleFlash() { if (this.mode !== 'play') return; this.flags.flash = !this.flags.flash; this.hud.bFlash.classList.toggle('on', this.flags.flash); Audio3.play(this.flags.flash ? 'flashlight_on' : 'flashlight_off', { vol: .7 }); },
-  _setCrouch(on) { if (this.mode !== 'play') return; this.flags.crouch = on; this.hud.bCrouch.classList.toggle('on', on); },
-  _burstStart() { if (this.flashCd > 0 || this.mode !== 'play') return; this.bursting = true; this.flashCharge = 0; Audio3.flashCharge(); this.hud.charge.style.display = 'block'; },
-  _burstRelease() { if (!this.bursting) return; this.bursting = false; Audio3.flashChargeStop(); const p = clamp(this.flashCharge / C.FLASH_MAX, .1, 1); this.flashCd = C.FLASH_CD; this.hud.charge.style.display = 'none'; this.hud.bBurst.classList.add('cool'); Audio3.flashBurst(p); this._whiteFlash(p); this.noise(this.camPos.x, this.camPos.z, 16, this.camPos.f); const V = this.voland; if (V.spawned && V.mode === 'roam' && V.f === this.camPos.f && d2(V.x, V.z, this.camPos.x, this.camPos.z) < 7 + p * 9) { V.blindT = rnd(...C.BLIND); V.state = 'patrol'; V.lastSeen = null; V.chasing = false; if (Audio3._mus?.id === 'chase') Mu.stop(.6); this._toast('Воланд ослеплён вспышкой!'); } this.flashCharge = 0; },
-  _whiteFlash(p) { const el = this.hud.white; el.style.transition = 'none'; el.style.opacity = String(.25 + p * .75); setTimeout(() => { el.style.transition = 'opacity 1s'; el.style.opacity = '0'; }, 60); },
-  noise(x, z, r, f) { this.noiseEv.push({ x, z, r, f }); if (this.noiseEv.length > 24) this.noiseEv.shift(); },
-  _toast(t) { const el = this.hud.toast; el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2400); },
-  _roomName(name) { const el = this.hud.room; el.textContent = name; el.style.transition = `opacity ${C.ROOM_NAME.appear}s`; el.style.opacity = '1'; clearTimeout(this._rnT); this._rnT = setTimeout(() => { el.style.transition = `opacity ${C.ROOM_NAME.fade}s`; el.style.opacity = '0'; }, (C.ROOM_NAME.appear + C.ROOM_NAME.hold) * 1000); },
 
-  roomAt(x, z, f) { const rs = []; for (const k of Object.keys(this.R || {})) rs.push(this.R[k]); return rs.find(r => r.f === f && x >= r.x && x <= r.x + r.w && z >= r.z && z <= r.z + r.d) || null; },
-  wallsBetween(a, b) { let w = 0, d = 0; if (a.f !== b.f) return { w: 0, d: 1 }; for (const s of this.walls) { if (s.f !== a.f) continue; if (this._cross(a.x, a.z, b.x, b.z, s)) { if (s.door && !s.door.locked && s.door.open) d++; else w++; } } return { w: Math.min(w, 2), d: Math.min(d, 1) }; },
-  _cross(x1, z1, x2, z2, s) { const ax = s.x0 ?? s.x, az = s.z0 ?? s.z, bx = s.x1 ?? s.x, bz = s.z1 ?? s.z; const d = (x2 - x1) * (bz - az) - (z2 - z1) * (bx - ax); if (!d) return false; const t = ((ax - x1) * (bz - az) - (az - z1) * (bx - ax)) / d; const u = ((ax - x1) * (z2 - z1) - (az - z1) * (x2 - x1)) / d; return t > 0 && t < 1 && u > 0 && u < 1; },
-  canStand(x, z, f) { if (!this.roomAt(x, z, f)) return false; for (const [, d] of this.doors) { if (d.f !== f || d.open || !d.openable) continue; if (d2(d.x, d.z, x, z) < .9 * S) return false; } return true; },
+  buildExit(W) {
+    const f = MAP.room('foyer'), rc = this.rect(f), y = this.fy(1);
+    const cx = (rc.x0 + rc.x1) / 2, z = rc.z1;
+    const pivot = new B.TransformNode('exitP', RT.scene); pivot.position.set(cx - EXITW / 2, y, z);
+    const leaf = this.box('exitD', EXITW, H * .85, .2, W.door, EXITW / 2, H * .425, 0, pivot);
+    leaf.metadata = { interact: 'exit' };
+    const chains = [];
+    for (let i = 0; i < 3; i++) {
+      const ch = this.box('chain' + i, EXITW + .3, .18, .26, W.metal, EXITW / 2, 1 + i * 1.2, .15, pivot);
+      ch.metadata = { interact: 'exit' }; chains.push(ch);
+    }
+    const lock = this.box('exitLock', .4, .5, .3, W.metal, EXITW - .4, 1.6, .2, pivot);
+    lock.metadata = { interact: 'exit' };
+    const light = new B.PointLight('exitLight', new B.Vector3(cx, y + 2, z + 2), RT.scene); light.intensity = 0; light.range = 20; light.diffuse = new B.Color3(1, 1, .95);
+    this.exitDoor = { pivot, leaf, chains, lock, light, state: 'chained', stage: 0, x: cx, z, f: 1, angle: 0 };
+  },
 
-  // ---------- действие ----------
-  _aim() {
-    const p = this.camPos; let best = null, bd = 2.6 * S / 1.5;
-    for (const [, d] of this.doors) { if (d.f !== p.f) continue; const dd = d2(d.x, d.z, p.x, p.z); if (dd < bd) { best = { door: d }; bd = dd; } }
-    for (const c of this.containers) { if (c.f !== p.f || c.opened) continue; const dd = d2(c.x, c.z, p.x, p.z); if (dd < bd) { best = { container: c }; bd = dd; } }
-    for (const pk of this.pickups) { if (pk.got || pk.f !== p.f || !pk.rest) continue; const dd = d2(pk.x, pk.z, p.x, p.z); if (dd < Math.min(bd, 1.5)) { best = { pickup: pk }; bd = dd; } }
-    for (const m of this.movables) { if (m.f !== p.f || m.held) continue; const dd = d2(m.x, m.z, p.x, p.z); if (dd < Math.min(bd, 1.7)) { best = { movable: m }; bd = dd; } }
+  buildPainting(W) { if (!this.painting) { const b = MAP.room('boss'), c = this.center(b); this.painting = { mesh: null, x: c.x, y: this.fy(4) + 2.6, z: c.z - 6, f: 4 }; } },
+
+  buildExterior(W) {
+    const sc = RT.scene, y = 0;
+    const ground = this.box('ground', 200, .5, 200, W.stone, 16 * S, y - .4, 10 * S); ground.receiveShadows = true;
+    const facade = new B.TransformNode('facade', RT.scene);
+    const bw = 32 * S, bd = 45 * S, bh = FLOORH * 3 + 4;
+    this.box('fac', bw + 2, bh, bd + 2, W.wall, 16 * S, bh / 2, 7.5 * S, facade);
+    const roof = this.cyl('roof', 6, 0, bw * 1.1, W.dark, 16 * S, bh + 3, 7.5 * S, facade, 4); roof.rotation.y = Math.PI / 4;
+    for (let fl = 0; fl < 3; fl++) for (let i = 0; i < 6; i++) {
+      const lit = Math.random() < .3;
+      const wm = lit ? W.flame : W.night;
+      this.box('fw' + fl + i, 2, 2.6, .3, wm, (4 + i * 5) * S, 2.5 + fl * FLOORH, 7.5 * S - bd / 2 - 1.2, facade);
+    }
+    this.facade = facade;
+  },
+
+  buildDust() {
+    const ps = new B.ParticleSystem('dust', 500, RT.scene);
+    ps.particleTexture = new B.DynamicTexture('dustT', 32, RT.scene, false);
+    const c = ps.particleTexture.getContext(); const g = c.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, 'rgba(255,240,220,.8)'); g.addColorStop(1, 'rgba(255,240,220,0)'); c.fillStyle = g; c.fillRect(0, 0, 32, 32); ps.particleTexture.update();
+    ps.emitter = RT.cam.position; ps.minEmitBox = new B.Vector3(-8, -2, -8); ps.maxEmitBox = new B.Vector3(8, 3, 8);
+    ps.color1 = new B.Color4(.8, .75, .65, .12); ps.color2 = new B.Color4(.6, .6, .55, .06); ps.colorDead = new B.Color4(0, 0, 0, 0);
+    ps.minSize = .02; ps.maxSize = .07; ps.minLifeTime = 4; ps.maxLifeTime = 9; ps.emitRate = 60;
+    ps.direction1 = new B.Vector3(-.05, -.02, -.05); ps.direction2 = new B.Vector3(.05, .02, .05);
+    ps.minEmitPower = .02; ps.maxEmitPower = .08; ps.blendMode = B.ParticleSystem.BLENDMODE_ADD;
+    ps.start(); this.dust = ps;
+  },
+
+  buildPipeline() {
+    const sc = RT.scene, q = RT.quality;
+    try {
+      const p = new B.DefaultRenderingPipeline('pipe', true, sc, [RT.cam]);
+      p.fxaaEnabled = true; p.bloomEnabled = true; p.bloomThreshold = .7; p.bloomWeight = .35; p.bloomKernel = 64;
+      p.grainEnabled = q !== 'low'; p.grain.intensity = 10; p.grain.animated = true;
+      p.chromaticAberrationEnabled = q === 'high'; p.chromaticAberration.aberrationAmount = 6;
+      p.imageProcessing.vignetteEnabled = true; p.imageProcessing.vignetteWeight = 2.2; p.imageProcessing.vignetteColor = new B.Color4(0, 0, 0, 0);
+      p.imageProcessing.contrast = 1.15; p.imageProcessing.exposure = 1.0;
+      this.pipeline = p;
+    } catch (e) { L('pipeline', 'fallback', [], e, 'warn'); }
+  },
+
+  setupShadows() {
+    const st = window.Settings?.current?.shadows || 'medium';
+    if (st === 'off' || st === 'simple' || RT.quality === 'low') return;
+    const size = st === 'ultra' ? 2048 : st === 'high' ? 1024 : 512;
+    try {
+      const sg = new B.ShadowGenerator(Math.min(size, RT.isMobile ? 1024 : size), this.flash);
+      sg.useBlurExponentialShadowMap = true; sg.blurKernel = 16; sg.bias = .002; sg.normalBias = .02;
+      for (const m of this.movables) if (m.mesh) sg.addShadowCaster(m.mesh, true);
+      for (const d of this.doors.values()) sg.addShadowCaster(d.leaf);
+      this.shadow = sg;
+    } catch (e) { L('shadows', 'fail', [], e, 'warn'); }
+  },
+
+  spawnPickup(kind, n, x, y, z, f, scatter = true) {
+    const W = MAT.W; let mesh;
+    if (kind === 'coin') mesh = this.cyl('coin', .06, .4, .4, W.gold, x, y, z, null, 16);
+    else if (kind === 'heart') mesh = this.sph('heart', .5, W.heart, x, y, z);
+    else mesh = this.box('key', .5, .12, .2, W.key, x, y, z);
+    mesh.metadata = { interact: 'pickup', pid: 'pk' + this.pickups.length };
+    const p = { id: mesh.metadata.interact + this.pickups.length, kind, n, x, y, z, f, vx: scatter ? rnd(-2, 2) : 0, vy: scatter ? rnd(2, 4) : 0, vz: scatter ? rnd(-2, 2) : 0, mesh, rest: !scatter, taken: false, spin: rnd(0, 6) };
+    mesh.metadata.pid = p.id;
+    if (kind === 'key' || kind === 'exitkey') { const gl = this.sph('keyGlow', .7, W.flame, x, y, z); gl.parent = mesh; gl.visibility = .25; }
+    this.pickups.push(p); return p;
+  },
+
+  spawnThrowables() {
+    const cors = this.rooms.filter(r => r.def.type === 'corridor');
+    const rng = mulberry32(RT.seed + 999);
+    for (let i = 0; i < 14; i++) {
+      const r = spick(rng, cors), x = srndI(rng, r.x0 + 1, r.x1 - 1), z = srndI(rng, r.z0 + 1, r.z1 - 1);
+      const kind = spick(rng, ['vase', 'box', 'chair', 'crate']);
+      this.spawnFurniture(kind, r.def, x, this.fy(r.f), z, 0, MAT.W, [], {}, rng);
+    }
+  },
+
+  updateLights(dt) {
+    const p = RT.camPos;
+    for (const c of this.candles) {
+      const near = c.f === p.f && d2(c.x, c.z, p.x, p.z) < 22;
+      c.pl.setEnabled(near);
+      if (near) { const fl = 1 + Math.sin(performance.now() * .006 + c.ph) * .14 + Math.sin(performance.now() * .017 + c.ph * 2) * .08; c.pl.intensity = .8 * fl; c.flame.scaling.setAll(fl); }
+    }
+  },
+
+  lightning() {
+    for (const w of this.windows) { w.mat.emissiveColor = new B.Color3(.7, .75, 1); }
+    this.moon.intensity = 1.2;
+    RT.later(() => { for (const w of this.windows) w.mat.emissiveColor = new B.Color3(.05, .07, .14); this.moon.intensity = .08; }, 180);
+    RT.later(() => { this.moon.intensity = .6; RT.later(() => this.moon.intensity = .08, 120); }, 350);
+  }
+};
+
+// ================= NAV: навигация, коллизии, LOS, физика =================
+const NAV = {
+  segs: [],
+  init() { this.segs = []; },
+  dynSegs(f) {
+    const out = [];
+    for (const d of WORLD.doors.values()) {
+      if (d.f !== f || d.state === 'open') continue;
+      if (d.horiz) out.push({ x1: d.cx - DW / 2, z1: d.cz - .15, x2: d.cx + DW / 2, z2: d.cz + .15, f, kind: 'door', cx: d.cx, cz: d.cz, horiz: true, len: DW });
+      else out.push({ x1: d.cx - .15, z1: d.cz - DW / 2, x2: d.cx + .15, z2: d.cz + DW / 2, f, kind: 'door', cx: d.cx, cz: d.cz, horiz: false, len: DW });
+    }
+    const e = WORLD.exitDoor;
+    if (e && f === 1 && e.state !== 'open') out.push({ x1: e.x - EXITW / 2, z1: e.z - .15, x2: e.x + EXITW / 2, z2: e.z + .15, f: 1, kind: 'door', cx: e.x, cz: e.z, horiz: true, len: EXITW });
+    return out;
+  },
+  inRoom(x, z, f) { return WORLD.rooms.find(r => r.f === f && x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) || null; },
+  roomAt(x, z, f) { const r = this.inRoom(x, z, f); return r ? r.def : null; },
+  distSeg(px, pz, s) {
+    const x1 = s.horiz ? s.x1 : s.cx, x2 = s.horiz ? s.x2 : s.cx;
+    const z1 = s.horiz ? s.cz : s.z1, z2 = s.horiz ? s.cz : s.z2;
+    const dx = x2 - x1, dz = z2 - z1, l2 = dx * dx + dz * dz || 1;
+    const t = clamp(((px - x1) * dx + (pz - z1) * dz) / l2, 0, 1);
+    return Math.hypot(px - (x1 + t * dx), pz - (z1 + t * dz));
+  },
+  canStand(x, z, f, r = .4) {
+    if (!this.inRoom(x, z, f)) return false;
+    for (const s of this.segs) if (s.f === f && this.distSeg(x, z, s) < r + .15) return false;
+    for (const s of this.dynSegs(f)) if (this.distSeg(x, z, s) < r + .15) return false;
+    return true;
+  },
+  segCross(ax, az, bx, bz, s) {
+    const x1 = s.horiz ? s.x1 : s.cx, x2 = s.horiz ? s.x2 : s.cx, z1 = s.horiz ? s.cz : s.z1, z2 = s.horiz ? s.cz : s.z2;
+    const d = (bx - ax) * (z2 - z1) - (bz - az) * (x2 - x1); if (Math.abs(d) < 1e-9) return false;
+    const t = ((x1 - ax) * (z2 - z1) - (z1 - az) * (x2 - x1)) / d;
+    const u = ((x1 - ax) * (bz - az) - (z1 - az) * (bx - ax)) / d;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+  },
+  wallsBetween(a, b) {
+    if (a.f !== b.f) return { w: Math.abs(a.f - b.f), d: 0 };
+    let w = 0, d = 0;
+    for (const s of this.segs) if (s.f === a.f && this.segCross(a.x, a.z, b.x, b.z, s)) w++;
+    for (const s of this.dynSegs(a.f)) if (this.segCross(a.x, a.z, b.x, b.z, s)) d++;
+    return { w: Math.min(w, 4), d: Math.min(d, 3) };
+  },
+  los(a, b) { if (a.f !== b.f) return false; const n = this.wallsBetween(a, b); return n.w === 0 && n.d === 0; },
+  farthest(from) {
+    let best = null, bd = -1;
+    for (const r of WORLD.rooms) {
+      if (!r.def.always || r.def.type === 'void') continue;
+      const d = Math.abs(r.f - from.f) * 40 + d2(r.cx, r.cz, from.x, from.z);
+      if (d > bd) { bd = d; best = { x: r.cx, z: r.cz, f: r.f }; }
+    }
     return best;
   },
-  _action() {
-    if (this.mode !== 'play') return;
-    const t = this._aim(); if (!t) { Audio3.click(false); return; }
-    const p = this.camPos;
-    if (t.door) { const d = t.door;
-      if (d.kind === 'exit') { this._exitInteract(d); return; }
-      if (d.kind === 'floor4') { if (!this.player.inv?.k4f) { Audio3.play('door_locked_1', { pos: d, vol: .9 }); this._toast('Нужен ключ от 4 этажа'); return; } d.open = true; d.target = -1.5; Audio3.play('door_open_1', { pos: d, vol: .9 }); setTimeout(() => this._enterFloor4(), 900); return; }
-      if (!d.openable) { Audio3.play('door_locked_2', { pos: d, vol: .8 }); this._toast('Заперто наглухо'); return; }
-      if (d.locked) { if (!this.player.inv?.[d.key]) { Audio3.play(pick(['door_locked_1', 'door_locked_2', 'door_locked_3', 'door_locked_4']), { pos: d, vol: .8 }); this._toast('Заперто — нужен ключ'); this.noise(p.x, p.z, 8, p.f); return; } d.locked = false; Audio3.play(pick(['door_unlock_1', 'door_unlock_2', 'door_unlock_3']), { pos: d, vol: .9 }); Audio3.play('lock_open', { pos: d, vol: .8 }); this._toast('Отперто'); }
-      d.open = !d.open; d.target = d.open ? -1.5 : 0;
-      Audio3.play(d.open ? 'door_open_1' : pick(['door_close_1', 'door_close_2']), { pos: d, vol: .85 });
-      this.noise(p.x, p.z, 10, p.f);
-      if (d.open && d.kind === 'main' && !d.counted) { d.counted = true; this.stats.doors++; this._gbPing('ДВЕРИ ' + this.stats.doors + '/15'); if (this.stats.doors >= C.DOORS_GOAL) { this.player.inv = this.player.inv || {}; this.player.inv.k4f = true; Audio3.play('key_appear', { vol: 1 }); this._toast('15 дверей! Ключ от 4 этажа получен. Воланд исчез...'); this.voland.spawned = false; this.voland.mesh.setEnabled(false); Mu.stop(1.2); } }
-      return; }
-    if (t.container) { const c = t.container; c.opened = true; Audio3.play('door_open_1', { pos: c, vol: .6 }); this.noise(p.x, p.z, 6, p.f); this._loot(c); return; }
-    if (t.pickup) { this._collect(t.pickup); return; }
-    if (t.movable) { const m = t.movable;
-      if (this.voland.mode === 'boss') { if (!this.holding) { this.holding = m; m.held = true; m.mesh.setParent(this.cam); m.mesh.position.set(.4, -.4, .9); this._toast('Поднято. ✋ — бросить'); } else { this._throwHeld(); } return; }
-      m.vx += Math.sin(this.look.yaw) * 2.2 / m.mass; m.vz += Math.cos(this.look.yaw) * 2.2 / m.mass;
-      if (!m.fallen && Math.hypot(m.vx, m.vz) > 1.2 / m.mass * 2) this._knock(m);
-      this.noise(p.x, p.z, 6, p.f); return; }
+  randomWalkable(f) {
+    const rs = WORLD.rooms.filter(r => r.f === f && r.def.always && r.def.type !== 'void');
+    const r = pick(rs); return { x: rnd(r.x0 + 1, r.x1 - 1), z: rnd(r.z0 + 1, r.z1 - 1), f };
   },
-  _throwHeld() { const m = this.holding; this.holding = null; m.held = false; m.mesh.setParent(null); Audio3.play('throw', { vol: .9 }); const fly = Audio3.play('item_fly', { vol: .5, loop: true }); const f = Math.sin(this.look.yaw), fz = Math.cos(this.look.yaw); this.projectiles.push({ kind: 'throw', mesh: m.mesh, x: this.camPos.x, y: this.camPos.y - .2, z: this.camPos.z, vx: f * 16, vy: 2.5, vz: fz * 16, life: 3, fly, f: this.camPos.f, mov: m }); this.noise(this.camPos.x, this.camPos.z, 12, this.camPos.f); },
-  _knock(m) { m.fallen = true; m.mesh.rotation.z = Math.PI / 2; m.mesh.position.y -= .2; Audio3.play(m.kind === 'bottle' ? 'break_1' : pick(['crash', 'fall']), { pos: { x: m.x, y: m.y, z: m.z, f: m.f }, vol: .8 }); },
-  _loot(c) {
-    const X = this.extra, y = (c.f - 1) * FLOORH;
-    const spawn = (type, amount, keyId) => {
-      if (type === 'coins') { let n = Math.min(amount, 24); for (let i = 0; i < n; i++) setTimeout(() => { const m = B.MeshBuilder.CreateCylinder('pk', { diameter: .26, height: .05, tessellation: 12 }, this.scene); m.material = X.gold; m.position.set(c.x + rnd(-.4, .4), y + 1.2 + i * .12, c.z + rnd(-.4, .4)); m.rotation.x = Math.PI / 2; m.isPickable = true; const pk = { type: 'coins', amount: Math.max(1, Math.round(amount / n)), x: m.position.x, z: m.position.z, f: c.f, y: m.position.y, vy: 0, bounces: 0, rest: false, spin: 0, mesh: m, got: false }; m.metadata = { pickup: pk }; this.pickups.push(pk); Audio3.play('coin', { pos: pk, vol: .35 }); }, i * 100); }
-      else if (type === 'heart') { const m = B.MeshBuilder.CreateSphere('pk', { diameter: .34, segments: 10 }, this.scene); m.material = X.cloth; m.position.set(c.x, y + 1.2, c.z); m.isPickable = true; const pk = { type: 'heart', amount, x: c.x, z: c.z, f: c.f, y: y + 1.2, vy: 0, bounces: 0, rest: false, spin: 0, mesh: m, got: false, heart: true }; m.metadata = { pickup: pk }; this.pickups.push(pk); Audio3.play('heart_jump', { pos: pk, vol: .7 }); }
-      else if (type === 'key') { const m = this._box('pk', .34, .06, .14, 0, 0, 0, X.gold, false); m.position.set(c.x, y + 1.2, c.z); m.isPickable = true; const pk = { type: 'key', amount: keyId, x: c.x, z: c.z, f: c.f, y: y + 1.2, vy: 0, bounces: 0, rest: false, spin: 0, mesh: m, got: false, keyId }; m.metadata = { pickup: pk }; this.pickups.push(pk); }
-    };
-    if (c.key) spawn('key', 1, c.key);
-    else if (c.loot.type === 'coins') spawn('coins', c.loot.amount);
-    else if (c.loot.type === 'heart') spawn('heart', c.loot.amount);
-    else this._toast('Пусто...');
-    if (c.lid) { const a = new B.Animation('op', 'rotation.x', 30, B.Animation.ANIMATIONTYPE_FLOAT, B.Animation.ANIMATIONLOOPMODE_CONSTANT); a.setKeys([{ frame: 0, value: 0 }, { frame: 22, value: -1.25 }]); c.lid.animations = [a]; this.scene.beginAnimation(c.lid, 0, 22, false); }
-  },
-  _collect(pk) {
-    pk.got = true; pk.mesh.setEnabled(false);
-    if (pk.type === 'coins') { this.stats.coins += pk.amount; Audio3.play('money', { vol: .8 }); }
-    else if (pk.type === 'heart') { this.player.health.hp = Math.min(this.player.health.cap, this.player.health.hp + pk.amount); Audio3.play('heal', { vol: .8 }); Audio3.play('heart_jump', { vol: .6 }); }
-    else if (pk.type === 'key') { this.player.inv = this.player.inv || {}; this.player.inv[pk.keyId] = true; this.stats.keys++; Audio3.play('key_take_1', { vol: .9 }); Audio3.play('keys_take', { vol: .7 }); this._gbPing('КЛЮЧ'); }
-    else if (pk.type === 'exitKey') { this.player.inv = this.player.inv || {}; this.player.inv.kExit = true; Audio3.play('key_exit_take_1', { vol: .9 }); Audio3.play('key_exit_take_2', { vol: .8 }); this._toast('Ключ от выхода! Беги на улицу'); }
-  },
-  _exitInteract(d) {
-    if (!this.player.inv?.kExit) { Audio3.play('door_locked_3', { pos: d, vol: .9 }); this._toast('Нужен ключ от выхода'); return; }
-    if (this.exitStage === 0 && !this._exitBusy) {
-      this._exitBusy = true; this.exitStage = 1; d.chains.forEach(c => c.isVisible = true);
-      const h1 = Audio3.play('door_unlock_1', { pos: d, vol: 1, onEnd: () => { this.exitStage = 2; d.chains[0].isVisible = false; Audio3.play('door_unlock_2', { pos: d, vol: 1, onEnd: () => { this.exitStage = 3; d.chains.forEach(c => c.isVisible = false); Audio3.play('door_unlock_3', { pos: d, vol: 1, onEnd: () => { this.exitUnlocked = true; this._exitBusy = false; this._toast('Разблокировано — нажми ещё раз'); } }); } }); } });
-      if (!h1) { this.exitStage = 3; this.exitUnlocked = true; this._exitBusy = false; }
-      return;
+  update(dt) {
+    const p = RT.player;
+    // подвижные предметы
+    for (const m of WORLD.movables) {
+      if (m.held || m.flying) continue;
+      m.x += m.vx * dt; m.z += m.vz * dt;
+      m.vx *= Math.exp(-dt * 3.2); m.vz *= Math.exp(-dt * 3.2);
+      if (!this.canStand(m.x, m.z, m.f, m.size)) { m.x -= m.vx * dt * 2; m.z -= m.vz * dt * 2; m.vx *= -.4; m.vz *= -.4; }
+      if (m.f === p.floor && !m.fallen) {
+        const dd = d2(m.x, m.z, p.x, p.z);
+        if (dd < m.size + .5) {
+          const push = (p.running ? 3.6 : 1.8) / m.mass;
+          m.vx += (m.x - p.x) / (dd || 1) * push; m.vz += (m.z - p.z) / (dd || 1) * push;
+          if (push * m.mass > 2.2 && !m.fallen) this.knock(m);
+        }
+      }
+      if (m.vy !== 0 || m.y > WORLD.fy(m.f)) { m.vy -= 18 * dt; m.y += m.vy * dt; if (m.y <= WORLD.fy(m.f)) { m.y = WORLD.fy(m.f); m.vy = 0; } }
+      m.mesh.position.set(m.x, m.y, m.z);
+      if (m.fallen) m.mesh.rotation.z = lerp(m.mesh.rotation.z, Math.PI / 2, dt * 6);
     }
-    if (this.exitUnlocked && !this._exitOpen) { this._exitOpen = true; d.open = true; d.target = -1.5; Audio3.play('door_open_1', { pos: d, vol: 1 }); this.hud.white.style.transition = 'opacity 2.5s'; setTimeout(() => this.hud.white.style.opacity = '1', 400); Mu.stop(1); setTimeout(() => this._win(), 2600); }
-  },
-
-  // ---------- 4 этаж / диалог / картина / босс ----------
-  _enterFloor4() {
-    const p = this.player; p.floor = 4; const r = this.R['boss']; p.x = r.x + r.w / 2; p.z = r.z + r.d - 2;
-    this.cam.position.set(p.x, 3 * FLOORH + EYE, p.z);
-    this._roomName(r.name);
-    const V = this.voland; V.mode = 'dialogue'; V.spawned = true; V.mesh.setEnabled(true); V.x = r.x + r.w / 2; V.z = r.z + 3; V.f = 4;
-    this.mode = 'dialogue'; this.dlg = { i: 0, t: 0 };
-    Mu.play('boss_talk', .9);
-    this.hud.dlg.style.display = 'block'; this.hud.bDlg.style.display = 'flex';
-    this._dlgLine();
-  },
-  _dlgLine() { this.hud.dlgTxt.textContent = ''; const line = DIALOGUE[this.dlg.i]; let i = 0; Audio3.play('king_dialog_' + ((this.dlg.i % 3) + 1), { vol: .9 }); this._dlgType = setInterval(() => { i++; this.hud.dlgTxt.textContent = line.slice(0, i); if (i >= line.length) clearInterval(this._dlgType); }, 28); },
-  _advanceDialogue() { if (this.mode !== 'dialogue') return; clearInterval(this._dlgType); this.dlg.i++; if (this.dlg.i >= DIALOGUE.length) { this.hud.dlg.style.display = 'none'; this.hud.bDlg.style.display = 'none'; Mu.stop(.6); this._suckIntoPainting(); } else this._dlgLine(); },
-  _suckIntoPainting() {
-    this.mode = 'cutscene'; Mu.play('suck_loop', 1); Audio3.play('boss_portal', { vol: 1 });
-    let t = 0; const iv = setInterval(() => { t += .05; this.cam.fov = 1.12 - t * .28; this.cam.rotation.z = t * 2.2; if (t > 1.6) { clearInterval(iv); this.cam.fov = 1.12; this.cam.rotation.z = 0; Mu.stop(.8); this._afterPainting(); } }, 50);
-  },
-  _afterPainting() {
-    const p = this.player; p.floor = 1; const r = this.R['zal']; p.x = r.x + r.w / 2; p.z = r.z + r.d / 2;
-    this.cam.position.set(p.x, EYE, p.z);
-    for (const [, d] of this.doors) { if (d.kind === 'main' || d.kind === 'extra' || d.kind === 'openroom') { d.openable = false; d.open = false; d.target = 0; d.locked = true; } }
-    const V = this.voland; V.mode = 'boss'; V.spawned = true; V.mesh.setEnabled(true); V.hp = C.BOSS_HP; V.phase = 0; V.f = 1;
-    const far = this._farthest(1); V.x = far.x; V.z = far.z;
-    this.mode = 'play'; Mu.play('boss_search', .8);
-    this._roomName(r.name); this._toast('Особняк запечатан. Найди Воланда. Бросай предметы (✋)!');
-    this._bossThrowSpawn = 0;
-  },
-  _farthest(f) { let best = null, bd = -1; for (const k of Object.keys(this.R)) { const r = this.R[k]; if (r.type === 'stairs' || r.type === 'stone') continue; const dd = d2(r.x + r.w / 2, r.z + r.d / 2, this.camPos.x, this.camPos.z) + (r.f !== f ? 60 : 0); if (dd > bd) { bd = dd; best = { x: r.x + r.w / 2, z: r.z + r.d / 2, f: r.f }; } } return best; },
-
-  // ---------- Воланд ----------
-  _volandUpdate(dt) {
-    const V = this.voland, p = this.camPos; if (!V.spawned || this.over) return;
-    const y = (V.f - 1) * FLOORH;
-    V.mesh.position.set(V.x, y + .05, V.z);
-    V.mesh.rotation.y = Math.atan2(p.x - V.x, p.z - V.z);
-    if (V.blindT > 0) { V.blindT -= dt; V.mesh.rotation.z = Math.sin(performance.now() * .02) * .12; if (V.blindT <= 0) V.mesh.rotation.z = 0; return; }
-    V.mesh.rotation.z = 0;
-    const dd = d2(V.x, V.z, p.x, p.z); const same = V.f === p.f;
-    const sees = same && dd < 20 * S / 1.5 && this.wallsBetween({ x: V.x, z: V.z, f: V.f }, p).w === 0;
-    if (V.mode === 'boss') { this._bossUpdate(dt, V, p, dd, sees); return; }
-    // слух
-    for (let i = this.noiseEv.length - 1; i >= 0; i--) { const n = this.noiseEv[i]; if (n.f === V.f && d2(n.x, n.z, V.x, V.z) < n.r * S / 1.5) { if (V.state !== 'chase') { V.state = 'investigate'; V.target = { x: n.x, z: n.z }; } this.noiseEv.splice(i, 1); } }
-    switch (V.state) {
-      case 'patrol': {
-        if (!V.target || d2(V.x, V.z, V.target.x, V.target.z) < 1.5) { const r = pick(Object.values(this.R).filter(r => r.type !== 'stone' && r.type !== 'stairs')); V.target = { x: r.x + r.w / 2, z: r.z + r.d / 2, f: r.f }; V.f = r.f; }
-        const a = Math.atan2(V.target.z - V.z, V.target.x - V.x); V.x += Math.cos(a) * 2.0 * dt; V.z += Math.sin(a) * 2.0 * dt;
-        V.doorT -= dt; if (V.doorT <= 0) { V.doorT = 3; for (const [, d] of this.doors) { if (d.f === V.f && d.openable && !d.locked && d2(d.x, d.z, V.x, V.z) < 3) { d.open = !d.open; d.target = d.open ? -1.5 : 0; Audio3.play(d.open ? 'door_open_1' : 'door_close_1', { pos: d, vol: .6 }); } } }
-        V.scareT -= dt; if (V.scareT <= 0) { V.scareT = rnd(25, 45); if (dd < 12 && same) this._screamer(); }
-        V.dropT -= dt; if (V.dropT <= 0) { V.dropT = rnd(10, 20); const m = this.movables.find(m => m.f === V.f && d2(m.x, m.z, V.x, V.z) < 4 && !m.fallen); if (m) this._knock(m); }
-        if (sees) { V.state = 'chase'; V.lastSeen = { x: p.x, z: p.z }; V.memT = 0; V.chasing = true; Mu.play('chase', .75); Audio3.play('voland_hit_1', { pos: V, vol: .9 }); }
-        break; }
-      case 'investigate': { const a = Math.atan2(V.target.z - V.z, V.target.x - V.x); V.x += Math.cos(a) * 3.0 * dt; V.z += Math.sin(a) * 3.0 * dt; if (d2(V.x, V.z, V.target.x, V.target.z) < 1.5) { V.state = sees ? 'chase' : 'patrol'; if (sees) { V.chasing = true; Mu.play('chase', .75); } } if (sees) { V.state = 'chase'; V.chasing = true; Mu.play('chase', .75); } break; }
-      case 'chase': {
-        V.chasing = true;
-        if (sees) { V.lastSeen = { x: p.x, z: p.z }; V.memT = 0; V.checkT = 0; const a = Math.atan2(p.z - V.z, p.x - V.x); V.x += Math.cos(a) * 4.2 * dt; V.z += Math.sin(a) * 4.2 * dt; if (dd < 2.2 && this.player.health.damage(20)) { this._dmgFlash(); this.player.health.scare(2); Audio3.play(pick(['voland_hit_1', 'voland_hit_2']), { vol: 1 }); this.shake = .8; } }
-        else { V.memT += dt; if (V.lastSeen) { const a = Math.atan2(V.lastSeen.z - V.z, V.lastSeen.x - V.x); V.x += Math.cos(a) * 3.4 * dt; V.z += Math.sin(a) * 3.4 * dt; } if (V.lastSeen && d2(V.x, V.z, V.lastSeen.x, V.lastSeen.z) < 1.5) { V.checkT += dt; if (V.checkT > 2.5) { V.state = 'patrol'; V.chasing = false; V.lastSeen = null; Mu.stop(.8); } } }
-        break; }
+    // пикапы: баллистика, покой, магнит
+    for (const pk of WORLD.pickups) {
+      if (pk.taken) continue;
+      if (!pk.rest) {
+        pk.vy -= 16 * dt; pk.x += pk.vx * dt; pk.y += pk.vy * dt; pk.z += pk.vz * dt;
+        const fy = WORLD.fy(pk.f);
+        if (pk.y <= fy + .2) { pk.y = fy + .2; pk.vy *= -.35; pk.vx *= .6; pk.vz *= .6; if (Math.abs(pk.vy) < .6) { pk.rest = true; pk.vy = 0; } }
+        if (!this.canStand(pk.x, pk.z, pk.f, .1)) { pk.x -= pk.vx * dt * 2; pk.z -= pk.vz * dt * 2; pk.vx *= -.5; pk.vz *= -.5; }
+      } else pk.spin += dt * 2;
+      pk.mesh.position.set(pk.x, pk.y + (pk.rest ? Math.sin(pk.spin) * .05 + .1 : 0), pk.z);
+      pk.mesh.rotation.y = pk.spin;
+      if (pk.rest && pk.f === p.floor && d2(pk.x, pk.z, p.x, p.z) < 1.2) QUEST.collect(pk);
     }
-  },
-  _bossUpdate(dt, V, p, dd, sees) {
-    const phase = V.hp >= 70 ? 3 : V.hp >= 40 ? 2 : 1;
-    if (sees && !V.seenOnce) { V.seenOnce = true; }
-    if (V.seenOnce && V.phase !== phase) { V.phase = phase; Mu.play('boss_phase_' + phase, .85); }
-    else if (V.seenOnce && !Audio3._mus?.id?.startsWith('boss_phase')) Mu.play('boss_phase_' + phase, .85);
-    V.fireT -= dt;
-    if (sees && V.fireT <= 0) { V.fireT = phase === 3 ? 3.6 : phase === 2 ? 2.6 : 1.8; this._fireball(V, p); }
-    const a = Math.atan2(p.z - V.z, p.x - V.x); const sp = phase === 3 ? 2.4 : phase === 2 ? 3.2 : 4.0;
-    if (dd > 5) { V.x += Math.cos(a) * sp * dt; V.z += Math.sin(a) * sp * dt; }
-    if (dd < 2.6 && this.player.health.damage(C.FIRE_DMG)) { this._dmgFlash(); this.player.health.scare(2); Audio3.play(pick(['voland_hit_1', 'voland_hit_2']), { vol: 1 }); }
-    // бросаемые предметы на дорожках
-    this._bossThrowSpawn = (this._bossThrowSpawn || 0) - dt;
-    if (this._bossThrowSpawn <= 0 && this.movables.filter(m => m.throwable && !m.held).length < 6) { this._bossThrowSpawn = rnd(5, 9); const r = pick(Object.values(this.R).filter(r => r.type === 'hall' || r.type === 'room')); const m = { kind: 'book', throwable: true, mesh: this._box('th', .3, .3, .3, 0, 0, 0, this.extra.book, false), x: r.x + rnd(1, r.w - 1), z: r.z + rnd(1, r.d - 1), y: (r.f - 1) * FLOORH + .2, vx: 0, vz: 0, mass: 1, fallen: false, f: r.f, size: .3 }; m.mesh.position.set(m.x, m.y, m.z); m.mesh.isPickable = true; m.mesh.metadata = { movable: m }; this.movables.push(m); Audio3.play('item_fly', { pos: m, vol: .4 }); }
-  },
-  _fireball(V, p) {
-    const y = (V.f - 1) * FLOORH + 2.2;
-    const m = B.MeshBuilder.CreateSphere('fb', { diameter: .5, segments: 10 }, this.scene); m.material = this.extra.fire; m.position.set(V.x, y, V.z);
-    const a = Math.atan2(p.z - V.z, p.x - V.x) + rnd(-.12, .12);
-    const fly = Audio3.play(pick(['projectile_fly_1', 'projectile_fly_2', 'projectile_fly_3']), { pos: { x: V.x, y, z: V.z, f: V.f }, vol: .9, loop: true });
-    this.projectiles.push({ kind: 'fire', mesh: m, x: V.x, y, z: V.z, vx: Math.cos(a) * 12, vy: 0, vz: Math.sin(a) * 12, life: 4, fly, f: V.f });
-  },
-  _projUpdate(dt) {
-    for (let i = this.projectiles.length - 1; i >= 0; i--) { const pr = this.projectiles[i];
-      pr.x += pr.vx * dt; pr.z += pr.vz * dt; pr.life -= dt;
-      if (pr.kind === 'throw') { pr.vy -= 9.8 * dt; pr.y += pr.vy * dt; const fy = (pr.f - 1) * FLOORH + .2; if (pr.y <= fy) { pr.y = fy; pr.vy = 0; pr.vx *= .4; pr.vz *= .4; if (Math.hypot(pr.vx, pr.vz) < .3) { Audio3.stop(pr.fly, .2); if (pr.mov) { pr.mov.x = pr.x; pr.mov.z = pr.z; pr.mov.mesh.position.set(pr.x, pr.y, pr.z); } this.projectiles.splice(i, 1); continue; } } }
+    // снаряды Воланда
+    for (const pr of [...WORLD.projectiles || []]) {
+      pr.t += dt; pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.z += pr.vz * dt;
       pr.mesh.position.set(pr.x, pr.y, pr.z);
-      const V = this.voland;
-      if (pr.kind === 'throw' && V.mode === 'boss' && V.f === pr.f && d2(pr.x, pr.z, V.x, V.z) < 2.2) { V.hp = Math.max(0, V.hp - C.THROW_DMG); Audio3.play(pick(['voland_hit_1', 'voland_hit_2']), { pos: V, vol: 1 }); Audio3.stop(pr.fly, .2); pr.mesh.setEnabled(false); if (pr.mov) pr.mov.held = false; this.projectiles.splice(i, 1); if (V.hp <= 0) this._bossDefeated(); continue; }
-      if (pr.kind === 'fire' && pr.f === this.camPos.f && d2(pr.x, pr.z, this.camPos.x, this.camPos.z) < 1.8) { if (this.player.health.damage(C.FIRE_DMG)) { this._dmgFlash(); this.player.health.scare(1); } Audio3.play(pick(['projectile_explode_1', 'projectile_explode_2', 'projectile_explode_3', 'projectile_explode_4']), { pos: pr, vol: 1 }); pr.mesh.setEnabled(false); Audio3.stop(pr.fly, .1); this.projectiles.splice(i, 1); continue; }
-      if (pr.life <= 0 || !this.roomAt(pr.x, pr.z, pr.f)) { if (pr.kind === 'fire') Audio3.play(pick(['projectile_explode_1', 'projectile_explode_2', 'projectile_explode_3', 'projectile_explode_4']), { pos: pr, vol: .9 }); Audio3.stop(pr.fly, .15); pr.mesh.setEnabled(false); this.projectiles.splice(i, 1); }
+      if (pr.snd) { pr.snd.pos = { x: pr.x, z: pr.z, f: pr.f }; AU.update3D(pr.snd); }
+      const hitP = pr.f === p.floor && d2(pr.x, pr.z, p.x, p.z) < .9 && Math.abs(pr.y - (WORLD.fy(p.floor) + 1)) < 1.6;
+      const hitW = !this.canStand(pr.x, pr.z, pr.f, .2) || pr.t > 4;
+      if (hitP || hitW) {
+        AU.play(pick(['projectile_explode_1', 'projectile_explode_2', 'projectile_explode_3', 'projectile_explode_4']), { pos: { x: pr.x, z: pr.z, f: pr.f }, vol: 1, reverb: true });
+        if (hitP) { p.health.damage(Math.round(C.BOSS.fire * RT.diff.dmg)); RT.shake = 1; HAP.damage(1); }
+        if (pr.snd) AU.stop(pr.snd, .1);
+        pr.mesh.dispose(); WORLD.projectiles.splice(WORLD.projectiles.indexOf(pr), 1);
+      }
+    }
+    // брошенные предметы
+    for (const m of WORLD.movables) {
+      if (!m.flying) continue;
+      m.vy -= 16 * dt; m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt;
+      m.mesh.position.set(m.x, m.y, m.z); m.mesh.rotation.x += dt * 8;
+      if (m.flySnd) { m.flySnd.pos = { x: m.x, z: m.z, f: m.f }; AU.update3D(m.flySnd); }
+      const V = RT.voland;
+      if (V.spawned && V.mode === 'boss' && m.f === V.f && d2(m.x, m.z, V.x, V.z) < 1.4 && Math.abs(m.y - WORLD.fy(V.f)) < 3) {
+        V.hit(RT.diff.throw); m.flying = false; m.vx = m.vz = 0; m.vy = 0; m.y = WORLD.fy(m.f);
+        if (m.flySnd) { AU.stop(m.flySnd, .1); m.flySnd = null; }
+        this.knock(m); continue;
+      }
+      if (m.y <= WORLD.fy(m.f) || !this.canStand(m.x, m.z, m.f, .2)) {
+        m.flying = false; m.y = WORLD.fy(m.f); m.vy = 0; m.vx *= .3; m.vz *= .3;
+        if (m.flySnd) { AU.stop(m.flySnd, .1); m.flySnd = null; }
+        AU.play(m.mass > 8 ? 'crash' : 'fall', { pos: { x: m.x, z: m.z, f: m.f }, vol: .9 });
+        RT.noise(m.x, m.z, m.f, C.HEAR.break, 'break'); this.knock(m);
+      }
     }
   },
-  _bossDefeated() {
-    const V = this.voland; V.mode = 'dead'; Mu.stop(.8);
-    Audio3.play('boss_defeated', { vol: 1 });
-    let s = 1; const spin = setInterval(() => { s -= .05; V.mesh.scaling.setAll(Math.max(.01, s)); V.mesh.rotation.y += .5; if (s <= .05) { clearInterval(spin); V.mesh.setEnabled(false); } }, 50);
-    this.stats.boss = true;
-    setTimeout(() => { Audio3.play('key_appear', { vol: 1 }); const X = this.extra; const m = this._box('ek', .34, .06, .14, 0, 0, 0, X.gold, false); m.position.set(V.x, (V.f - 1) * FLOORH + .3, V.z); m.isPickable = true; const pk = { type: 'exitKey', x: V.x, z: V.z, f: V.f, y: (V.f - 1) * FLOORH + .8, vy: 0, bounces: 0, rest: false, spin: 0, mesh: m, got: false }; m.metadata = { pickup: pk }; this.pickups.push(pk); this._toast('Ключ от выхода появился!'); }, 1200);
-  },
-  _screamer() { const el = this.hud.stream; el.style.display = 'flex'; el.style.opacity = '1'; Audio3.play(pick(['scary_2', 'scary_6', 'scary_9']), { vol: 1 }); this.player.health.scare(2); this.shake = 1; setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.style.display = 'none', 400); }, 600); },
-  _dmgFlash() { this._dmgF = .85; },
-  _lightning() { const ws = this.windows.filter(w => w.f === this.camPos.f); const w = ws.length ? pick(ws) : pick(this.windows); if (!w) return; w.mesh.material.emissiveColor = new B.Color3(.95, .97, 1); this.amb.intensity = 1.4; if (this._pipe) this._pipe.imageProcessing.exposure = 1.8; setTimeout(() => { w.mesh.material.emissiveColor = new B.Color3(.1, .14, .3); this.amb.intensity = .5; if (this._pipe) this._pipe.imageProcessing.exposure = 1.08; }, 180); setTimeout(() => Audio3.play('storm_' + rndI(1, 9), { pos: { x: w.x, y: (w.f - 1) * FLOORH + 2.4, z: w.z, f: w.f }, vol: 1 }), 200 + d2(w.x, w.z, this.camPos.x, this.camPos.z) * 40); },
+  knock(m) {
+    if (m.fallen) return; m.fallen = true;
+    AU.play(m.kind === 'vase' ? 'break_1' : m.mass > 10 ? 'floor_sink_1' : 'fall', { pos: { x: m.x, z: m.z, f: m.f }, vol: .9 });
+    RT.noise(m.x, m.z, m.f, C.HEAR.break, 'break'); HAP.spatial({ x: m.x, z: m.z, f: m.f }, [20, 40, 30]);
+    if (m.kind === 'vase') { const c = WORLD.containers.find(c => c.mesh === m.mesh && !c.opened); if (c) QUEST.openContainer(c, true); m.mesh.setEnabled(false); }
+  }
+};
 
-  // ---------- вход / показ ----------
-  async _enterWorld() {
-    clearInterval(this._hintTimer);
-    const load = this._loadEls.root; load.classList.add('gone'); await new Promise(r => setTimeout(r, 620)); load.remove();
-    if (this._loaderTick) { this._loadScene.onBeforeRenderObservable.remove(this._loaderTick); this._loaderTick = null; }
-    this._tunnel.forEach(t => t.m.dispose()); this._lglow?.dispose(); this._loadScene.dispose();
-    this.player = { x: this.R['zal'].x + this.R['zal'].w / 2, z: this.R['zal'].z + this.R['zal'].d - 3, floor: 1, health: new Health(), inv: {}, alive: true, bob: 0, distAcc: 0 };
-    this.cam.position.set(this.player.x, EYE, this.player.z);
-    this.cam.rotation.set(0, Math.PI, 0);
-    this.state = 'on'; this.mode = 'intro'; this._introT = 0; this.running = true;
-    this._last = performance.now();
-    this._loopObs = this.scene.onBeforeRenderObservable.add(() => this._tick());
-    Mu.play('mansion_show', .85);
-    this._toast(this.mobile ? 'Показ особняка...' : 'Показ особняка...');
-  },
-  _intro(dt) {
-    this._introT += dt; const t = this._introT, cam = this.cam;
-    const r1 = this.R['r107'], r2 = this.R['r108'], hall = this.R['zal'];
-    const views = [
-      { t: 0, r: r1, orbit: .9 }, { t: 2.2, r: r2, orbit: -.9 },
-      { t: 4.5, r: hall, orbit: .6, hi: 1.4 }, { t: 6.5, r: hall, orbit: -.6, hi: 1.8 },
-      { t: 8.7, fp: true }, { t: 11, unlock: true }
-    ];
-    let i = 0; while (i < views.length - 1 && t >= views[i + 1].t) i++;
-    const v = views[i];
-    if (v.fp || v.unlock) { const p = this.player; cam.position.set(p.x, EYE, p.z); cam.rotation.set(0, Math.PI, 0); }
-    else { const seg = views[i + 1].t - v.t; const k = clamp((t - v.t) / seg, 0, 1); const ang = v.orbit * k; const cx = v.r.x + v.r.w / 2, cz = v.r.z + v.r.d / 2; cam.position.set(cx + Math.cos(ang) * v.r.w * .3, (v.r.f - 1) * FLOORH + 2.2 + (v.hi || 0), cz + Math.sin(ang) * v.r.d * .3); cam.rotation.set(.12, Math.atan2(cx - cam.position.x, cz - cam.position.z) + Math.PI, 0); }
-    if (i === 0 && t < .05) this._roomName(r1.name);
-    if (Math.abs(t - 2.2) < dt) this._roomName(r2.name);
-    if (Math.abs(t - 4.5) < dt) this._roomName(hall.name);
-    if (Math.abs(t - 6.5) < dt) this._roomName(hall.name);
-    if (v.unlock && !this._unlocked) { this._unlocked = true; this.mode = 'play'; this.hud.root.classList.add('playing'); Mu.stop(.8); Mu.play('start_theme', .85); Audio3.loop('noise', { x: this.player.x, y: EYE, z: this.player.z, f: 1 }, .3, 'amb'); this._startT = C.START_TIMER; this._toast('1 минута тишины... Потом придёт ОН'); }
-  },
+// ================= HEALTH =================
+class Health {
+  constructor() { this.hp = 100; this.cap = 100; this.pulse = C.PULSE.calm; this.target = C.PULSE.calm; this.fear = 0; this.fearT = 0; this.lastDmg = -99; this.regenAcc = 0; this.beat = 0; this.invuln = 0; this.stamina = 100; this.heartGain = 0; }
+  update(dt) {
+    this.pulse = lerp(this.pulse, this.target, dt * 1.6);
+    if (this.fear > 0) { this.fearT -= dt; if (this.fearT <= 0) { this.fear = 0; this.target = C.PULSE.calm; this.cap = 100; } }
+    if (this.invuln > 0) this.invuln -= dt;
+    if (RT.time - this.lastDmg > C.REGEN_DELAY && this.hp < this.cap && this.fear === 0) {
+      this.regenAcc += dt; if (this.regenAcc >= 1) { this.regenAcc = 0; this.hp = Math.min(this.cap, this.hp + 1); }
+    }
+    if (RT.player.running) { this.stamina = Math.max(0, this.stamina - C.STAM.drain * dt); if (this.stamina <= 0) RT.player.running = false; }
+    else this.stamina = Math.min(100, this.stamina + C.STAM.regen * dt);
+    this.heartGain = lerp(this.heartGain, this.fear > 0 ? clamp((this.pulse - 80) / 60, 0, 1) : 0, dt * 1.4);
+    this.beat += dt * this.pulse / 60;
+    if (this.beat >= 1) { this.beat -= 1; if (this.heartGain > .05) { AU.heart(this.pulse > 110, .2 + .6 * this.heartGain); HAP.heartbeat(this.heartGain); } }
+  }
+  damage(a) {
+    if (this.invuln > 0 || RT.over) return false;
+    this.hp = Math.max(0, this.hp - a); this.invuln = C.INVULN; this.lastDmg = RT.time; this.regenAcc = 0;
+    AU.play('damage', { vol: .9 }); RT.hud?.flashDamage(); HAP.damage(a / 20);
+    if (this.hp <= 0) QUEST.die();
+    return true;
+  }
+  heal(n) { this.hp = Math.min(this.cap, this.hp + n); AU.play('heal', { vol: .7 }); }
+  scare(level) {
+    this.fear = level; this.fearT = rnd(C.FEAR_T[0], C.FEAR_T[1]);
+    this.target = level === 2 ? C.PULSE.heavy : C.PULSE.light;
+    if (level === 2) { this.cap = C.HEAVY_CAP; this.hp = Math.min(this.hp, this.cap); }
+    AU.play('heart_jump', { vol: .9 }); HAP.scare(level); RT.shake = Math.max(RT.shake, level === 2 ? 1 : .5);
+  }
+}
 
-  // ---------- цикл ----------
-  _tick() {
-    if (!this.running || !this.cam) return;
-    const now = performance.now(); const dt = Math.min(.05, (now - this._last) / 1000); this._last = now;
-    if (this.paused) return;
-    try {
-      if (this.mode === 'intro') this._intro(dt);
-      else if (this.mode === 'play') this._play(dt);
-      else if (this.mode === 'dead') this._deathTick(dt);
-      else if (this.mode === 'won') this._winTick(dt);
-      this._doorsAnim(dt); this._pickupsPhys(dt); this._movPhys(dt); this._projUpdate(dt);
-      if (this.mode === 'play') this._volandUpdate(dt);
-      this._camera(dt); this._hud(dt);
-    } catch (e) { L('tick', 'ошибка кадра', ['_tick()'], e, 'error'); }
+// ================= PLAYER =================
+const PLAYER = {
+  x: 0, z: 0, floor: 1, health: null, running: false, crouch: false, flashOn: true,
+  bob: 0, distAcc: 0, keys: {}, joy: { x: 0, y: 0, id: null }, look: { id: null, lx: 0, ly: 0 },
+  held: null, bursting: false, flashCharge: 0, flashCd: 0, aimTarget: null,
+  init() {
+    this.health = new Health();
+    const sp = MAP.spawn; this.x = sp.x * S; this.z = sp.z * S; this.floor = sp.f; RT.yaw = sp.yaw; RT.pitch = 0;
+    const kb = (e, down) => {
+      const k = e.key.toLowerCase(); this.keys[k] = down;
+      if (!down) return;
+      if (RT.mode === 'dialogue' && (k === ' ' || k === 'e' || k === 'enter')) { QUEST.advanceDialogue(); e.preventDefault(); return; }
+      if (k === 'escape') { Game1.togglePause(); e.preventDefault(); return; }
+      if (RT.paused || RT.over) return;
+      if (k === 'e') this.action();
+      if (k === 'f') this.toggleFlash();
+      if (k === 'c') this.toggleCrouch();
+      if (k === 'shift') this.running = true;
+      if (k === 'q') this.startBurst();
+      if (k === 'tab') { RT.hud.gbToggleMap(); e.preventDefault(); }
+    };
+    RT.on(document, 'keydown', e => kb(e, true));
+    RT.on(document, 'keyup', e => { const k = e.key.toLowerCase(); this.keys[k] = false; if (k === 'shift') this.running = false; if (k === 'q') this.releaseBurst(); });
+    RT.on(RT.canvas, 'click', () => { if (!RT.isMobile && !RT.paused && !RT.over && RT.mode === 'play') RT.canvas.requestPointerLock?.(); });
+    RT.on(document, 'mousemove', e => {
+      if (document.pointerLockElement !== RT.canvas || RT.paused) return;
+      RT.yaw += e.movementX * .0022; RT.pitch = clamp(RT.pitch + e.movementY * .0022, -1.35, 1.35);
+    });
+    RT.on(document, 'mousedown', e => { if (document.pointerLockElement === RT.canvas && e.button === 0 && RT.mode === 'play') this.action(); });
+    this.bindTouch();
   },
-  _doorsAnim(dt) { for (const [, d] of this.doors) { d.angle = lerp(d.angle, d.target, dt * 5); d.panel.rotation.y = d.angle; d.panel.checkCollisions = Math.abs(d.angle) < .35 && !d.open; } for (const c of this.containers) if (c.opened && c.openAngle < 1) c.openAngle = Math.min(1, c.openAngle + dt * 3); },
-  _pickupsPhys(dt) {
-    for (const pk of this.pickups) { if (pk.got) continue;
-      if (!pk.rest) { pk.vy -= 9.8 * dt; pk.y += pk.vy * dt; const fy = (pk.f - 1) * FLOORH + .12; if (pk.y <= fy) { pk.y = fy; pk.vy *= -.45; pk.bounces++; if (pk.keyId) { if (pk.bounces === 1) Audio3.play('key_drop_1', { pos: pk, vol: .8 }); if (pk.bounces === 2) Audio3.play('key_drop_2', { pos: pk, vol: .7 }); } if (pk.heart && pk.bounces >= 3 + rndI(0, 2)) { pk.rest = true; pk.vy = 0; } if (!pk.heart && pk.bounces >= 2) { pk.rest = true; pk.vy = 0; } if (Math.abs(pk.vy) < .5) { pk.rest = true; pk.vy = 0; } } }
-      else pk.spin += dt * 2;
-      pk.mesh.position.set(pk.x, pk.y, pk.z); pk.mesh.rotation.y = pk.spin;
-      if (pk.rest && !pk.got && pk.f === this.camPos.f && d2(pk.x, pk.z, this.camPos.x, this.camPos.z) < 1.1) this._collect(pk);
+  bindTouch() {
+    const hud = RT.hud;
+    const joy = hud.el.joy, knob = hud.el.joyKnob;
+    const setJoy = e => {
+      const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      let dx = (e.clientX - cx) / (r.width / 2), dy = (e.clientY - cy) / (r.height / 2);
+      const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
+      this.joy.x = dx; this.joy.y = dy;
+      knob.style.transform = `translate(calc(-50% + ${dx * 34}px), calc(-50% + ${dy * 34}px))`;
+    };
+    RT.on(joy, 'pointerdown', e => { this.joy.id = e.pointerId; joy.setPointerCapture(e.pointerId); setJoy(e); e.preventDefault(); });
+    RT.on(joy, 'pointermove', e => { if (e.pointerId === this.joy.id) setJoy(e); });
+    const endJoy = e => { if (e.pointerId === this.joy.id) { this.joy.id = null; this.joy.x = this.joy.y = 0; knob.style.transform = 'translate(-50%,-50%)'; } };
+    RT.on(joy, 'pointerup', endJoy); RT.on(joy, 'pointercancel', endJoy);
+    const look = hud.el.look;
+    RT.on(look, 'pointerdown', e => { this.look.id = e.pointerId; this.look.lx = e.clientX; this.look.ly = e.clientY; look.setPointerCapture(e.pointerId); e.preventDefault(); });
+    RT.on(look, 'pointermove', e => {
+      if (e.pointerId !== this.look.id || RT.paused) return;
+      RT.yaw += (e.clientX - this.look.lx) * .005; RT.pitch = clamp(RT.pitch + (e.clientY - this.look.ly) * .005, -1.35, 1.35);
+      this.look.lx = e.clientX; this.look.ly = e.clientY;
+    });
+    const endLook = e => { if (e.pointerId === this.look.id) this.look.id = null; };
+    RT.on(look, 'pointerup', endLook); RT.on(look, 'pointercancel', endLook);
+  },
+  toggleFlash() { this.flashOn = !this.flashOn; AU.play(this.flashOn ? 'flashlight_on' : 'flashlight_off', { vol: .8 }); HAP.tap(); RT.hud.el.bFlash.classList.toggle('on', this.flashOn); },
+  toggleCrouch() { this.crouch = !this.crouch; if (this.crouch) this.running = false; HAP.tap(); RT.hud.el.bCrouch.classList.toggle('on', this.crouch); },
+  toggleRun() { if (this.crouch) return; this.running = !this.running && this.health.stamina > 15; RT.hud.el.bRun.classList.toggle('on', this.running); HAP.tap(); },
+  startBurst() { if (this.flashCd > 0 || this.bursting || RT.mode !== 'play') return; this.bursting = true; this.flashCharge = 0; AU.chargeStart(); },
+  releaseBurst() {
+    if (!this.bursting) return; this.bursting = false; AU.chargeStop();
+    const p = clamp(this.flashCharge / C.FLASH_MAX, .15, 1);
+    AU.flashBurst(p); this.flashCd = C.FLASH_CD; RT.hud.flashWhite(p);
+    const V = RT.voland;
+    if (V.spawned && V.f === this.floor) {
+      const d = d2(V.x, V.z, this.x, this.z);
+      const ang = Math.atan2(V.x - this.x, V.z - this.z) - RT.yaw;
+      if (d < 14 * p + 4 && Math.abs(Math.sin(ang)) < .8 && Math.cos(ang) > 0 && NAV.los({ x: this.x, z: this.z, f: this.floor }, { x: V.x, z: V.z, f: V.f })) V.blind(rnd(C.BLIND[0], C.BLIND[1]) * p + C.BLIND[0] * (1 - p));
+    }
+    this.flashCharge = 0;
+  },
+  aim() {
+    const sc = RT.scene, ray = RT.cam.getForwardRay(C.INTERACT);
+    const hit = sc.pickWithRay(ray, m => m.metadata && m.metadata.interact);
+    if (hit?.hit && hit.pickedMesh) {
+      const md = hit.pickedMesh.metadata;
+      if (md.interact === 'door') { const d = WORLD.doors.get(md.id); return { type: 'door', obj: d, allowed: d.state !== 'hard' && d.state !== 'sealed' && (d.state !== 'locked' || RT.stats.keys > 0), label: d.state === 'locked' ? (RT.stats.keys > 0 ? 'Открыть ключом' : 'Заперто') : d.state === 'hard' ? 'Наглухо закрыто' : d.state === 'sealed' ? 'Запечатано' : d.state === 'open' ? 'Закрыть' : 'Открыть' }; }
+      if (md.interact === 'container') { const c = WORLD.containers.find(c => c.cid === md.cid); if (c && !c.opened) return { type: 'container', obj: c, allowed: true, label: 'Открыть' }; }
+      if (md.interact === 'pickup') { const pk = WORLD.pickups.find(p => p.id === md.pid); if (pk && !pk.taken) return { type: 'pickup', obj: pk, allowed: true, label: pk.kind === 'coin' ? 'Поднять монеты' : pk.kind === 'heart' ? 'Поднять сердце' : pk.kind === 'exitkey' ? 'Ключ от выхода' : 'Поднять ключ' }; }
+      if (md.interact === 'movable') { const m = WORLD.movables.find(m => m.id === md.mvid); if (m) return { type: 'movable', obj: m, allowed: true, label: this.held ? 'Бросить' : RT.voland?.mode === 'boss' ? 'Взять' : 'Двинуть' }; }
+      if (md.interact === 'exit') return { type: 'exit', obj: WORLD.exitDoor, allowed: WORLD.exitDoor.state === 'ready' || (RT.stats.exitKey && WORLD.exitDoor.state === 'chained'), label: WORLD.exitDoor.state === 'ready' ? 'Открыть выход' : RT.stats.exitKey ? 'Снять цепи' : 'Цепи. Нужен ключ' };
+      if (md.interact === 'radio') return { type: 'radio', obj: md, allowed: true, label: 'Радио' };
+      if (md.interact === 'gramophone') return { type: 'gramophone', obj: md, allowed: true, label: 'Граммофон' };
+    }
+    if (this.held) return { type: 'throw', obj: this.held, allowed: true, label: 'Бросить' };
+    return null;
+  },
+  action() {
+    if (RT.paused || RT.over) return;
+    if (RT.mode === 'dialogue') { QUEST.advanceDialogue(); return; }
+    if (RT.mode !== 'play') return;
+    const t = this.aim(); HAP.action();
+    if (!t) { if (this.held) this.throwHeld(); return; }
+    switch (t.type) {
+      case 'door': QUEST.useDoor(t.obj); break;
+      case 'container': QUEST.openContainer(t.obj); break;
+      case 'pickup': QUEST.collect(t.obj); break;
+      case 'movable': if (this.held) this.throwHeld(); else if (RT.voland?.mode === 'boss' && t.obj.throwable) this.grab(t.obj); else this.push(t.obj); break;
+      case 'throw': this.throwHeld(); break;
+      case 'exit': QUEST.useExit(); break;
+      case 'radio': AU.play(pick(['radio_1', 'radio_2', 'radio_3']), { vol: .7, pos: { x: this.x, z: this.z, f: this.floor } }); RT.noise(this.x, this.z, this.floor, C.HEAR.loot, 'loot'); break;
+      case 'gramophone': AU.loop('gramophone', 'gramo', { vol: .5, pos: { x: this.x, z: this.z, f: this.floor } }); RT.noise(this.x, this.z, this.floor, C.HEAR.loot, 'loot'); break;
     }
   },
-  _movPhys(dt) {
-    for (const m of this.movables) { if (m.held) continue;
-      m.x += m.vx * dt; m.z += m.vz * dt; m.vx *= Math.exp(-dt * 3.2); m.vz *= Math.exp(-dt * 3.2);
-      const r = this.roomAt(m.x, m.z, m.f); if (!r) { m.x -= m.vx * dt * 2; m.z -= m.vz * dt * 2; m.vx *= -.4; m.vz *= -.4; }
-      if (m.f === this.camPos.f) { const dd = d2(m.x, m.z, this.camPos.x, this.camPos.z); if (dd < m.size + .5 && !m.fallen) { const push = (this.player.health.running ? 3.4 : 1.8) / m.mass; m.vx += (m.x - this.camPos.x) / (dd || 1) * push; m.vz += (m.z - this.camPos.z) / (dd || 1) * push; if (push > 1.2 / m.mass * 2) this._knock(m); } }
-      m.mesh.position.x = m.x; m.mesh.position.z = m.z;
-    }
+  grab(m) { this.held = m; m.held = true; AU.play('throw', { vol: .5 }); RT.hud.toast('Предмет в руках. Действие — бросить.'); },
+  throwHeld() {
+    const m = this.held; if (!m) return; this.held = null; m.held = false; m.flying = true;
+    const dir = RT.cam.getDirection(B.Axis.Z);
+    m.x = this.x + dir.x; m.z = this.z + dir.z; m.y = RT.camPos.y;
+    m.vx = dir.x * 15; m.vz = dir.z * 15; m.vy = 3 - RT.pitch * 8;
+    m.flySnd = AU.play('item_fly', { vol: .7, pos: { x: m.x, z: m.z, f: m.f }, loop: true, tag: 'fly' + m.id });
+    AU.play('throw', { vol: .9 }); RT.noise(m.x, m.z, m.f, C.HEAR.throw, 'throw');
   },
-  _camera(dt) {
-    const p = this.player; if (!p) return;
-    const y = (p.floor - 1) * FLOORH + (this.flags.crouch ? EYE_CROUCH : EYE) + Math.sin(p.bob) * .035;
-    if (this.mode === 'dead') { this._deathT += dt; const k = clamp(this._deathT / C.DEATH.fall, 0, 1); this.cam.position.set(p.x, lerp(y, (p.floor - 1) * FLOORH + .4, k * k), p.z); this.cam.rotation.set(0, this.look.yaw, k * Math.PI / 2); this.camPos = { x: p.x, y: this.cam.position.y, z: p.z, f: p.floor }; return; }
-    if (this.mode !== 'intro') { this.cam.position.set(p.x, y, p.z); this.cam.rotation.set(this.look.pitch, this.look.yaw, this._shakeRot || 0); }
-    this.camPos = { x: this.cam.position.x, y: this.cam.position.y, z: this.cam.position.z, f: p.floor };
-    this.flash.position.copyFrom(this.cam.position);
-    const dir = new B.Vector3(Math.sin(this.look.yaw) * Math.cos(this.look.pitch), -Math.sin(this.look.pitch), Math.cos(this.look.yaw) * Math.cos(this.look.pitch));
-    this.flash.direction.copyFrom(dir);
-    this.flash.intensity = this.flags.flash ? 3.4 + (this.bursting ? this.flashCharge * .5 : 0) : 0;
+  push(m) {
+    const dir = RT.cam.getDirection(B.Axis.Z);
+    m.vx += dir.x * 6 / m.mass; m.vz += dir.z * 6 / m.mass;
+    AU.play('fall', { vol: .4, pos: { x: m.x, z: m.z, f: m.f } });
+    RT.noise(m.x, m.z, m.f, C.HEAR.loot, 'loot');
+    if (m.mass < 5) NAV.knock(m);
   },
-  _play(dt) {
-    const p = this.player, S = this.stats; S.time += dt;
-    p.health.update(dt);
-    // движение
-    const k = this.keys, jv = this.touch.joyVec;
+  update(dt) {
+    const k = this.keys;
     let f = 0, s = 0;
     if (k['w'] || k['arrowup'] || k['ц']) f += 1; if (k['s'] || k['arrowdown'] || k['ы']) f -= 1;
     if (k['d'] || k['arrowright'] || k['в']) s += 1; if (k['a'] || k['arrowleft'] || k['ф']) s -= 1;
-    if (Math.abs(jv.y) > .15) f -= jv.y; if (Math.abs(jv.x) > .15) s += jv.x;
-    const len0 = Math.hypot(f, s); if (len0 > 1) { f /= len0; s /= len0; }
-    const sp = C.WALK * p.health.speed(this.flags.crouch) * dt;
-    const fx = Math.sin(this.look.yaw), fz = Math.cos(this.look.yaw), rx = Math.cos(this.look.yaw), rz = -Math.sin(this.look.yaw);
-    const vx = (fx * f + rx * s) * sp, vz = (fz * f + rz * s) * sp;
-    if (this.canStand(p.x + vx, p.z, p.floor)) p.x += vx;
-    if (this.canStand(p.x, p.z + vz, p.floor)) p.z += vz;
+    if (Math.abs(this.joy.y) > .15) f -= this.joy.y; if (Math.abs(this.joy.x) > .15) s += this.joy.x;
+    const l = Math.hypot(f, s); if (l > 1) { f /= l; s /= l; }
+    const spd = (this.crouch ? C.CROUCH : this.running && this.health.stamina > 0 ? C.RUN : C.WALK) * dt;
+    const fx = Math.sin(RT.yaw), fz = Math.cos(RT.yaw), rx = Math.cos(RT.yaw), rz = -Math.sin(RT.yaw);
+    const vx = (fx * f + rx * s) * spd, vz = (fz * f + rz * s) * spd;
+    if (NAV.canStand(this.x + vx, this.z, this.floor)) this.x += vx;
+    if (NAV.canStand(this.x, this.z + vz, this.floor)) this.z += vz;
     const moved = Math.hypot(vx, vz);
-    if (moved > .0001) { p.distAcc += moved; const stride = p.health.running ? 1.9 : this.flags.crouch ? 1.5 : 1.5; if (p.distAcc >= stride) { p.distAcc = 0; const r = this.roomAt(p.x, p.z, p.floor); const kind = r ? (r.type === 'lux' ? 'carpet' : (r.type === 'toilet' || r.type === 'stairs' || r.type === 'attic' || r.type === 'stone') ? 'stone' : r.type === 'balcony' ? 'wood' : 'floor') : 'wood'; Audio3.step(kind, { x: p.x, y: this.camPos.y, z: p.z, f: p.floor }, this.flags.crouch ? .12 : p.health.running ? .6 : .42); if (!this.flags.crouch) this.noise(p.x, p.z, p.health.running ? 8 : 4, p.floor); } p.bob += dt * (p.health.running ? 14 : this.flags.crouch ? 5 : 9); }
+    if (moved > .0001) {
+      this.distAcc += moved;
+      const stride = this.running ? 2.1 : 1.6;
+      if (this.distAcc >= stride) {
+        this.distAcc = 0;
+        const r = NAV.roomAt(this.x, this.z, this.floor);
+        const kind = r ? (r.type === 'lux' ? 'carpet' : r.type === 'toilet' || r.type === 'stone' ? 'stone' : r.type === 'balcony' ? 'wood' : r.type === 'corridor' ? 'carpet' : 'floor') : 'wood';
+        AU.step(kind, { x: this.x, z: this.z, f: this.floor }, this.crouch ? .1 : this.running ? .6 : .4);
+        if (!this.crouch) RT.noise(this.x, this.z, this.floor, this.running ? C.HEAR.run : C.HEAR.walk, 'step');
+      }
+      this.bob += dt * (this.running ? 14 : this.crouch ? 5 : 9);
+    }
     // лестницы
-    const room = this.roomAt(p.x, p.z, p.floor);
-    if (room && (room.up || room.down)) { const c = { x: room.x + room.w / 2, z: room.z + room.d / 2 }; if (d2(p.x, p.z, c.x, c.z) < 1.6 * S) { const to = room.up || room.down; const tr = this.R[to]; if (tr && tr.f !== p.floor && !(to === 'boss' && !p.inv?.k4f)) { p.floor = tr.f; p.x = tr.x + tr.w / 2; p.z = tr.z + tr.d / 2; this.cam.position.y = (tr.f - 1) * FLOORH + EYE; Audio3.step('wood', { x: p.x, y: this.camPos.y, z: p.z, f: p.floor }, .5); } } }
-    // комната → баннер + амбиент
-    if (room && room.id !== this._room) { this._room = room.id; this._roomName(room.name); this._ambience(room); }
+    for (const st of WORLD.stairs) {
+      if (st.f !== this.floor || d2(this.x, this.z, st.x, st.z) > st.r) continue;
+      if (st.gate === 'k4f' && !RT.stats.k4f) { if (!this._gateT || RT.time - this._gateT > 3) { this._gateT = RT.time; RT.hud.toast('Чердак заперт. Нужен ключ 4 этажа (15 дверей).'); AU.play('door_locked_1', { vol: .7 }); } continue; }
+      let dest = null;
+      if (st.to === 'f2south') dest = { x: 16 * S, z: 19.2 * S, f: 2 };
+      else { const tr = MAP.room(st.to); if (tr) dest = { x: (tr.x + tr.w / 2) * S, z: (tr.z + tr.d / 2) * S, f: tr.f }; }
+      if (dest && dest.f !== this.floor) {
+        this.floor = dest.f; this.x = dest.x; this.z = dest.z;
+        AU.step('wood', { x: this.x, z: this.z, f: this.floor }, .6);
+        RT.hud.blink();
+        if (dest.f === 4 && RT.quest.phase === 'k4f') QUEST.enterBossRoom();
+      }
+      break;
+    }
+    // смена комнаты
+    const room = NAV.roomAt(this.x, this.z, this.floor);
+    if (room && room.id !== this._room) {
+      const prev = this._room; this._room = room.id;
+      RT.hud.roomName(room.name); QUEST.ambience(room);
+      if (prev && MAP.room(prev)?.door && room.type === 'corridor' && Math.random() < C.FLYBY) RT.voland.flyby();
+    }
+    // вспышка
+    if (this.bursting) this.flashCharge = Math.min(C.FLASH_MAX, this.flashCharge + dt);
+    if (this.flashCd > 0) this.flashCd = Math.max(0, this.flashCd - dt);
+    // удержание предмета
+    if (this.held) { const dir = RT.cam.getDirection(B.Axis.Z); this.held.mesh.position.set(this.x + dir.x * 1.6, RT.camPos.y - .3, this.z + dir.z * 1.6); this.held.x = this.x + dir.x * 1.6; this.held.z = this.z + dir.z * 1.6; this.held.y = RT.camPos.y - .3; }
+    this.health.update(dt);
+    this.aimTarget = this.aim();
+    // победа: проход через выход
+    if (WORLD.exitDoor.state === 'open' && this.floor === 1 && this.z > 31.5 * S && Math.abs(this.x - WORLD.exitDoor.x) < EXITW) QUEST.win();
+  },
+  camera(dt) {
+    const y = WORLD.fy(this.floor) + (this.crouch ? EYE_CROUCH : EYE) + Math.sin(this.bob) * .035;
+    if (RT.mode === 'dead') {
+      const k = clamp(QUEST.deathT / C.DEATH.fall, 0, 1);
+      RT.cam.position.set(this.x, lerp(y, WORLD.fy(this.floor) + .4, easeIn(k)), this.z);
+      RT.cam.rotation.set(RT.pitch * (1 - k), RT.yaw, k * Math.PI / 2);
+    } else if (RT.mode === 'portal') {
+      const p = WORLD.painting, k = easeIn(clamp(QUEST.portalT / 2.5, 0, 1));
+      RT.cam.position.set(lerp(this.x, p.x, k), lerp(y, p.y, k), lerp(this.z, p.z + .5, k));
+      RT.cam.rotation.set(0, Math.atan2(p.x - this.x, p.z - this.z), k * 2);
+      RT.cam.fov = lerp(.9, 1.6, k);
+    } else {
+      RT.cam.position.set(this.x, y, this.z);
+      RT.cam.rotation.set(RT.pitch, RT.yaw, RT.shake > 0 ? Math.sin(performance.now() * .05) * .012 * RT.shake : 0);
+      RT.cam.fov = lerp(RT.cam.fov, this.running ? 1.0 : .9, dt * 4);
+    }
+    RT.camPos = { x: RT.cam.position.x, y: RT.cam.position.y, z: RT.cam.position.z, f: this.floor };
+    WORLD.flash.position.copyFrom(RT.cam.position);
+    WORLD.flash.direction = RT.cam.getDirection(B.Axis.Z);
+    WORLD.flash.intensity = this.flashOn && RT.mode !== 'dead' ? 3.2 + (this.bursting ? this.flashCharge * .3 : 0) : 0;
+    if (RT.shake > 0) RT.shake = Math.max(0, RT.shake - dt * 1.8);
+  }
+};
+
+// ================= VOLAND: ИИ + скримеры + босс =================
+const VOLAND = {
+  spawned: false, mode: 'dormant', x: 0, z: 0, f: 1, hp: C.BOSS.hp, mesh: null, eyes: [],
+  target: null, stateT: 0, blindT: 0, scareCd: 12, losT: 0, corner: null, stuckT: 0, lastX: 0, lastZ: 0,
+  fireCd: 3, dashCd: 0, flybyEnt: null, peekEnt: null, seenBoss: false,
+  init() {
+    const W = MAT.W, g = new B.TransformNode('voland', RT.scene);
+    this.cyl('vCloak', 2.6, .7, 1.6, W.dark, 0, 1.3, 0, g, 14);
+    this.sph('vHead', .75, W.paper, 0, 2.75, 0, g);
+    this.cyl('vHat', .5, .55, .6, W.dark, 0, 3.2, 0, g, 14);
+    const e1 = this.sph('vE1', .12, W.eye, -.16, 2.8, .32, g), e2 = this.sph('vE2', .12, W.eye, .16, 2.8, .32, g);
+    this.eyes = [e1, e2];
+    g.setEnabled(false); this.mesh = g;
+    WORLD.projectiles = [];
+  },
+  spawn() {
+    const far = NAV.farthest({ x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor });
+    this.x = far.x; this.z = far.z; this.f = far.f; this.spawned = true; this.mode = 'roam';
+    this.mesh.setEnabled(true); this.syncMesh();
+    AU.play('scary_1', { vol: 1, reverb: true }); HAP.scare(1);
+    RT.hud.toast('Что-то вошло в особняк...'); RT.hud.gbPing('СИГНАЛ: ДВИЖЕНИЕ');
+  },
+  despawn() { this.spawned = false; this.mode = 'dormant'; this.mesh.setEnabled(false); AU.stopLoop('chase', 1); AU.play('boo_vanish', { vol: .8 }); },
+  syncMesh() { this.mesh.position.set(this.x, WORLD.fy(this.f) + Math.sin(performance.now() * .002) * .1, this.z); this.mesh.rotation.y = Math.atan2(PLAYER.x - this.x, PLAYER.z - this.z); },
+  hear(x, z, f, r, type) {
+    if (!this.spawned || this.mode === 'boss' || this.mode === 'blind' || this.blindT > 0) return;
+    const d = d2(x, z, this.x, this.z) + Math.abs(f - this.f) * 8;
+    if (d > r * RT.diff.hear) return;
+    if (this.mode === 'chase') return;
+    this.target = { x, z, f }; this.mode = 'investigate'; this.stateT = 0;
+  },
+  blind(t) {
+    if (!this.spawned) return;
+    this.blindT = t; this.mode = 'blind'; this.corner = null; this.target = null;
+    AU.stopLoop('chase', .5); AU.play(pick(['voland_hit_1', 'voland_hit_2']), { pos: { x: this.x, z: this.z, f: this.f }, vol: .9 });
+    RT.hud.toast('Воланд ослеплён!'); HAP.bossHit();
+  },
+  hit(dmg) {
+    this.hp = Math.max(0, this.hp - dmg);
+    AU.play(pick(['voland_hit_1', 'voland_hit_2']), { pos: { x: this.x, z: this.z, f: this.f }, vol: 1 });
+    HAP.bossHit(); RT.shake = Math.max(RT.shake, .4); RT.stats.hits++;
+    this.x += rnd(-1.5, 1.5); this.z += rnd(-1.5, 1.5);
+    if (this.hp <= 0) QUEST.bossDefeated();
+    else QUEST.bossMusic();
+  },
+  moveToward(tx, tz, tf, speed, dt) {
+    if (tf !== this.f) { const st = WORLD.stairs.find(s => s.f === this.f && ((s.to && MAP.room(s.to)?.f === tf) || (s.to === 'f2south' && tf === 2))); if (st && d2(this.x, this.z, st.x, st.z) < 2) { this.f = tf; const tr = MAP.room(st.to) || { x: 14, z: 18, w: 4, d: 2 }; this.x = (tr.x + tr.w / 2) * S; this.z = (tr.z + tr.d / 2) * S; } else { tx = st ? st.x : tx; tz = st ? st.z : tz; } }
+    const dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz);
+    if (d < .3) return true;
+    const vx = dx / d * speed * dt, vz = dz / d * speed * dt;
+    let moved = false;
+    if (NAV.canStand(this.x + vx, this.z, this.f, .45)) { this.x += vx; moved = true; }
+    if (NAV.canStand(this.x, this.z + vz, this.f, .45)) { this.z += vz; moved = true; }
+    if (!moved) {
+      for (const dr of WORLD.doors.values()) {
+        if (dr.f === this.f && dr.state === 'closed' && d2(this.x, this.z, dr.cx, dr.cz) < 2.2) { QUEST.setDoor(dr, 'open', true); break; }
+      }
+      this.stuckT += dt;
+    } else this.stuckT = 0;
+    return false;
+  },
+  update(dt) {
+    if (this.flybyEnt) this.updateFlyby(dt);
+    if (this.peekEnt) this.updatePeek(dt);
+    if (!this.spawned) return;
+    this.stateT += dt;
+    const p = { x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor };
+    const me = { x: this.x, z: this.z, f: this.f };
+    const dist = d2(this.x, this.z, PLAYER.x, PLAYER.z) + Math.abs(this.f - PLAYER.floor) * 10;
+    const see = NAV.los(me, p) && dist < (this.mode === 'boss' ? C.BOSS.seeRange : 13);
+    if (this.blindT > 0) { this.blindT -= dt; this.syncMesh(); if (this.blindT <= 0) { this.mode = this.hp < C.BOSS.hp && RT.quest.phase === 'boss' ? 'boss' : 'roam'; this.target = null; } return; }
+    if (this.mode === 'boss') { this.updateBoss(dt, see, dist); this.syncMesh(); return; }
+    // скримеры по кулдауну
+    this.scareCd -= dt;
+    if (this.scareCd <= 0 && RT.mode === 'play') { this.scareCd = rnd(20, 40); this.scare(p, dist); }
+    switch (this.mode) {
+      case 'roam': {
+        if (!this.target || this.stateT > 12) { this.target = NAV.randomWalkable(rndI(1, 3)); this.stateT = 0; }
+        if (see && dist < 12 && !PLAYER.crouch) { this.mode = 'chase'; this.stateT = 0; AU.loop('chase', 'chase', { vol: .8, bus: 'music' }); PLAYER.health.scare(1); break; }
+        if (this.moveToward(this.target.x, this.target.z, this.target.f, 2.2 * RT.diff.spd, dt) || this.stuckT > 2.5) { this.target = null; this.stuckT = 0; }
+        break;
+      }
+      case 'investigate': {
+        if (see && dist < 12) { this.mode = 'chase'; this.stateT = 0; AU.loop('chase', 'chase', { vol: .8, bus: 'music' }); PLAYER.health.scare(1); break; }
+        if (!this.target || this.moveToward(this.target.x, this.target.z, this.target.f, 3.2 * RT.diff.spd, dt) || this.stateT > 10) { this.mode = 'roam'; this.target = null; }
+        break;
+      }
+      case 'chase': {
+        if (see) { this.corner = { x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor }; this.losT = 0; this.moveToward(PLAYER.x, PLAYER.z, PLAYER.floor, 4.6 * RT.diff.spd, dt); }
+        else {
+          this.losT += dt;
+          if (this.corner) {
+            const arrived = this.moveToward(this.corner.x, this.corner.z, this.corner.f, 4.2 * RT.diff.spd, dt);
+            if (arrived) { this.corner = null; this.mode = 'investigate'; this.target = NAV.randomWalkable(this.f); AU.stopLoop('chase', 1); }
+          } else { this.mode = 'investigate'; AU.stopLoop('chase', 1); }
+          if (this.losT > 8) { this.mode = 'roam'; this.corner = null; AU.stopLoop('chase', 1); }
+        }
+        if (dist < 1.8 && this.f === PLAYER.floor && this.dashCd <= 0) { this.dashCd = 2; PLAYER.health.damage(Math.round(12 * RT.diff.dmg)); PLAYER.health.scare(2); RT.shake = 1; }
+        break;
+      }
+    }
+    if (this.dashCd > 0) this.dashCd -= dt;
+    // роняет вещи рядом
+    if (Math.random() < dt * .15) {
+      const near = WORLD.movables.find(m => !m.fallen && m.f === this.f && d2(m.x, m.z, this.x, this.z) < 2.5);
+      if (near) NAV.knock(near);
+    }
+    this.syncMesh();
+  },
+  updateBoss(dt, see, dist) {
+    if (see) { this.seenBoss = true; QUEST.bossMusic(); this.moveToward(PLAYER.x, PLAYER.z, PLAYER.floor, 3.4 * RT.diff.spd, dt); }
+    else { if (AU.musId !== 'boss_search') AU.music('boss_search', .8, 1.2); if (!this.target || this.stateT > 8) { this.target = { x: PLAYER.x + rnd(-6, 6), z: PLAYER.z + rnd(-6, 6), f: PLAYER.floor }; this.stateT = 0; } this.moveToward(this.target.x, this.target.z, this.target.f, 2.6 * RT.diff.spd, dt); }
+    this.fireCd -= dt;
+    if (see && this.fireCd <= 0 && dist > 3) {
+      this.fireCd = rnd(C.BOSS.fireCd[0], C.BOSS.fireCd[1]);
+      this.fireball();
+    }
+    if (dist < 2 && this.dashCd <= 0) { this.dashCd = 2.2; PLAYER.health.damage(Math.round(14 * RT.diff.dmg)); PLAYER.health.scare(2); RT.shake = 1; }
+    if (this.dashCd > 0) this.dashCd -= dt;
+  },
+  fireball() {
+    const W = MAT.W, y = WORLD.fy(this.f) + 2.2;
+    const m = WORLD.sph('fireball', .5, W.flame, this.x, y, this.z);
+    const dx = PLAYER.x - this.x, dz = PLAYER.z - this.z, d = Math.hypot(dx, dz) || 1;
+    const pr = { x: this.x, y, z: this.z, f: this.f, vx: dx / d * 11, vz: dz / d * 11, vy: (RT.camPos.y - y) / (d / 11), t: 0, mesh: m, snd: null };
+    pr.snd = AU.play(pick(['projectile_fly_1', 'projectile_fly_2', 'projectile_fly_3']), { vol: .8, pos: { x: this.x, z: this.z, f: this.f }, loop: true, tag: 'proj' + WORLD.projectiles.length });
+    WORLD.projectiles.push(pr);
+    AU.play('throw', { vol: .6, pos: { x: this.x, z: this.z, f: this.f } });
+  },
+  scare(p, dist) {
+    const roll = Math.random();
+    if (roll < .25 && dist > 6) { // за спиной
+      const bx = p.x - Math.sin(RT.yaw) * 2.2, bz = p.z - Math.cos(RT.yaw) * 2.2;
+      if (NAV.canStand(bx, bz, p.f, .4)) { this.peekEnt = { type: 'back', x: bx, z: bz, f: p.f, t: 0 }; this.mesh.position.set(bx, WORLD.fy(p.f), bz); AU.play('scary_' + rndI(2, 11), { vol: .6, pos: { x: bx, z: bz, f: p.f } }); }
+    } else if (roll < .45) { // подглядывает из угла
+      const t = NAV.randomWalkable(p.f);
+      this.peekEnt = { type: 'peek', x: t.x, z: t.z, f: t.f, t: 0 };
+    } else if (roll < .7) { // фейковый звук
+      AU.play(pick(['fall', 'crash', 'break_1']), { pos: { x: p.x + rnd(-8, 8), z: p.z + rnd(-8, 8), f: p.f }, vol: .8, reverb: true });
+    } else if (dist < 10) { // джампскер
+      RT.hud.jumpscare(); PLAYER.health.scare(2); AU.play('scary_' + rndI(2, 11), { vol: 1 }); AU.laugh();
+    }
+  },
+  doorPeek(door) {
+    if (!this.spawned || Math.random() > .25) return;
+    this.peekEnt = { type: 'door', x: door.cx, z: door.cz, f: door.f, t: 0 };
+    this.mesh.position.set(door.cx, WORLD.fy(door.f), door.cz);
+    RT.later(() => { if (this.peekEnt?.type === 'door') { this.peekEnt = null; AU.play('boo_vanish', { vol: .7, pos: { x: door.cx, z: door.cz, f: door.f } }); PLAYER.health.scare(1); this.syncMesh(); } }, 450);
+  },
+  flyby() {
+    if (!this.spawned || this.mode === 'boss') return;
+    const p = PLAYER, dir = Math.random() < .5 ? 1 : -1;
+    const px = Math.cos(RT.yaw) * dir, pz = -Math.sin(RT.yaw) * dir;
+    this.flybyEnt = { x: p.x + Math.sin(RT.yaw) * 2, z: p.z + Math.cos(RT.yaw) * 2, f: p.floor, dx: px, dz: pz, t: 0 };
+    AU.play('boo_suck', { vol: .6, pos: { x: p.x, z: p.z, f: p.f } });
+  },
+  updateFlyby(dt) {
+    const f = this.flybyEnt; f.t += dt;
+    f.x += f.dx * 26 * dt; f.z += f.dz * 26 * dt;
+    this.mesh.setEnabled(true); this.mesh.position.set(f.x, WORLD.fy(f.f), f.z);
+    if (f.t > .7 || !NAV.canStand(f.x, f.z, f.f, .3)) { this.flybyEnt = null; this.syncMesh(); }
+  },
+  updatePeek(dt) {
+    const pk = this.peekEnt; pk.t += dt;
+    if (pk.type === 'back') {
+      const ang = Math.atan2(pk.x - PLAYER.x, pk.z - PLAYER.z) - RT.yaw;
+      if (Math.cos(ang) > .3) { this.peekEnt = null; AU.play('boo_vanish', { vol: .8, pos: { x: pk.x, z: pk.z, f: pk.f } }); PLAYER.health.scare(1); this.syncMesh(); return; }
+      this.mesh.position.set(pk.x, WORLD.fy(pk.f), pk.z);
+      if (pk.t > 4) { this.peekEnt = null; this.syncMesh(); }
+    } else if (pk.type === 'peek') {
+      this.mesh.position.set(pk.x, WORLD.fy(pk.f), pk.z);
+      if (pk.t > 2.5) { this.peekEnt = null; AU.play('boo_vanish', { vol: .5, pos: pk }); this.syncMesh(); }
+    }
+  }
+};
+
+// ================= QUEST: сюжет, тайминги, амбиент, смерть/победа =================
+const QUEST = {
+  phase: 'intro', startT: C.START_TIMER, scaryT: 8, thunderT: 35, introT: 0, deathT: 0, winT: 0, portalT: 0,
+  dlgIdx: 0, dlgChar: 0, dlgT: 0, unlockStage: 0, unlockT: 0, _fd: false, _rs: false,
+  init(resume) {
+    if (resume) { this.phase = RT.save.phase || 'hunt'; this.startT = RT.save.startT ?? 0; }
+    else { this.phase = 'intro'; this.introT = 0; }
+    this.scaryT = rnd(C.SCARY[0], C.SCARY[1]); this.thunderT = rnd(C.THUNDER[0], C.THUNDER[1]);
+  },
+  startIntro() {
+    RT.mode = 'intro'; AU.music('mansion_show', .9, 1);
+    RT.cam.position.set(16 * S, 8, -30 * S); RT.cam.setTarget(new B.Vector3(16 * S, 10, 7.5 * S));
+  },
+  updateIntro(dt) {
+    this.introT += dt;
+    const a = this.introT * .12;
+    RT.cam.position.set(16 * S + Math.sin(a) * 40, 8 + Math.sin(this.introT * .3) * 2, 7.5 * S - Math.cos(a) * 45);
+    RT.cam.setTarget(new B.Vector3(16 * S, 10, 7.5 * S));
+    if (this.introT > 9) {
+      RT.hud.fade(1, .8);
+      RT.later(() => {
+        RT.mode = 'play'; this.phase = 'explore'; this.startT = C.START_TIMER;
+        RT.cam.fov = .9; PLAYER.camera(0); RT.hud.fade(0, 1.2);
+        AU.music('start_theme', .85, 1.5);
+        RT.hud.toast('Особняк заперт. Найди ключи и открой 15 дверей.');
+        RT.hud.gbPing('ЦЕЛЬ: 15 ДВЕРЕЙ');
+      }, 900);
+      this.phase = 'explore_wait';
+    }
+  },
+  update(dt) {
+    if (RT.mode === 'intro') { this.updateIntro(dt); return; }
+    if (RT.mode === 'dead') { this.updateDeath(dt); return; }
+    if (RT.mode === 'won') { this.updateWin(dt); return; }
+    if (RT.mode === 'portal') { this.updatePortal(dt); return; }
+    if (RT.mode === 'dialogue') { this.updateDialogue(dt); return; }
+    if (RT.mode !== 'play') return;
     // таймер старта
-    if (this._startT > 0 && !this.voland.spawned) { this._startT -= dt; if (this._startT <= 3 && !this._fadeWarn) { this._fadeWarn = true; Mu.stop(1.0); } if (this._startT <= 0) { Audio3.play('scary_1', { vol: 1 }); const far = this._farthest(p.floor); const V = this.voland; V.spawned = true; V.mesh.setEnabled(true); V.f = far.f; V.x = far.x; V.z = far.z; this._toast('Что-то вошло в особняк...'); } }
-    // вспышка заряд / кулдаун
-    if (this.bursting) { this.flashCharge = Math.min(C.FLASH_MAX, this.flashCharge + dt); this.hud.charge.querySelector('i').style.width = (this.flashCharge / C.FLASH_MAX * 100) + '%'; }
-    if (this.flashCd > 0) { this.flashCd -= dt; this.hud.bBurst.classList.toggle('cool', this.flashCd > 0); this.hud.bBurst.querySelector('.g1-cd').style.height = (this.flashCd / C.FLASH_CD * 100) + '%'; if (this.flashCd <= 0) this.hud.bBurst.querySelector('.g1-cd').style.height = '0'; }
-    // молнии / страшные
-    this._lightT -= dt; if (this._lightT <= 0) { this._lightT = rnd(40, 60); this._lightning(); }
-    this._scaryT -= dt; if (this._scaryT <= 0) { this._scaryT = rnd(30, 45); if (Math.random() < .4) this._screamer(); else Audio3.play('scary_' + rndI(2, 11), { pos: { x: p.x + rnd(-10, 10), y: this.camPos.y, z: p.z + rnd(-10, 10), f: p.floor }, vol: .7 }); }
-    // мерцание ламп
-    for (const c of (this._candles || [])) { const fl = 1 + Math.sin(performance.now() * .006 + c.ph) * .12 + Math.sin(performance.now() * .017 + c.ph * 2) * .07; c.pl.intensity = .9 * fl; c.fl.scaling.y = fl; }
-    // цель
-    const t = this._aim();
-    this.hud.cross.classList.toggle('hot', !!t);
-    this.hud.bAct.classList.toggle('ready', !!t);
-    this.hud.bAct.style.opacity = t ? '1' : '.18';
-    this.hud.crossLbl.textContent = t ? (t.door ? t.door.label : t.container ? 'Открыть' : t.pickup ? 'Поднять' : this.voland.mode === 'boss' ? (this.holding ? 'Бросить' : 'Взять') : 'Двинуть') : '';
-    // тряска
-    if (this.shake > 0) { this.shake = Math.max(0, this.shake - dt * 1.8); this._shakeRot = Math.sin(performance.now() * .05) * .012 * this.shake; } else this._shakeRot = 0;
-    // смерть
-    if (p.health.hp <= 0 && p.alive) this._die();
+    if (this.phase === 'explore' && !VOLAND.spawned) {
+      this.startT -= dt;
+      if (this.startT <= 3 && !this._fadeWarn) { this._fadeWarn = true; AU.stopMusic(2.5); }
+      if (this.startT <= 0) { this.phase = 'hunt'; VOLAND.spawn(); }
+    }
+    // страшные звуки 8–15 с
+    this.scaryT -= dt;
+    if (this.scaryT <= 0) { this.scaryT = rnd(C.SCARY[0], C.SCARY[1]); AU.scary({ x: PLAYER.x + rnd(-10, 10), z: PLAYER.z + rnd(-10, 10), f: PLAYER.floor }, rnd(.5, .85)); }
+    // гром 30–50 с
+    this.thunderT -= dt;
+    if (this.thunderT <= 0) { this.thunderT = rnd(C.THUNDER[0], C.THUNDER[1]); AU.thunder(); WORLD.lightning(); HAP.thunder(); }
+    // разблокировка выхода по этапам
+    if (WORLD.exitDoor.state === 'unlocking') this.updateUnlock(dt);
   },
-  _ambience(room) {
-    Object.keys(Audio3.loops).forEach(key => { if (!key.endsWith('amb')) Audio3.stopLoop(key.split('@')[0] === key ? key : key); });
-    if (room.type === 'hall') Audio3.loop('noise', { x: room.x + room.w / 2, y: (room.f - 1) * FLOORH + 1.5, z: room.z + room.d / 2, f: room.f }, .32, 'hall');
-    if (room.id === 'zal') Audio3.loop('wind_hall_' + rndI(1, 4), { x: room.x + room.w / 2, y: (room.f - 1) * FLOORH + 2, z: room.z, f: room.f }, .4, 'wh');
-    if ((room.win || []).length) { const w = this.windows.find(w => w.f === room.f && this.roomAt(w.x, w.z, room.f)?.id === room.id); if (w) Audio3.loop('wind_' + rndI(1, 4), { x: w.x, y: (room.f - 1) * FLOORH + 2.4, z: w.z, f: room.f }, .4, 'wr'); }
+  ambience(room) {
+    const keep = ['chase', 'gramo'];
+    AU.stopLoopsExcept(keep, .8);
+    const pos = { x: (room.x + room.w / 2) * S, z: (room.z + room.d / 2) * S, f: room.f };
+    if (room.type === 'hall' || room.type === 'corridor') AU.loop('wind_hall_' + rndI(1, 4), 'amb', { vol: .3, pos, range: 30 });
+    else if (room.outdoor || room.win?.length) AU.loop('wind_' + rndI(1, 4), 'amb', { vol: .35, pos, range: 30 });
+    else if (room.type === 'dining') AU.loop('noise', 'amb', { vol: .25, pos, range: 30 });
   },
-  _hud(dt) {
-    const p = this.player; if (!p) return;
-    const hp = p.health.hp;
-    const sc = (0.25 + 0.75 * clamp(hp / 100, 0, 1)) * (1 + Math.max(0, Math.sin(p.health.beat * Math.PI * 2)) * .1 * (p.health.pulse / 120));
-    this.hud.hwrap.style.transform = `scale(${sc.toFixed(3)})`;
-    this.hud.hnum.textContent = Math.max(0, Math.round(hp)) + ' HP';
-    this.hud.root.classList.toggle('low', hp < 32);
-    this.hud.dmg.style.opacity = String(clamp(this._dmgF || 0, 0, .85)); this._dmgF = Math.max(0, (this._dmgF || 0) - dt * 1.6);
-    this.hud.bDlg.style.display = this.mode === 'dialogue' ? 'flex' : 'none';
-    this._renderGb(dt);
+  setDoor(d, state, byAI = false) {
+    d.state = state; d.target = state === 'open' ? 1.9 : 0;
+    AU.play(state === 'open' ? 'door_open_1' : pick(['door_close_1', 'door_close_2']), { pos: { x: d.cx, z: d.cz, f: d.f }, vol: byAI ? .7 : .9 });
+    if (!byAI) { RT.noise(d.cx, d.cz, d.f, C.HEAR.door, 'door'); HAP.door(); }
   },
-  _renderGb(dt) { const c = this.hud.gbScreen; if (!c) return; const x = c.getContext('2d'), W = c.width, H = c.height; x.clearRect(0, 0, W, H); x.fillStyle = '#9bbc0f'; x.fillRect(0, 0, W, H); x.fillStyle = '#0f380f'; x.font = 'bold 10px monospace'; const t = Math.floor(this.stats.time); x.fillText('TIME ' + String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'), 4, 12); x.fillText('DOORS ' + this.stats.doors + '/15', 4, 26); x.fillText('COINS ' + this.stats.coins, 4, 40); x.fillText('KEYS ' + this.stats.keys, 4, 54); x.fillText('FLOOR ' + this.camPos.f, 4, 68); const V = this.voland; if (V.spawned && V.f === this.camPos.f) { const rx = W - 24, ry = H - 24; x.strokeStyle = 'rgba(15,56,15,.5)'; x.beginPath(); x.arc(rx, ry, 18, 0, 7); x.stroke(); const dx = V.x - this.camPos.x, dz = V.z - this.camPos.z; const d = Math.hypot(dx, dz); if (d < 26) { x.fillStyle = '#7a0e14'; x.beginPath(); x.arc(rx + dx / 26 * 16, ry + dz / 26 * 16, 3, 0, 7); x.fill(); } x.fillStyle = '#0f380f'; x.beginPath(); x.arc(rx, ry, 2, 0, 7); x.fill(); } if (this._gbMsgT > 0) { this._gbMsgT -= dt; const a = clamp(this._gbMsgT / .6, 0, 1); x.fillStyle = `rgba(5,19,12,${.85 * a})`; x.fillRect(0, H - 16, W, 16); x.fillStyle = `rgba(255,201,77,${a})`; x.font = '800 9px monospace'; x.fillText((this._gbMsg || '').slice(0, 24), 4, H - 5); } },
-  _gbPing(t) { this._gbMsg = t; this._gbMsgT = 2.6; Audio3.play('gameboy_message', { vol: .6 }); },
+  useDoor(d) {
+    if (d.state === 'open') { this.setDoor(d, 'closed'); return; }
+    if (d.state === 'closed') { this.setDoor(d, 'open'); VOLAND.doorPeek(d); return; }
+    if (d.state === 'locked') {
+      if (RT.stats.keys > 0) {
+        RT.stats.keys--; AU.play('keys_take', { vol: .9 });
+        RT.later(() => { this.setDoor(d, 'open'); RT.stats.doors++; RT.hud.gbPing('ДВЕРЬ ' + RT.stats.doors + '/15'); this.checkDoors(); }, 400);
+      } else { AU.play(pick(['door_locked_1', 'door_locked_2', 'door_locked_3', 'door_locked_4']), { pos: { x: d.cx, z: d.cz, f: d.f }, vol: .9 }); RT.hud.toast('Заперто. Нужен ключ.'); HAP.buzz([15, 30, 15], .6); }
+      return;
+    }
+    if (d.state === 'hard' || d.state === 'sealed') { AU.play('door_locked_2', { pos: { x: d.cx, z: d.cz, f: d.f }, vol: .9 }); RT.hud.toast(d.state === 'hard' ? 'Наглухо закрыто. Навсегда.' : 'Запечатано картиной.'); }
+  },
+  checkDoors() {
+    if (RT.stats.doors >= 15 && !RT.stats.k4f) {
+      RT.stats.k4f = true; this.phase = 'k4f';
+      AU.play('puzzle_solved', { vol: 1 }); RT.later(() => AU.play('key_show', { vol: 1 }), 600);
+      VOLAND.despawn();
+      RT.hud.toast('Ключ от 4 этажа получен! Воланд исчез...'); RT.hud.gbPing('КЛЮЧ 4F ПОЛУЧЕН');
+      HAP.win(); SAVE.write(Game1.snapshot());
+    }
+  },
+  openContainer(c, silent = false) {
+    if (c.opened) return; c.opened = true;
+    if (c.lid) { if (c.lid.rotation) c.lid.rotation.x = -1.2; else c.lid.position.z += .5; }
+    if (!silent) { AU.play(c.kind === 'vase' ? 'break_1' : 'door_open_1', { pos: { x: c.x, z: c.z, f: c.f }, vol: .6 }); RT.noise(c.x, c.z, c.f, C.HEAR.loot, 'loot'); }
+    const roll = c.roll;
+    if (roll.kind === 'none') { if (!silent) RT.hud.toast('Пусто...'); return; }
+    const y = WORLD.fy(c.f) + 1;
+    if (roll.kind === 'coin') { WORLD.spawnPickup('coin', roll.n, c.x, y, c.z, c.f); AU.play('coin', { pos: { x: c.x, z: c.z, f: c.f }, vol: .7 }); }
+    else if (roll.kind === 'heart') { WORLD.spawnPickup('heart', roll.n, c.x, y, c.z, c.f); AU.play('heart_appear', { pos: { x: c.x, z: c.z, f: c.f }, vol: .8 }); }
+    else if (roll.kind === 'key') { WORLD.spawnPickup('key', 1, c.x, y, c.z, c.f); AU.play(pick(['key_drop_1', 'key_drop_2']), { pos: { x: c.x, z: c.z, f: c.f }, vol: .9 }); RT.hud.gbPing('КЛЮЧ ОБНАРУЖЕН'); }
+    c.spawned = true; SAVE.write(Game1.snapshot());
+  },
+  collect(pk) {
+    if (pk.taken) return; pk.taken = true; pk.mesh.dispose();
+    if (pk.kind === 'coin') { RT.stats.coins += pk.n; AU.play(pk.n > 75 ? 'money' : 'coin', { vol: .9 }); RT.hud.toast('+' + pk.n + ' монет'); HAP.tap(); }
+    else if (pk.kind === 'heart') { PLAYER.health.heal(pk.n); RT.hud.toast('+' + pk.n + ' HP'); }
+    else if (pk.kind === 'key') { RT.stats.keys++; AU.play(pick(['key_take_1', 'key_take_2']), { vol: 1 }); RT.hud.toast('Ключ! Осталось дверей: ' + Math.max(0, 15 - RT.stats.doors)); RT.hud.gbPing('КЛЮЧ +1'); HAP.action(); }
+    else if (pk.kind === 'exitkey') { RT.stats.exitKey = true; AU.play(pick(['key_exit_take_1', 'key_exit_take_2']), { vol: 1 }); RT.hud.toast('КЛЮЧ ОТ ВЫХОДА! К двери!'); RT.hud.gbPing('КЛЮЧ ВЫХОДА'); HAP.win(); }
+    SAVE.write(Game1.snapshot());
+  },
+  enterBossRoom() {
+    if (this.phase !== 'k4f') return;
+    this.phase = 'dialogue'; RT.mode = 'dialogue';
+    const b = MAP.room('boss'), c = WORLD.center(b);
+    VOLAND.spawned = true; VOLAND.mode = 'boss'; VOLAND.x = c.x; VOLAND.z = c.z - 4; VOLAND.f = 4;
+    VOLAND.mesh.setEnabled(true); VOLAND.syncMesh();
+    AU.music('boss_talk', .8, 1);
+    this.dlgIdx = 0; this.dlgChar = 0; this.dlgT = 0;
+    RT.hud.showDialogue(DIALOGUE[0].who, '');
+    AU.laugh();
+  },
+  updateDialogue(dt) {
+    const line = DIALOGUE[this.dlgIdx]; if (!line) return;
+    this.dlgT += dt;
+    if (this.dlgChar < line.text.length && this.dlgT > .035) {
+      this.dlgT = 0; this.dlgChar++;
+      if (this.dlgChar % 3 === 0) AU.blip();
+      RT.hud.setDialogueText(line.text.slice(0, this.dlgChar));
+    }
+    VOLAND.syncMesh();
+  },
+  advanceDialogue() {
+    const line = DIALOGUE[this.dlgIdx];
+    if (this.dlgChar < line.text.length) { this.dlgChar = line.text.length; RT.hud.setDialogueText(line.text); return; }
+    this.dlgIdx++;
+    if (this.dlgIdx >= DIALOGUE.length) { this.startPortal(); return; }
+    this.dlgChar = 0; this.dlgT = 0;
+    RT.hud.showDialogue(DIALOGUE[this.dlgIdx].who, ''); AU.blip();
+  },
+  startPortal() {
+    RT.mode = 'portal'; this.portalT = 0; this.phase = 'portal';
+    RT.hud.hideDialogue(); AU.stopMusic(1);
+    AU.loop('suck_loop', 'suck', { vol: .9 }); AU.play('boo_suck', { vol: .9 });
+  },
+  updatePortal(dt) {
+    this.portalT += dt;
+    if (this.portalT >= 2.5 && !this._portalDone) {
+      this._portalDone = true;
+      AU.stopLoop('suck', .3); AU.play('boss_portal', { vol: 1 });
+      RT.hud.white(1, .4);
+      RT.later(() => {
+        // запечатываем особняк
+        for (const d of WORLD.doors.values()) { d.state = 'sealed'; d.target = 0; }
+        WORLD.exitDoor.state = 'chained';
+        PLAYER.floor = 1; PLAYER.x = MAP.spawn.x * S; PLAYER.z = MAP.spawn.z * S; RT.yaw = Math.PI;
+        WORLD.spawnThrowables();
+        const far = NAV.farthest({ x: PLAYER.x, z: PLAYER.z, f: 1 });
+        VOLAND.x = far.x; VOLAND.z = far.z; VOLAND.f = far.f; VOLAND.mode = 'boss'; VOLAND.hp = C.BOSS.hp; VOLAND.seenBoss = false;
+        this.phase = 'boss'; RT.mode = 'play';
+        AU.music('boss_search', .85, 1.5);
+        RT.hud.white(0, 1.2); RT.hud.toast('Особняк запечатан. Уничтожь Воланда!');
+        RT.hud.gbPing('УГРОЗА: ВОЛАНД');
+        SAVE.write(Game1.snapshot());
+      }, 500);
+    }
+  },
+  bossMusic() {
+    const id = VOLAND.hp >= 70 ? 'boss_phase_3' : VOLAND.hp >= 40 ? 'boss_phase_2' : 'boss_phase_1';
+    AU.music(id, .85, 1.2);
+  },
+  bossDefeated() {
+    this.phase = 'exit';
+    AU.stopMusic(1); AU.play('boss_defeated', { vol: 1, reverb: true });
+    VOLAND.mesh.setEnabled(false); VOLAND.spawned = false; VOLAND.mode = 'dormant';
+    RT.stats.boss = true; HAP.win();
+    RT.later(() => {
+      AU.play('key_appear', { vol: 1, reverb: true });
+      WORLD.spawnPickup('exitkey', 1, VOLAND.x, WORLD.fy(VOLAND.f) + 1, VOLAND.z, VOLAND.f, false);
+      RT.hud.toast('Ключ от выхода появился!'); RT.hud.gbPing('КЛЮЧ ВЫХОДА');
+    }, 1200);
+    SAVE.write(Game1.snapshot());
+  },
+  useExit() {
+    const e = WORLD.exitDoor;
+    if (e.state === 'ready') {
+      e.state = 'open'; AU.play('door_open_1', { vol: 1 }); AU.play('lock_open', { vol: .8 });
+      e.light.intensity = 6; RT.hud.white(.6, 1.5);
+      RT.hud.toast('Свет... Иди на свет!');
+      return;
+    }
+    if (e.state === 'chained' && RT.stats.exitKey) {
+      e.state = 'unlocking'; this.unlockStage = 0; this.unlockT = 0;
+      AU.play('key_show', { vol: 1 });
+      RT.hud.toast('Вставляем ключ...');
+      return;
+    }
+    if (e.state === 'chained') { AU.play('door_locked_3', { vol: .9 }); RT.hud.toast('Цепи. Нужен ключ от выхода.'); }
+  },
+  updateUnlock(dt) {
+    const e = WORLD.exitDoor; this.unlockT += dt;
+    const durs = [AU.dur('door_unlock_1') || 2.5, AU.dur('door_unlock_2') || 2, AU.dur('door_unlock_3') || .6];
+    if (this.unlockStage === 0 && this.unlockT === dt) { AU.play('door_unlock_1', { vol: 1 }); }
+    if (this.unlockStage === 0) {
+      e.chains[0].position.x = EXITW / 2 + Math.sin(performance.now() * .04) * .1;
+      if (this.unlockT >= durs[0]) { this.unlockStage = 1; this.unlockT = 0; e.chains[0].setEnabled(false); AU.play('door_unlock_2', { vol: 1 }); HAP.door(); }
+    } else if (this.unlockStage === 1) {
+      for (let i = 1; i < 3; i++) e.chains[i].scaling.setAll(Math.max(.01, 1 - this.unlockT / durs[1]));
+      if (this.unlockT >= durs[1]) { this.unlockStage = 2; this.unlockT = 0; e.chains.forEach(c => c.setEnabled(false)); AU.play('door_unlock_3', { vol: 1 }); }
+    } else if (this.unlockStage === 2) {
+      e.lock.rotation.z = Math.min(1.2, this.unlockT * 3);
+      if (this.unlockT >= durs[2]) { e.state = 'ready'; e.lock.setEnabled(false); RT.hud.toast('Замок открыт. Действие — открыть дверь!'); RT.hud.gbPing('ВЫХОД ГОТОВ'); HAP.action(); }
+    }
+  },
+  die() {
+    if (RT.over) return; RT.over = true; RT.mode = 'dead'; this.deathT = 0; this._fd = false; this._rs = false;
+    AU.stopMusic(.5); AU.stopLoopsExcept([], .5); HAP.death();
+    RT.later(() => {
+      AU.music('lose_theme', 1, .3);
+      RT.hud.showDeath();
+      RT.container.style.transition = `filter ${C.DEATH.gray}s ease`;
+      RT.container.style.filter = 'grayscale(1) brightness(.55) contrast(1.1)';
+    }, C.DEATH.musicAt * 1000);
+  },
+  updateDeath(dt) {
+    this.deathT += dt;
+    const dur = AU.dur('lose_theme') || 3;
+    const fadeAt = C.DEATH.musicAt + Math.max(1.5, dur - C.DEATH.fade);
+    if (!this._fd && this.deathT >= fadeAt) { this._fd = true; RT.hud.fade(1, C.DEATH.fade); }
+    if (!this._rs && this.deathT >= fadeAt + C.DEATH.fade) { this._rs = true; this.results(false); }
+  },
+  win() {
+    if (RT.over) return; RT.over = true; RT.mode = 'won'; this.winT = 0; this._fd = false; this._rs = false;
+    AU.stopMusic(.5); AU.stopLoopsExcept([], .5); AU.music('win_theme', 1, .5); HAP.win();
+    RT.hud.white(1, 1.5);
+  },
+  updateWin(dt) {
+    this.winT += dt;
+    if (!this._fd && this.winT >= 4) { this._fd = true; RT.hud.fade(1, C.WIN.fade); }
+    if (!this._rs && this.winT >= 4 + C.WIN.fade) { this._rs = true; this.results(true); }
+  },
+  results(won) {
+    SAVE.bankAdd(RT.stats.coins); SAVE.clear();
+    AU.stopMusic(.5); AU.music(won ? 'win_results' : 'lose_results', .85, .8);
+    RT.hud.showResults(won);
+  }
+};
 
-  // ---------- смерть / победа ----------
-  _die() { if (this.over || this.mode === 'dead') return; this.over = true; this.mode = 'dead'; this._deathT = 0; this.player.alive = false; Mu.stop(.4); Audio3.setEffectsMul?.(.3); if (Audio3.sfxBus) Audio3.sfxBus.gain.setTargetAtTime(.3, Audio3.ctx.currentTime, .3); setTimeout(() => { Mu.play('lose_theme', 1); this.hud.lose.style.backgroundImage = `url('${window.GameAssets?.good_night || './Текстуры/Игра/Good night!.png'}')`; this.hud.lose.style.display = 'block'; requestAnimationFrame(() => this.hud.lose.style.opacity = '1'); this.container.style.transition = `filter ${C.DEATH.gray}s ease`; this.container.style.filter = 'grayscale(1) brightness(.55) contrast(1.1)'; }, C.DEATH.music * 1000); },
-  _deathTick(dt) { const t = this._deathT; const dur = Audio3.dur('lose_theme') || 3; const fadeAt = C.DEATH.music + Math.max(1.5, dur - C.DEATH.fadeDur); if (!this._fd && t >= fadeAt) { this._fd = 1; this.hud.fade.style.opacity = '1'; } if (!this._rs && t >= fadeAt + C.DEATH.fadeDur) { this._rs = 1; this._results(false); } },
-  _win() { if (this.over || this.mode === 'won') return; this.over = true; this.mode = 'won'; this._winT = 0; Mu.play('win_theme', 1); },
-  _winTick(dt) { this._winT += dt; if (!this._fd2 && this._winT >= C.WIN.fadeStart) { this._fd2 = 1; this.hud.fade.style.opacity = '1'; } if (!this._rs && this._winT >= C.WIN.fadeStart + C.WIN.fadeDur) { this._rs = 1; this._results(true); } },
-  _results(won) { const el = this.hud.res; el.style.display = 'flex'; const h = el.querySelector('h2'); h.textContent = won ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ'; h.style.color = won ? '#5BE584' : '#c81f2e'; const rs = el.querySelectorAll('.rs'); const t = Math.floor(this.stats.time); rs[0].textContent = 'Двери открыты: ' + this.stats.doors + '/15'; rs[1].textContent = 'Монеты: ' + this.stats.coins; rs[2].textContent = 'Ключи: ' + this.stats.keys; rs[3].textContent = 'Время: ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); rs[4].textContent = 'Воланд побеждён: ' + (this.stats.boss ? 'Да' : 'Нет'); Mu.stop(.5); Mu.play(won ? 'win_results' : 'lose_results', .85); },
-  _togglePause() { if (this.over) return; this._pause(!this.paused); },
-  _pause(on) { this.paused = on; Audio3.setPaused(on); const m = this.hud.modal; if (!on) { m.classList.remove('on'); this._last = performance.now(); return; } try { document.exitPointerLock?.(); } catch (e) {} this.hud.mcard.innerHTML = `<h2>Пауза</h2><p class="g1-sub">Цикличные звуки тише, короткие — заморожены.</p><div class="g1-stats"><span>Время<b>${this._fmt(this.stats.time)}</b></span><span>Двери<b>${this.stats.doors}/15</b></span><span>HP<b>${Math.round(this.player.health.hp)}</b></span></div><div class="g1-mbtns"><button class="g1-mb primary" id="g1-resume">Продолжить</button><button class="g1-mb ghost" id="g1-exit">В меню</button></div>`; m.classList.add('on'); this.hud.mcard.querySelector('#g1-resume').onclick = () => this._pause(false); this.hud.mcard.querySelector('#g1-exit').onclick = () => this._exit(); },
-  _fmt(t) { return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(Math.floor(t % 60)).padStart(2, '0'); },
-  async _exit() { const mp = import('./menu.js').catch(e => { L('exit', 'menu.js не загружен', [], e, 'error'); return null; }); await this.leave(); const mod = await mp; if (mod?.Menu) await mod.Menu.start('title'); },
-  async leave() { this.running = false; this.over = true; Audio3.stopAll(); try { document.exitPointerLock?.(); } catch (e) {} clearInterval(this._hintTimer); if (this._loopObs && this.scene) this.scene.onBeforeRenderObservable.remove(this._loopObs); if (this._onResize) removeEventListener('resize', this._onResize); for (const [ev, fn, t] of this._listeners) { try { (t || document).removeEventListener(ev, fn); } catch (e) {} } this._listeners = []; this._bound = false; try { this._pipe?.dispose(); this._glow?.dispose(); this._shadow?.dispose(); this._dust?.dispose(); this.scene?.dispose(); this.engine?.stopRenderLoop(); this.engine?.dispose(); } catch (e) {} this.engine = null; this.scene = null; this.cam = null; this.hud = null; this.mats = {}; this.doors.clear(); this.pickups = []; this.movables = []; this.projectiles = []; this.containers = []; this.walls = []; if (this.container) { this.container.innerHTML = ''; this.container.style.filter = ''; } L('leave', 'игра выгружена', ['Game1.leave()']); },
-
-  _css() { return `
-.g1-hud{position:absolute;inset:0;pointer-events:none;z-index:50;font-family:'WolandFont',system-ui,sans-serif;color:#f0e7d5;--ix:16px;--iy:14px;--btn:64px;--joy:130px;--gbw:240px;--gbout:50px;--gbouty:50px;--hbw:120px;transition:opacity .5s}
+// ================= HUD =================
+const HUD = {
+  el: {}, gb: { mode: 'boot', menuIdx: 0, floor: 1, t: 0, msg: '', msgT: 0 },
+  build() {
+    const box = RT.container;
+    box.innerHTML = `
+<div class="g1-hud" id="g1-hud">
+  <div class="g1-vig"></div><div class="g1-dmg" id="g1-dmg"></div>
+  <div class="g1-room" id="g1-room"></div>
+  <button class="g1-icon g1-pausebtn" id="g1-pause">⏸</button>
+  <div class="g1-health" id="g1-health">
+    <img class="g1-health__bg" src="${window.GameAssets?.health_bg || './Текстуры/Здоровье/Здоровье фон.png'}" alt="">
+    <div class="g1-health__fgwrap" id="g1-hwrap"><img class="g1-health__fg" src="${window.GameAssets?.health || './Текстуры/Здоровье/Здоровье.png'}" alt=""></div>
+    <div class="g1-health__num" id="g1-hnum">100</div>
+  </div>
+  <div class="g1-gb" id="g1-gb">
+    <img class="g1-gb__img" src="${window.GameAssets?.gameboy || './Текстуры/gameboy/gameboy.png'}" alt="GBH">
+    <canvas class="g1-gb__screen" id="g1-gbscreen" width="160" height="144"></canvas>
+    <div class="g1-gb__btn" data-gb="up" style="left:22%;top:56%;width:13%;height:9%"></div>
+    <div class="g1-gb__btn" data-gb="down" style="left:22%;top:70%;width:13%;height:9%"></div>
+    <div class="g1-gb__btn" data-gb="left" style="left:14%;top:62%;width:10%;height:10%"></div>
+    <div class="g1-gb__btn" data-gb="right" style="left:33%;top:62%;width:10%;height:10%"></div>
+    <div class="g1-gb__btn" data-gb="a" style="left:70%;top:58%;width:12%;height:9%;border-radius:50%"></div>
+    <div class="g1-gb__btn" data-gb="b" style="left:57%;top:61%;width:12%;height:9%;border-radius:50%"></div>
+    <div class="g1-gb__btn" data-gb="select" style="left:41%;top:77%;width:10%;height:5%"></div>
+    <div class="g1-gb__btn" data-gb="start" style="left:52%;top:77%;width:10%;height:5%"></div>
+  </div>
+  <div class="g1-cross" id="g1-cross"><div class="g1-cross__ring" id="g1-ring"></div><div class="g1-cross__dot"></div><div class="g1-cross__lbl" id="g1-lbl"></div></div>
+  <div class="g1-touch" id="g1-touch">
+    <div class="g1-look" id="g1-look"></div>
+    <div class="g1-joy" id="g1-joy"><div class="g1-joy__base"></div><div class="g1-joy__knob" id="g1-joyknob"></div></div>
+  </div>
+  <button class="g1-btn g1-btn--act" id="g1-act"><span>✋</span></button>
+  <button class="g1-btn g1-btn--dlg" id="g1-dlg"><span>💬</span></button>
+  <button class="g1-btn g1-btn--flash on" id="g1-flash"><span>🔦</span></button>
+  <button class="g1-btn g1-btn--crouch" id="g1-crouch"><span>🧎</span></button>
+  <button class="g1-btn g1-btn--run" id="g1-run"><span>🏃</span></button>
+  <button class="g1-btn g1-btn--burst" id="g1-burst"><span>⚡</span><div class="g1-cd" id="g1-bcd"></div></button>
+  <div class="g1-charge" id="g1-charge"><i id="g1-chargebar"></i></div>
+  <div class="g1-dlgbox" id="g1-dlgbox"><div class="who" id="g1-dwho"></div><div class="txt" id="g1-dtxt"></div></div>
+  <div class="g1-toast" id="g1-toast"></div>
+  <div class="g1-scare" id="g1-scare"><img src="${window.GameAssets?.voland_portrait || './Текстуры/Воланд/Воланд.png'}" alt=""></div>
+  <div class="g1-lose" id="g1-lose"></div>
+  <div class="g1-fade" id="g1-fade"></div>
+  <div class="g1-white" id="g1-white"></div>
+  <div class="g1-blink" id="g1-blink"></div>
+  <div class="g1-modal" id="g1-modal"><div class="g1-modal__card" id="g1-mcard"></div></div>
+  <div class="g1-res" id="g1-res"></div>
+  <div class="g1-load" id="g1-load"><div class="g1-load__box"><div class="g1-load__title">WOLAND'S MANSION</div><div class="g1-load__sub">Особняк пробуждается</div><div class="g1-load__stage" id="g1-lstage">Подготовка...</div><div class="g1-load__bar"><i id="g1-lbar"></i></div></div></div>
+</div><style>${this.css()}</style>`;
+    const ids = ['hud', 'dmg', 'room', 'pause', 'health', 'hwrap', 'hnum', 'gb', 'gbscreen', 'cross', 'ring', 'lbl', 'touch', 'look', 'joy', 'joyknob', 'act', 'dlg', 'flash', 'crouch', 'run', 'burst', 'bcd', 'charge', 'chargebar', 'dlgbox', 'dwho', 'dtxt', 'toast', 'scare', 'lose', 'fade', 'white', 'blink', 'modal', 'mcard', 'res', 'load', 'lstage', 'lbar'];
+    for (const id of ids) this.el[id] = $id('g1-' + id);
+    this.el.bFlash = this.el.flash; this.el.bCrouch = this.el.crouch; this.el.bRun = this.el.run;
+    this.gb.ctx = this.el.gbscreen.getContext('2d');
+    this.el.hud.classList.toggle('is-mobile', RT.isMobile);
+    this.el.hud.classList.add('playing');
+    RT.on(this.el.pause, 'click', () => Game1.togglePause());
+    RT.on(this.el.act, 'click', () => PLAYER.action());
+    RT.on(this.el.dlg, 'click', () => QUEST.advanceDialogue());
+    RT.on(this.el.flash, 'click', () => PLAYER.toggleFlash());
+    RT.on(this.el.crouch, 'click', () => PLAYER.toggleCrouch());
+    RT.on(this.el.run, 'click', () => PLAYER.toggleRun());
+    RT.on(this.el.burst, 'pointerdown', e => { e.preventDefault(); PLAYER.startBurst(); });
+    RT.on(this.el.burst, 'pointerup', () => PLAYER.releaseBurst());
+    RT.on(this.el.burst, 'pointercancel', () => PLAYER.releaseBurst());
+    this.el.gb.querySelectorAll('.g1-gb__btn').forEach(b => RT.on(b, 'pointerdown', e => { e.preventDefault(); this.gbPress(b.dataset.gb); }));
+    RT.later(() => { this.gb.mode = 'menu'; }, 2200);
+  },
+  gbPress(btn) {
+    AU.play('btn_click', { vol: .5 }); HAP.tap();
+    const g = this.gb;
+    if (btn === 'start') { Game1.togglePause(); return; }
+    if (btn === 'select') { g.mode = g.mode === 'map' ? 'stats' : 'map'; g.floor = PLAYER.floor; return; }
+    if (g.mode === 'menu') {
+      if (btn === 'up') g.menuIdx = (g.menuIdx + 2) % 3;
+      if (btn === 'down') g.menuIdx = (g.menuIdx + 1) % 3;
+      if (btn === 'a') { g.mode = ['map', 'stats', 'help'][g.menuIdx]; g.floor = PLAYER.floor; AU.play('btn_select', { vol: .6 }); }
+    } else if (g.mode === 'map') {
+      if (btn === 'up') g.floor = clamp(g.floor + 1, 1, 4);
+      if (btn === 'down') g.floor = clamp(g.floor - 1, 1, 4);
+      if (btn === 'b') g.mode = 'menu';
+    } else { if (btn === 'b') g.mode = 'menu'; }
+  },
+  gbToggleMap() { this.gb.mode = this.gb.mode === 'map' ? 'menu' : 'map'; this.gb.floor = PLAYER.floor; AU.play('gameboy_message', { vol: .6 }); },
+  gbPing(t) { this.gb.msg = t; this.gb.msgT = 3; AU.play('gameboy_message', { vol: .7 }); },
+  renderGb(dt) {
+    const c = this.gb.ctx, W = C.GB.W, Hh = C.GB.H, g = this.gb;
+    g.t += dt;
+    c.fillStyle = '#9bbc0f'; c.fillRect(0, 0, W, Hh);
+    c.fillStyle = '#0f380f'; c.font = 'bold 9px monospace';
+    if (g.mode === 'boot') {
+      c.font = 'bold 12px monospace'; c.fillText('GAME BOY', 42, 60); c.fillText('HORROR', 52, 76);
+      if (Math.floor(g.t * 2) % 2) c.fillText('▶', 76, 100);
+    } else if (g.mode === 'menu') {
+      c.fillText('≡ МЕНЮ GBH', 8, 14);
+      const items = ['КАРТА', 'СТАТУС', 'ПОМОЩЬ'];
+      items.forEach((it, i) => { c.fillStyle = i === g.menuIdx ? '#0f380f' : '#306230'; c.fillText((i === g.menuIdx ? '▶ ' : '  ') + it, 12, 40 + i * 18); });
+      c.fillStyle = '#306230'; c.fillText('A-выбор START-пауза', 8, 132);
+    } else if (g.mode === 'map') {
+      c.fillText('КАРТА  ЭТАЖ ' + g.floor, 8, 12);
+      const rooms = WORLD.rooms.filter(r => r.f === g.floor && r.def.type !== 'void');
+      let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+      for (const r of rooms) { x0 = Math.min(x0, r.x0); z0 = Math.min(z0, r.z0); x1 = Math.max(x1, r.x1); z1 = Math.max(z1, r.z1); }
+      const sc = Math.min((W - 16) / (x1 - x0), (Hh - 30) / (z1 - z0));
+      const ox = 8 - x0 * sc, oz = 20 - z0 * sc;
+      c.strokeStyle = '#306230'; c.lineWidth = 1;
+      for (const r of rooms) {
+        c.fillStyle = r.def.always ? '#8bac0f' : '#9bbc0f';
+        c.fillRect(r.x0 * sc + ox, r.z0 * sc + oz, (r.x1 - r.x0) * sc, (r.z1 - r.z0) * sc);
+        c.strokeRect(r.x0 * sc + ox, r.z0 * sc + oz, (r.x1 - r.x0) * sc, (r.z1 - r.z0) * sc);
+      }
+      for (const d of WORLD.doors.values()) if (d.f === g.floor) { c.fillStyle = d.state === 'open' ? '#9bbc0f' : '#0f380f'; c.fillRect(d.cx * sc + ox - 1.5, d.cz * sc + oz - 1.5, 3, 3); }
+      if (PLAYER.floor === g.floor) { c.fillStyle = Math.floor(g.t * 3) % 2 ? '#0f380f' : '#306230'; c.beginPath(); c.arc(PLAYER.x * sc + ox, PLAYER.z * sc + oz, 3, 0, 7); c.fill(); }
+      if (VOLAND.spawned && VOLAND.f === g.floor && d2(VOLAND.x, VOLAND.z, PLAYER.x, PLAYER.z) < 24) { c.fillStyle = '#0f380f'; c.fillRect(VOLAND.x * sc + ox - 2, VOLAND.z * sc + oz - 2, 4, 4); }
+      c.fillStyle = '#306230'; c.fillText('↑↓ этаж  B-назад', 8, 138);
+    } else if (g.mode === 'stats') {
+      c.fillText('СТАТУС', 8, 14);
+      c.fillText('ВРЕМЯ  ' + fmtTime(RT.time), 8, 34);
+      c.fillText('ДВЕРИ  ' + RT.stats.doors + '/15', 8, 50);
+      c.fillText('МОНЕТЫ ' + RT.stats.coins, 8, 66);
+      c.fillText('КЛЮЧИ  ' + RT.stats.keys, 8, 82);
+      c.fillText('HP     ' + Math.round(PLAYER.health.hp), 8, 98);
+      c.fillText('БАНК   ' + SAVE.bankGet(), 8, 114);
+      c.fillStyle = '#306230'; c.fillText('B-назад', 8, 138);
+    } else {
+      c.fillText('ПОМОЩЬ', 8, 14);
+      c.font = '8px monospace';
+      c.fillText('E/✋ действие', 8, 34); c.fillText('F/🔦 фонарь', 8, 48);
+      c.fillText('C/🧎 присед тихо', 8, 62); c.fillText('SHIFT/🏃 бег шум', 8, 76);
+      c.fillText('Q/⚡ вспышка зажать', 8, 90); c.fillText('TAB карта', 8, 104);
+      c.fillText('B-назад', 8, 138);
+    }
+    if (g.msgT > 0) { g.msgT -= dt; c.fillStyle = '#0f380f'; c.fillRect(0, Hh - 16, W, 16); c.fillStyle = '#9bbc0f'; c.font = 'bold 8px monospace'; c.fillText(g.msg.slice(0, 24), 4, Hh - 5); }
+    // scanlines
+    c.fillStyle = 'rgba(15,56,15,.08)';
+    for (let y = 0; y < Hh; y += 2) c.fillRect(0, y, W, 1);
+  },
+  update(dt) {
+    const hp = PLAYER.health.hp, h = PLAYER.health;
+    const beat = 1 + Math.max(0, Math.sin(h.beat * Math.PI * 2)) * (.04 + .1 * h.heartGain);
+    const sc = (.3 + .7 * clamp(hp / 100, 0, 1)) * beat;
+    this.el.hwrap.style.transform = `scale(${sc.toFixed(3)})`;
+    this.el.hnum.textContent = Math.max(0, Math.round(hp));
+    this.el.hud.classList.toggle('low', hp < 32);
+    this.el.dmg.style.opacity = String(clamp(this._dmg || 0, 0, .85)); this._dmg = Math.max(0, (this._dmg || 0) - dt * 1.6);
+    const t = PLAYER.aimTarget;
+    this.el.cross.classList.toggle('hot', !!t);
+    this.el.cross.classList.toggle('blocked', !!t && !t.allowed);
+    this.el.lbl.textContent = t ? t.label : '';
+    this.el.act.classList.toggle('ready', !!t && t.allowed);
+    this.el.act.style.opacity = t ? '1' : '.15';
+    this.el.dlg.style.display = RT.mode === 'dialogue' ? 'flex' : 'none';
+    this.el.charge.style.display = PLAYER.bursting ? 'block' : 'none';
+    this.el.chargebar.style.width = (PLAYER.flashCharge / C.FLASH_MAX * 100) + '%';
+    this.el.burst.classList.toggle('cool', PLAYER.flashCd > 0);
+    this.el.bcd.style.height = (PLAYER.flashCd / C.FLASH_CD * 100) + '%';
+    this.renderGb(dt);
+  },
+  toast(t, ms = 2400) { const e = this.el.toast; e.textContent = t; e.classList.add('on'); clearTimeout(this._tt); this._tt = RT.later(() => e.classList.remove('on'), ms); },
+  roomName(n) { const e = this.el.room; e.textContent = n; e.style.transition = 'none'; e.style.opacity = '0'; requestAnimationFrame(() => { e.style.transition = 'opacity .6s'; e.style.opacity = '1'; clearTimeout(this._rt); this._rt = RT.later(() => e.style.opacity = '0', 2200); }); },
+  flashDamage() { this._dmg = .85; },
+  flashWhite(p) { this.white(.5 + p * .5, .1); RT.later(() => this.white(0, .5), 120); },
+  white(v, s) { this.el.white.style.transition = `opacity ${s}s ease`; this.el.white.style.opacity = String(v); },
+  fade(v, s) { this.el.fade.style.transition = `opacity ${s}s ease`; this.el.fade.style.opacity = String(v); },
+  blink() { this.el.blink.style.opacity = '1'; RT.later(() => this.el.blink.style.opacity = '0', 180); },
+  jumpscare() { const e = this.el.scare; e.style.display = 'block'; e.style.opacity = '1'; RT.later(() => { e.style.opacity = '0'; RT.later(() => e.style.display = 'none', 200); }, 450); },
+  showDialogue(who, txt) { this.el.dlgbox.style.display = 'block'; this.el.dwho.textContent = who; this.el.dtxt.textContent = txt; },
+  setDialogueText(t) { this.el.dtxt.textContent = t; },
+  hideDialogue() { this.el.dlgbox.style.display = 'none'; },
+  showDeath() { this.el.lose.style.backgroundImage = `url('${window.GameAssets?.good_night || './Текстуры/Игра/Good night!.png'}')`; this.el.lose.style.display = 'block'; requestAnimationFrame(() => this.el.lose.style.opacity = '1'); },
+  showResults(won) {
+    const t = Math.floor(RT.time);
+    const rank = won ? (t < 600 && RT.stats.coins > 800 ? 'S' : t < 900 ? 'A' : t < 1400 ? 'B' : 'C') : '—';
+    this.el.res.style.display = 'flex';
+    this.el.res.innerHTML = `
+      <h2 style="color:${won ? '#5BE584' : '#c81f2e'}">${won ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ'}</h2>
+      <div class="g1-rank">РАНГ ${rank}</div>
+      <div class="rs">Время: <b>${fmtTime(t)}</b></div>
+      <div class="rs">Двери: <b>${RT.stats.doors}/15</b></div>
+      <div class="rs">Монеты: <b>${RT.stats.coins}</b> · Банк: <b>${SAVE.bankGet()}</b></div>
+      <div class="rs">Броски/попадания: <b>${RT.stats.throws}/${RT.stats.hits}</b></div>
+      <div class="rs">Воланд: <b>${RT.stats.boss ? 'побеждён' : 'жив'}</b></div>
+      <div class="g1-mbtns"><button class="g1-mb primary" id="g1-again">Ещё раз</button><button class="g1-mb ghost" id="g1-tomenu">В меню</button></div>`;
+    $id('g1-again').onclick = () => { SAVE.clear(); location.reload(); };
+    $id('g1-tomenu').onclick = () => Game1.exitToMenu();
+  },
+  loadStage(t, p) { this.el.lstage.textContent = t; this.el.lbar.style.width = Math.round(p * 100) + '%'; },
+  loadDone() { this.el.load.classList.add('gone'); RT.later(() => this.el.load.style.display = 'none', 700); },
+  css() { return `
+.g1-hud{position:absolute;inset:0;pointer-events:none;z-index:50;font-family:'WolandFont',system-ui,sans-serif;color:#f0e7d5;--ix:14px;--iy:12px;--btn:60px;--joy:128px;--gbw:min(30vmin,230px);--hbw:min(20vmin,120px)}
 .g1-hud button{pointer-events:auto;font-family:inherit}
-.g1-vig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,transparent 46%,rgba(4,2,8,.62) 100%)}
-.g1-dmg{position:absolute;inset:0;opacity:0;transition:opacity .12s;background:radial-gradient(ellipse at 50% 50%,transparent 34%,rgba(200,31,46,.72) 100%)}
-.g1-hud.low .g1-vig{background:radial-gradient(ellipse at 50% 50%,transparent 30%,rgba(120,10,20,.72) 100%);animation:g1p 1.1s ease-in-out infinite}
-@keyframes g1p{0%,100%{opacity:.75}50%{opacity:1}}
+.g1-vig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,transparent 44%,rgba(4,2,8,.66) 100%)}
+.g1-dmg{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at 50% 50%,transparent 32%,rgba(200,31,46,.75) 100%)}
+.g1-hud.low .g1-vig{background:radial-gradient(ellipse at 50% 50%,transparent 28%,rgba(120,10,20,.75) 100%);animation:g1p 1.1s ease-in-out infinite}
+@keyframes g1p{0%,100%{opacity:.7}50%{opacity:1}}
 .g1-room{position:absolute;top:calc(var(--iy) + env(safe-area-inset-top));left:var(--ix);font-size:clamp(14px,3vmin,22px);font-weight:900;opacity:0;text-shadow:0 2px 10px #000,0 0 18px rgba(217,164,65,.4)}
 .g1-pausebtn{position:absolute;top:calc(var(--iy) + env(safe-area-inset-top));left:50%;transform:translateX(-50%)}
-.g1-mute{position:absolute;top:calc(var(--iy) + env(safe-area-inset-top));right:var(--ix)}
-.g1-icon{width:38px;height:38px;border-radius:11px;cursor:pointer;font-size:14px;font-weight:800;background:rgba(12,9,18,.6);border:1px solid rgba(217,164,65,.36);color:#f4d488;backdrop-filter:blur(8px)}
-.g1-mute.off{color:#ff4a52;border-color:rgba(255,74,82,.5)}
-.g1-health{position:absolute;left:var(--ix);top:calc(var(--iy) + 44px + env(safe-area-inset-top));width:var(--hbw);aspect-ratio:1/1;filter:drop-shadow(0 6px 18px rgba(0,0,0,.75))}
+.g1-icon{width:38px;height:38px;border-radius:11px;cursor:pointer;font-size:14px;background:rgba(12,9,18,.6);border:1px solid rgba(217,164,65,.36);color:#f4d488;backdrop-filter:blur(8px)}
+.g1-health{position:absolute;left:var(--ix);bottom:calc(var(--iy) + env(safe-area-inset-bottom));width:var(--hbw);aspect-ratio:1/1;filter:drop-shadow(0 6px 18px rgba(0,0,0,.75))}
 .g1-health__bg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-.g1-health__fgwrap{position:absolute;inset:0;transform-origin:50% 52%}
+.g1-health__fgwrap{position:absolute;inset:0;transform-origin:50% 52%;transition:transform .12s linear}
 .g1-health__fg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-.g1-health__fgwrap.noimg{background:linear-gradient(160deg,#ff4a52,#c81f2e);border-radius:50%}
-.g1-health__num{position:absolute;left:50%;bottom:-18px;transform:translateX(-50%);font-size:clamp(11px,2vmin,15px);font-weight:900;text-shadow:0 2px 8px #000;white-space:nowrap}
-.g1-gb{position:absolute;right:calc(-1 * var(--gbout));bottom:calc(-1 * var(--gbouty));width:var(--gbw);aspect-ratio:420/620;transform:rotate(-7deg);filter:drop-shadow(-10px -6px 26px rgba(0,0,0,.8))}
-.g1-gb__img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-.g1-gb__screen{position:absolute;border-radius:4px;box-shadow:0 0 18px rgba(91,229,132,.4),inset 0 0 12px rgba(0,0,0,.6);image-rendering:pixelated}
+.g1-health__num{position:absolute;left:105%;bottom:18%;font-size:clamp(15px,3vmin,24px);font-weight:900;color:#e8c86a;text-shadow:0 2px 6px #000,0 0 10px rgba(200,60,40,.6)}
+.g1-gb{position:absolute;right:var(--ix);bottom:calc(var(--iy) + env(safe-area-inset-bottom));width:var(--gbw);aspect-ratio:840/1200;transform:rotate(-6deg);filter:drop-shadow(-8px -6px 22px rgba(0,0,0,.8));pointer-events:auto}
+.g1-gb__img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.g1-gb__screen{position:absolute;left:29.3%;top:12.8%;width:41.2%;height:26.2%;border-radius:3px;image-rendering:pixelated;box-shadow:0 0 14px rgba(155,188,15,.35),inset 0 0 10px rgba(0,0,0,.5)}
+.g1-gb__btn{position:absolute;cursor:pointer;pointer-events:auto;border-radius:8px}
+.g1-gb__btn:active{background:rgba(255,255,255,.18)}
 .g1-cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px}
-.g1-cross__dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:#f0e7d5;box-shadow:0 0 6px rgba(0,0,0,.9);transition:.2s}
-.g1-cross__ring{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px;border-radius:50%;border:2px solid rgba(240,231,213,.34);opacity:0;transform:scale(.55);transition:.24s cubic-bezier(.22,.9,.24,1)}
-.g1-cross.hot .g1-cross__ring{opacity:1;transform:scale(1);border-color:#5BE584;box-shadow:0 0 14px rgba(91,229,132,.6);animation:g1r 1.5s ease-in-out infinite}
-.g1-cross.hot .g1-cross__dot{background:#5BE584;width:7px;height:7px;margin:-3.5px;box-shadow:0 0 10px rgba(91,229,132,.9)}
-@keyframes g1r{0%,100%{transform:scale(1)}50%{transform:scale(1.14)}}
-.g1-cross__lbl{position:absolute;left:50%;top:calc(50% + 26px);transform:translateX(-50%);font-size:11.5px;font-weight:700;color:#5BE584;white-space:nowrap;text-shadow:0 2px 8px #000;opacity:0;transition:.2s}
+.g1-cross__dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:#f0e7d5;box-shadow:0 0 6px rgba(0,0,0,.9)}
+.g1-cross__ring{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px;border-radius:50%;border:2px solid rgba(240,231,213,.9);opacity:0;transform:scale(.5);transition:.22s cubic-bezier(.22,.9,.24,1)}
+.g1-cross.hot .g1-cross__ring{opacity:1;transform:scale(1);animation:g1r 1.4s ease-in-out infinite}
+.g1-cross.hot.blocked .g1-cross__ring{border-color:#ff3b3b;box-shadow:0 0 12px rgba(255,40,40,.7)}
+.g1-cross.hot:not(.blocked) .g1-cross__ring{border-color:#fff;box-shadow:0 0 12px rgba(255,255,255,.5)}
+@keyframes g1r{0%,100%{transform:scale(1)}50%{transform:scale(1.15)}}
+.g1-cross__lbl{position:absolute;left:50%;top:calc(50% + 26px);transform:translateX(-50%);font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap;text-shadow:0 2px 8px #000;opacity:0;transition:.2s}
 .g1-cross.hot .g1-cross__lbl{opacity:1}
+.g1-cross.hot.blocked .g1-cross__lbl{color:#ff6b6b}
 .g1-touch{display:none}
 .g1-hud.is-mobile .g1-touch{display:block}
-.g1-hud:not(.playing) .g1-touch{opacity:0;pointer-events:none}
 .g1-look{position:absolute;right:0;top:0;width:62%;height:100%;pointer-events:auto;touch-action:none}
-.g1-joy{position:absolute;left:var(--ix);bottom:calc(var(--iy) + 14px);width:var(--joy);height:var(--joy);pointer-events:auto;touch-action:none}
+.g1-joy{position:absolute;left:var(--ix);bottom:calc(var(--iy) + var(--hbw) + 22px);width:var(--joy);height:var(--joy);pointer-events:auto;touch-action:none}
 .g1-joy__base{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 50% 45%,rgba(240,231,213,.1),rgba(10,7,16,.42) 70%);border:2px solid rgba(217,164,65,.34)}
 .g1-joy__knob{position:absolute;left:50%;top:50%;width:42%;height:42%;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle at 40% 35%,rgba(255,255,255,.5),rgba(217,164,65,.32) 60%,rgba(20,14,26,.7));border:1.5px solid rgba(240,231,213,.6)}
 .g1-btn{position:absolute;width:var(--btn);height:var(--btn);border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 42% 34%,rgba(255,255,255,.14),rgba(14,10,22,.5) 72%);border:2px solid rgba(240,231,213,.3);color:#f0e7d5;backdrop-filter:blur(8px);transition:transform .14s,border-color .2s,box-shadow .2s,opacity .3s;touch-action:none;overflow:hidden}
-.g1-btn span{font-size:calc(var(--btn) * .4);line-height:1}
-.g1-btn.down{transform:scale(.9)}
-.g1-btn.on{border-color:#d9a441;box-shadow:0 0 22px rgba(217,164,65,.6)}
+.g1-btn span{font-size:calc(var(--btn)*.4);line-height:1}
+.g1-btn:active{transform:scale(.9)}
+.g1-btn.on{border-color:#d9a441;box-shadow:0 0 20px rgba(217,164,65,.6)}
 .g1-btn.cool{opacity:.45}
-.g1-btn--act{right:calc(var(--ix) + var(--btn) + 14px);bottom:calc(var(--iy) + var(--gbw) * .55 + 12px);opacity:.18}
-.g1-btn--act.ready{opacity:1;border-color:#5BE584;box-shadow:0 0 22px rgba(91,229,132,.5)}
-.g1-btn--dlg{right:var(--ix);bottom:calc(var(--iy) + var(--gbw) * .55 + var(--btn) * 2 + 40px);display:none}
-.g1-btn--flash{right:var(--ix);bottom:calc(var(--iy) + var(--gbw) * .55 + var(--btn) + 26px)}
-.g1-btn--crouch{right:calc(var(--ix) + var(--btn) + 14px);bottom:calc(var(--iy) + var(--gbw) * .55 + var(--btn) + 26px)}
-.g1-btn--run{right:var(--ix);bottom:calc(var(--iy) + var(--gbw) * .55 + 12px)}
-.g1-btn--burst{right:calc(var(--ix) + var(--btn) * 2 + 28px);bottom:calc(var(--iy) + var(--gbw) * .55 + 12px)}
-.g1-cd{position:absolute;left:0;bottom:0;width:100%;height:0;background:rgba(0,0,0,.55);pointer-events:none}
+.g1-btn--act{right:calc(var(--ix) + var(--gbw) + 14px);bottom:calc(var(--iy) + var(--btn)*2 + 26px);opacity:.15}
+.g1-btn--act.ready{opacity:1;border-color:#fff;box-shadow:0 0 20px rgba(255,255,255,.4)}
+.g1-btn--dlg{right:calc(var(--ix) + var(--gbw) + 14px);bottom:calc(var(--iy) + var(--btn)*3 + 40px);display:none;border-color:#d9a441}
+.g1-btn--flash{right:calc(var(--ix) + var(--gbw) + 14px);bottom:calc(var(--iy) + var(--btn) + 12px)}
+.g1-btn--crouch{right:calc(var(--ix) + var(--gbw) + var(--btn) + 26px);bottom:calc(var(--iy) + var(--btn) + 12px)}
+.g1-btn--run{right:calc(var(--ix) + var(--gbw) + var(--btn) + 26px);bottom:var(--iy)}
+.g1-btn--burst{right:calc(var(--ix) + var(--gbw) + 14px);bottom:var(--iy)}
+.g1-cd{position:absolute;left:0;bottom:0;width:100%;height:0;background:rgba(0,0,0,.6);pointer-events:none}
 .g1-charge{position:absolute;left:50%;top:58%;transform:translateX(-50%);width:180px;height:10px;border-radius:6px;background:rgba(0,0,0,.55);border:1px solid #d9a441;display:none}
 .g1-charge i{display:block;height:100%;width:0;background:linear-gradient(90deg,#f4d488,#fff);border-radius:6px}
-.g1-dlgbox{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(92%,640px);background:rgba(10,7,16,.92);border:2px solid #d9a441;border-radius:12px;padding:14px 18px;display:none;z-index:60}
+.g1-dlgbox{position:absolute;left:50%;bottom:calc(var(--iy) + var(--gbw)*.75);transform:translateX(-50%);width:min(92%,620px);background:rgba(10,7,16,.92);border:2px solid #d9a441;border-radius:12px;padding:14px 18px;display:none;z-index:60}
 .g1-dlgbox .who{color:#f4d488;font-weight:900;font-size:14px;margin-bottom:6px}
 .g1-dlgbox .txt{font-size:15px;line-height:1.45;min-height:44px}
-.g1-toast{position:absolute;left:50%;top:calc(var(--iy) + 52px);transform:translate(-50%,-8px);padding:8px 16px;border-radius:999px;font-size:12px;font-weight:700;opacity:0;transition:.26s;background:rgba(12,9,18,.86);border:1px solid rgba(217,164,65,.5);color:#f4d488;backdrop-filter:blur(8px);max-width:80vw;text-align:center}
+.g1-toast{position:absolute;left:50%;top:calc(var(--iy) + 50px);transform:translate(-50%,-8px);padding:8px 16px;border-radius:999px;font-size:12px;font-weight:700;opacity:0;transition:.26s;background:rgba(12,9,18,.86);border:1px solid rgba(217,164,65,.5);color:#f4d488;backdrop-filter:blur(8px);max-width:80vw;text-align:center}
 .g1-toast.on{opacity:1;transform:translate(-50%,0)}
-.g1-stream{position:absolute;inset:0;background:#000;display:none;align-items:center;justify-content:center;z-index:70;opacity:0;transition:opacity .3s}
-.g1-stream img{width:100vw;height:auto}
-.g1-lose{position:absolute;inset:0;display:none;z-index:71;background:#000 center/100% auto no-repeat;opacity:0;transition:opacity .6s}
-.g1-fade{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:72;transition:opacity 1.5s}
+.g1-scare{position:absolute;inset:0;background:#000;display:none;opacity:0;transition:opacity .15s;z-index:70}
+.g1-scare img{width:100%;height:100%;object-fit:cover}
+.g1-lose{position:absolute;inset:0;display:none;z-index:71;background:#000 center/contain no-repeat;opacity:0;transition:opacity .8s}
+.g1-fade{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:72}
 .g1-white{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:73}
-.g1-res{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:rgba(5,4,7,.97);z-index:80;pointer-events:auto}
-.g1-res h2{font-size:38px;letter-spacing:3px;margin:0}
-.g1-res .rs{font-size:16px;color:#ccc}
-.g1-mbtns{display:flex;gap:10px;margin-top:12px}
-.g1-mb{height:46px;padding:0 26px;border-radius:12px;cursor:pointer;font-size:14px;font-weight:800;color:#f0e7d5;background:linear-gradient(160deg,rgba(255,255,255,.1),rgba(255,255,255,.03));border:1px solid rgba(240,231,213,.28)}
-.g1-mb.primary{background:linear-gradient(160deg,#ff4a52,#c81f2e 55%,#7a0f18)}
-.g1-mb.ghost{background:transparent;color:#a2937c}
-.g1-modal{position:absolute;inset:0;z-index:60;display:none;align-items:center;justify-content:center;background:rgba(4,3,9,.82);backdrop-filter:blur(9px);pointer-events:auto}
+.g1-blink{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:74;transition:opacity .18s}
+.g1-modal{position:absolute;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:rgba(4,3,9,.82);backdrop-filter:blur(9px);pointer-events:auto}
 .g1-modal.on{display:flex}
 .g1-modal__card{width:min(94vw,440px);padding:24px;border-radius:20px;text-align:center;background:linear-gradient(160deg,rgba(34,22,48,.96),rgba(13,10,20,.98));border:1px solid rgba(217,164,65,.4)}
 .g1-modal__card h2{font-size:22px;font-weight:900;margin:0 0 8px}
 .g1-sub{font-size:12.5px;color:#a2937c;margin-bottom:16px}
 .g1-stats{display:flex;gap:8px;justify-content:center;margin-bottom:18px;flex-wrap:wrap}
 .g1-stats span{flex:1;min-width:88px;padding:9px 6px;border-radius:11px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:#a2937c}
-.g1-stats b{display:block;margin-top:4px;font-size:16px;color:#f0e7d5;text-transform:none}
-.g1-load{position:absolute;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;pointer-events:auto;background:radial-gradient(ellipse at 50% 45%,rgba(20,10,32,.55),rgba(5,4,10,.92) 72%);transition:opacity .6s}
+.g1-stats b{display:block;margin-top:4px;font-size:16px;color:#f0e7d5}
+.g1-mbtns{display:flex;gap:10px;margin-top:12px;justify-content:center}
+.g1-mb{height:46px;padding:0 26px;border-radius:12px;cursor:pointer;font-size:14px;font-weight:800;color:#f0e7d5;background:linear-gradient(160deg,rgba(255,255,255,.1),rgba(255,255,255,.03));border:1px solid rgba(240,231,213,.28)}
+.g1-mb.primary{background:linear-gradient(160deg,#ff4a52,#c81f2e 55%,#7a0f18)}
+.g1-mb.ghost{background:transparent;color:#a2937c}
+.g1-res{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:rgba(5,4,7,.97);z-index:85;pointer-events:auto}
+.g1-res h2{font-size:38px;letter-spacing:3px;margin:0}
+.g1-rank{font-size:26px;color:#f4d488;font-weight:900}
+.g1-res .rs{font-size:16px;color:#ccc}
+.g1-load{position:absolute;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;pointer-events:auto;background:radial-gradient(ellipse at 50% 45%,rgba(20,10,32,.6),rgba(5,4,10,.95) 72%);transition:opacity .6s}
 .g1-load.gone{opacity:0;pointer-events:none}
-.g1-load__grain{position:absolute;inset:0;opacity:.14;mix-blend-mode:overlay;background-image:repeating-conic-gradient(rgba(255,255,255,.07) 0% 25%,rgba(0,0,0,.07) 0% 50%);background-size:3px 3px}
-.g1-load__box{position:relative;width:min(92vw,560px);padding:26px;border-radius:20px;text-align:center;background:linear-gradient(160deg,rgba(30,20,44,.86),rgba(12,9,18,.92));border:1px solid rgba(217,164,65,.34);box-shadow:0 30px 80px rgba(0,0,0,.7)}
+.g1-load__box{width:min(92vw,560px);padding:26px;border-radius:20px;text-align:center;background:linear-gradient(160deg,rgba(30,20,44,.86),rgba(12,9,18,.92));border:1px solid rgba(217,164,65,.34)}
 .g1-load__title{font-size:clamp(20px,4.4vw,32px);font-weight:900;letter-spacing:.06em;background:linear-gradient(96deg,#f0e7d5,#f4d488 42%,#ff4a52);-webkit-background-clip:text;background-clip:text;color:transparent}
 .g1-load__sub{font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:#a2937c;margin-top:6px}
 .g1-load__stage{margin-top:18px;font-size:12.5px;font-weight:700;color:#f4d488;min-height:18px}
-.g1-load__bar{margin-top:10px;height:8px;border-radius:8px;background:rgba(255,255,255,.07);overflow:hidden;border:1px solid rgba(255,255,255,.08)}
-.g1-load__bar i{display:block;height:100%;width:0%;border-radius:8px;background:linear-gradient(90deg,#c81f2e,#d9a441 60%,#5BE584);transition:width .18s;box-shadow:0 0 16px rgba(217,164,65,.5)}
-.g1-load__meta{display:flex;justify-content:space-between;margin-top:9px;font-size:11px;color:#a2937c;font-variant-numeric:tabular-nums}
-.g1-load__hint{margin-top:16px;padding-top:12px;border-top:1px solid rgba(255,255,255,.08);font-size:11.5px;color:rgba(240,231,213,.62);line-height:1.5;min-height:34px}
-@media (prefers-reduced-motion:reduce){.g1-cross.hot .g1-cross__ring,.g1-hud.low .g1-vig{animation:none}}
+.g1-load__bar{margin-top:10px;height:8px;border-radius:8px;background:rgba(255,255,255,.07);overflow:hidden}
+.g1-load__bar i{display:block;height:100%;width:0;border-radius:8px;background:linear-gradient(90deg,#c81f2e,#d9a441 60%,#5BE584);transition:width .18s}
+@media (max-height:430px){:root{--btn:52px;--joy:104px}}
 `; }
 };
-const GB_SCREEN = { x: 0.196, y: 0.243, w: 0.604, h: 0.352 };
-function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// ================= GAME1: оркестратор =================
+const CDN = ['https://cdn.babylonjs.com/babylon.js', 'https://cdn.jsdelivr.net/npm/babylonjs@7.54.3/babylon.js', 'https://unpkg.com/babylonjs@7.54.3/babylon.js'];
+function loadScript(u) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = u; s.async = true; s.onload = () => res(true); s.onerror = () => { s.remove(); rej(new Error(u)); }; document.head.appendChild(s); }); }
+async function ensureBabylon() { if (window.BABYLON) return window.BABYLON; for (const u of CDN) { try { await loadScript(u); if (window.BABYLON) return window.BABYLON; } catch (e) {} } throw new Error('Babylon.js недоступен'); }
+
+const Game1 = {
+  async start(payload) {
+    RT.payload = payload || {};
+    RT.container = $id('game-container');
+    RT.isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches);
+    RT.diffId = DIFF[payload?.difficulty] ? payload.difficulty : 'normal';
+    RT.diff = DIFF[RT.diffId];
+    RT.stats = { doors: 0, coins: 0, keys: 0, k4f: false, exitKey: false, boss: false, throws: 0, hits: 0 };
+    RT.save = SAVE.load();
+    RT.seed = RT.save?.seed || (Date.now() % 2147483647);
+    RT.scen = SCEN.generate(RT.seed);
+    if (!RT.scen.solvable) { RT.seed++; RT.scen = SCEN.generate(RT.seed); }
+    const st = window.Settings?.current || {};
+    RT.quality = RT.isMobile ? 'medium' : (st.render3D === 'low' ? 'low' : st.render3D === 'medium' ? 'medium' : 'high');
+    MAT.size = st.textureQuality === 'low' ? 256 : st.textureQuality === 'ultra' ? 1024 : 512;
+    HUD.build(); RT.hud = HUD;
+    HUD.loadStage('Движок...', .05);
+    B = await ensureBabylon();
+    AU.init();
+    HUD.loadStage('Звук...', .1);
+    await AU.loadCritical((d, t) => HUD.loadStage('Звук ' + d + '/' + t, .1 + .25 * d / t));
+    RT.canvas = document.createElement('canvas');
+    RT.canvas.id = 'g1-canvas'; RT.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none';
+    RT.container.prepend(RT.canvas);
+    RT.eng = new B.Engine(RT.canvas, true, { adaptToDeviceRatio: true, antialias: true, stencil: true });
+    const rh = st.renderHeight || 720;
+    RT.eng.setHardwareScalingLevel(clamp(window.innerHeight / rh, .6, 2));
+    RT.scene = new B.Scene(RT.eng);
+    RT.scene.clearColor = new B.Color4(.01, .008, .02, 1);
+    RT.scene.fogMode = B.Scene.FOGMODE_EXP2;
+    RT.scene.fogDensity = st.drawDistance === 'close' ? .06 : st.drawDistance === 'near' ? .05 : .038;
+    RT.scene.fogColor = new B.Color3(.01, .008, .02);
+    RT.scene.ambientColor = new B.Color3(.05, .05, .07);
+    RT.cam = new B.UniversalCamera('cam', new B.Vector3(MAP.spawn.x * S, EYE, MAP.spawn.z * S), RT.scene);
+    RT.cam.minZ = .1; RT.cam.maxZ = 120; RT.cam.fov = .9; RT.cam.inertia = 0;
+    NAV.init(); RT.nav = NAV;
+    MAT.build();
+    HUD.loadStage('Особняк...', .4);
+    await WORLD.build((t, p) => HUD.loadStage(t, .4 + p * .5));
+    RT.world = WORLD;
+    VOLAND.init(); RT.voland = VOLAND;
+    PLAYER.init(); RT.player = PLAYER;
+    RT.quest = QUEST;
+    if (RT.save) this.restore(RT.save);
+    QUEST.init(!!RT.save);
+    this.bindGlobal();
+    HUD.loadStage('Готово', 1); HUD.loadDone();
+    if (RT.save) { RT.mode = 'play'; QUEST.phase = RT.save.phase === 'boss' || RT.save.phase === 'exit' ? RT.save.phase : (RT.stats.k4f ? 'k4f' : 'hunt'); if (RT.save.voland?.spawned && QUEST.phase !== 'k4f') { VOLAND.spawned = true; VOLAND.mode = RT.save.voland.mode || 'roam'; VOLAND.x = RT.save.voland.x; VOLAND.z = RT.save.voland.z; VOLAND.f = RT.save.voland.f; VOLAND.hp = RT.save.voland.hp ?? 100; VOLAND.mesh.setEnabled(true); } if (QUEST.phase === 'boss') AU.music('boss_search', .8, 1); else if (QUEST.phase === 'hunt') AU.music('start_theme', .6, 1); HUD.toast('Продолжение...'); }
+    else QUEST.startIntro();
+    RT.running = true; RT._last = performance.now(); RT._saveT = 0;
+    RT.eng.runRenderLoop(() => this.tick());
+    L('start', 'game1 запущен seed=' + RT.seed + ' diff=' + RT.diffId, ['Game1.start']);
+  },
+  bindGlobal() {
+    RT.on(window, 'resize', () => RT.eng?.resize());
+    RT.on(document, 'visibilitychange', () => { if (document.hidden && !RT.paused && !RT.over && RT.mode === 'play') this.togglePause(); });
+  },
+  tick() {
+    const now = performance.now();
+    let dt = Math.min(.05, (now - RT._last) / 1000); RT._last = now;
+    if (!RT.paused) {
+      RT.time += dt;
+      if (RT.mode === 'play') { PLAYER.update(dt); VOLAND.update(dt); }
+      else if (RT.mode === 'dialogue' || RT.mode === 'portal' || RT.mode === 'intro') PLAYER.health.update(dt);
+      QUEST.update(dt);
+      NAV.update(dt);
+      WORLD.updateLights(dt);
+      for (const d of WORLD.doors.values()) { d.angle = lerp(d.angle, d.target, Math.min(1, dt * 6)); const base = d.horiz ? 0 : Math.PI / 2; d.pivot.rotation.y = base + d.angle * d.sign; }
+      const e = WORLD.exitDoor; if (e.state === 'open') { e.angle = lerp(e.angle, 1.9, dt * 3); e.pivot.rotation.y = e.angle; }
+      PLAYER.camera(dt);
+      HUD.update(dt);
+      RT._saveT += dt;
+      if (RT._saveT > C.AUTOSAVE && !RT.over) { RT._saveT = 0; SAVE.write(this.snapshot()); }
+    }
+    RT.scene.render();
+  },
+  snapshot() {
+    const doors = {}; for (const [id, d] of WORLD.doors) doors[id] = d.state;
+    const cont = {}; for (const c of WORLD.containers) if (c.opened) cont[c.cid] = { opened: true, spawned: c.spawned };
+    return {
+      v: 2, seed: RT.seed, diff: RT.diffId, time: RT.time, phase: QUEST.phase, startT: QUEST.startT,
+      stats: { ...RT.stats }, doors, cont,
+      pickups: WORLD.pickups.filter(p => !p.taken).map(p => ({ kind: p.kind, n: p.n, x: p.x, y: p.y, z: p.z, f: p.f })),
+      player: { x: PLAYER.x, z: PLAYER.z, f: PLAYER.floor, hp: PLAYER.health.hp, cap: PLAYER.health.cap },
+      voland: { spawned: VOLAND.spawned, mode: VOLAND.mode, x: VOLAND.x, z: VOLAND.z, f: VOLAND.f, hp: VOLAND.hp },
+      exit: { state: WORLD.exitDoor.state === 'unlocking' ? 'chained' : WORLD.exitDoor.state }
+    };
+  },
+  restore(s) {
+    RT.stats = { ...RT.stats, ...s.stats };
+    for (const [id, st] of Object.entries(s.doors || {})) { const d = WORLD.doors.get(id); if (d) { d.state = st; d.target = st === 'open' ? 1.9 : 0; d.angle = d.target; } }
+    for (const c of WORLD.containers) { const cs = s.cont?.[c.cid]; if (cs) { c.opened = true; c.spawned = cs.spawned; if (c.lid?.rotation) c.lid.rotation.x = -1.2; } }
+    for (const p of (s.pickups || [])) WORLD.spawnPickup(p.kind, p.n, p.x, p.y, p.z, p.f, false);
+    PLAYER.x = s.player.x; PLAYER.z = s.player.z; PLAYER.floor = s.player.f;
+    PLAYER.health.hp = s.player.hp; PLAYER.health.cap = s.player.cap;
+    if (s.exit?.state === 'ready' || s.exit?.state === 'open') { WORLD.exitDoor.state = s.exit.state; WORLD.exitDoor.chains.forEach(c => c.setEnabled(false)); WORLD.exitDoor.lock.setEnabled(false); if (s.exit.state === 'open') WORLD.exitDoor.light.intensity = 6; }
+    if (s.phase === 'boss' || s.phase === 'exit') { for (const d of WORLD.doors.values()) if (d.state !== 'sealed') { d.state = 'sealed'; d.target = 0; } WORLD.spawnThrowables(); }
+  },
+  togglePause() {
+    if (RT.over || RT.mode === 'intro') return;
+    RT.paused = !RT.paused;
+    AU.setPaused(RT.paused);
+    const m = HUD.el.modal;
+    if (!RT.paused) { m.classList.remove('on'); RT._last = performance.now(); return; }
+    try { document.exitPointerLock?.(); } catch (e) {}
+    HUD.el.mcard.innerHTML = `<h2>Пауза</h2><p class="g1-sub">Особняк ждёт. Звуки приглушены.</p>
+      <div class="g1-stats"><span>Время<b>${fmtTime(RT.time)}</b></span><span>Двери<b>${RT.stats.doors}/15</b></span><span>HP<b>${Math.round(PLAYER.health.hp)}</b></span></div>
+      <div class="g1-mbtns"><button class="g1-mb primary" id="g1-resume">Продолжить</button><button class="g1-mb ghost" id="g1-exit">В меню</button></div>`;
+    m.classList.add('on');
+    $id('g1-resume').onclick = () => this.togglePause();
+    $id('g1-exit').onclick = () => this.exitToMenu();
+    SAVE.flush(this.snapshot());
+  },
+  async exitToMenu() {
+    SAVE.flush(this.snapshot());
+    const mp = import('./menu.js').catch(() => null);
+    await this.leave();
+    const mod = await mp;
+    if (mod?.Menu) await mod.Menu.start('title');
+  },
+  async leave() {
+    RT.running = false; RT.over = true;
+    AU.stopAll();
+    try { document.exitPointerLock?.(); } catch (e) {}
+    for (const id of RT.timers) clearTimeout(id); RT.timers = [];
+    for (const [t, ev, fn, opt] of RT.listeners) { try { t.removeEventListener(ev, fn, opt); } catch (e) {} }
+    RT.listeners = [];
+    try { WORLD.dust?.dispose(); WORLD.pipeline?.dispose(); WORLD.glow?.dispose(); WORLD.shadow?.dispose(); RT.scene?.dispose(); RT.eng?.stopRenderLoop(); RT.eng?.dispose(); } catch (e) {}
+    RT.eng = null; RT.scene = null; RT.cam = null;
+    WORLD.doors.clear(); WORLD.pickups = []; WORLD.movables = []; WORLD.containers = []; WORLD.rooms = []; WORLD.projectiles = [];
+    NAV.segs = [];
+    if (RT.container) { RT.container.innerHTML = ''; RT.container.style.filter = ''; }
+    L('leave', 'game1 выгружен', ['Game1.leave']);
+  }
+};
 window.Game1 = Game1;
+export { Game1 };
 export default Game1;

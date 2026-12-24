@@ -1,8 +1,7 @@
-// Блоки/game1.js — Woland's Mansion · CLASSIC · v7 (стабильная сборка)
+// Блоки/game1.js — Woland's Mansion · CLASSIC · v7 (полная сборка)
 // Один огромный связный этаж, настоящие дверные проёмы, фонарик-луч реально светит,
 // мебель с коллизиями и физикой, струя монет, активный Воланд и скримеры,
 // звук привязан к источнику и площади комнаты, GBH, пауза-замедление, сейв-продолжение.
-// Загрузка использует экран из index.html; при любой ошибке показывает понятный статус.
 
 let B = null;
 const $id = id => document.getElementById(id);
@@ -28,7 +27,7 @@ const S = 1.5, H = 3.4 * S, EYE = 1.75, EYE_CROUCH = 1.0;
 const WALL_T = .32, DOOR_H = 3.1, ARCH_H = 3.4;
 const DW = 1.6 * S, AW = 2.0 * S, EXITW = 2.8 * S;
 const C = {
-  WALK: 4.4, RUN: 6.9, CROUCH: 2.1, START_TIMER: 60,
+  WALK: 4.4, RUN: 6.9, CROUCH: 2.1, START_TIMER: 3600,
   SCARY: [8, 15], THUNDER: [30, 50], FLASH_MAX: 10, FLASH_CD: 20, BLIND: [2, 5],
   FEAR_T: [10, 15], PULSE: { calm: 65, light: 120, heavy: 150 }, HEAVY_CAP: 50,
   REGEN_DELAY: 20, INVULN: 1.2, RADIUS: .42,
@@ -72,7 +71,7 @@ const SND = {
   door_unlock_1: './Звуки/Игра эффекты/Разблокировка двери1.wav', door_unlock_2: './Звуки/Игра эффекты/Разблокировка двери2.wav', door_unlock_3: './Звуки/Игра эффекты/Разблокировка двери3.wav',
   lock_open: './Звуки/Игра эффекты/Открытие замка.wav', puzzle_solved: './Звуки/Игра эффекты/Секрет разгадан.mp3',
   key_take_1: './Звуки/Игра эффекты/Подобрали ключ.wav', key_take_2: './Звуки/Игра эффекты/Подобрали ключ2.mp3',
-  key_exit_take_1: './Звуки/Игра эффекты/Подобрали ключ от выхода1.wav', key_exit_take_2: './Звуки/Игра эффекты/Подобрали ключ от выхода2.mp3',
+  key_exit_take_1: './Звуки/Игра эффекты/Подобрали ключ от выхода1.wav', key_exit_take_2: './Звуки/Игра эффекты/Подобрали ключ от выхода2.wav',
   key_appear: './Звуки/Игра эффекты/Появление ключа от выхода.wav', key_show: './Звуки/Игра эффекты/Достает ключ от выхода.wav',
   keys_take: './Звуки/Игра эффекты/Достаёт ключи.wav', key_drop_1: './Звуки/Игра эффекты/Ключ выпадает1.wav', key_drop_2: './Звуки/Игра эффекты/Ключ выпадает2.wav',
   coin: './Звуки/Игра эффекты/Монета.wav', money: './Звуки/Эффекты/Деньги.wav',
@@ -100,7 +99,7 @@ const RT = {
   camPos: { x: 0, y: EYE, z: 0 }, yaw: Math.PI, pitch: 0,
   mode: 'boot', paused: false, gbhOpen: false, over: false, running: false, time: 0,
   timeScale: 1, targetScale: 1, stats: null, quality: 'high', shake: 0,
-  listeners: [], timers: [],
+  listeners: [], timers: [], flashLight: null,
   on(t, ev, fn, opt) { t.addEventListener(ev, fn, opt); this.listeners.push([t, ev, fn, opt]); },
   later(fn, ms) { const id = setTimeout(fn, ms); this.timers.push(id); return id; },
   noise(x, z, r) { if (this.voland) this.voland.hear(x, z, r); },
@@ -198,29 +197,12 @@ const AU = {
     src.addEventListener('ended', () => { h.dead = true; this.handles.delete(h); if (h.tag && this.loops.get(h.tag) === h) this.loops.delete(h.tag); if (h.onEnd && !h._sil) guard(h.onEnd, 'onEnd'); });
     return h;
   },
-  update3D(h) {
-    if (!h || h.dead || !h.pos) return;
-    guard(() => { const sp = this.spatial(h.pos, h.range), rec = this.eng._chains.get(h.src); if (!rec) return; const p = rec.chain.find(n => n && n.pan !== undefined); if (p) p.pan.value = sp.pan; this.eng.fadeSrcGain(h.src, Math.max(.0001, h.vol * sp.vol), .09); }, 'upd3d');
-  },
   stop(h, fade = .25) { if (!h || h.dead) return; h.dead = true; guard(() => { this.eng.fadeSrcGain(h.src, .0001, fade); h.src.loop = false; h.src.stop(this.ctx().currentTime + fade + .03); }, 'stop'); this.handles.delete(h); if (h.tag && this.loops.get(h.tag) === h) this.loops.delete(h.tag); },
   loop(id, tag, o = {}) { if (this.loops.has(tag)) return this.loops.get(tag); return this.play(id, Object.assign({}, o, { loop: true, tag })); },
   stopLoop(tag, f = .5) { const h = this.loops.get(tag); if (h) this.stop(h, f); },
   stopLoopsExcept(keep, f = .6) { for (const [t, h] of [...this.loops]) if (!keep.includes(t)) this.stop(h, f); },
   music(id, vol = 1, fade = .8) { if (this.musId === id && this.mus && !this.mus.dead) return; this.stopMusic(fade); this.mus = this.play(id, { bus: 'music', loop: true, vol, space: false }); this.musId = id; this._lastMus = id; },
   stopMusic(f = .8) { if (this.mus) { this.stop(this.mus, f); this.mus = null; this.musId = null; } },
-  echoPause() {
-    const h = this.mus; if (!h || h.dead) { this.mus = null; return; }
-    this._lastMus = h.id;
-    guard(() => {
-      const rec = this.eng._chains.get(h.src);
-      const send = this.ctx().createGain(); send.gain.value = .7;
-      rec.g.connect(send); send.connect(this.eng.reverbIn);
-      this.eng.fadeSrcGain(h.src, .0001, .18); h.src.loop = false;
-      RT.later(() => guard(() => { send.disconnect(); h.src.stop(); }, 'echoEnd'), 2300);
-    }, 'echoPause');
-    h.dead = true; this.handles.delete(h); this.mus = null; this.musId = null;
-  },
-  echoResume() { if (this._lastMus) this.music(this._lastMus, .85, 1.2); },
   setPaused(on) {
     const ctx = this.ctx(); if (!ctx || this.paused === on) return; this.paused = on;
     if (on) {
@@ -246,7 +228,6 @@ const AU = {
   coinTick(pos) { const t = performance.now(); if (t - this._coinT < 70) return; this._coinT = t; this.play('coin', { pos, vol: .55, range: 12 }); },
   heart(strong, vol) { this.play(strong ? 'heart_2' : 'heart_1', { vol, space: false }); },
   blip() { this.play('message', { vol: .45, cutTo: .12, space: false }); },
-  laugh() { this.play('scary_9', { vol: .5, reverb: true, cutTo: 1.1 }); },
   vanish(pos) { this.play('transition', { pos, vol: .45, cutTo: .4 }); },
   thunder() { this.play('storm_' + rndI(1, 9), { vol: rnd(.7, 1), reverb: true, pan: rnd(-.6, .6), space: false }); },
   scary(pos, vol = .8) { this.play('scary_' + rndI(2, 11), { pos, vol, range: 36, reverb: true }); },
@@ -290,7 +271,7 @@ const SAVE = {
   bankAdd(n) { try { const v = this.bankGet() + Math.max(0, Math.round(n)); localStorage.setItem(this.BANK, String(v)); return v; } catch (x) { return this.bankGet(); } }
 };
 
-// ================= MAP: один огромный этаж, кольцевые + крестовые коридоры =================
+// ================= MAP =================
 const MAP = {
   spawn: { x: 32, z: 45, yaw: Math.PI },
   rooms: [
@@ -346,7 +327,7 @@ const MAP = {
   dining() { return this.rooms.filter(r => r.type === 'dining' || r.id === 'street'); }
 };
 
-// ================= ADJ: граф проходов =================
+// ================= ADJ =================
 const ADJ = {
   links: [],
   build() {
@@ -484,7 +465,7 @@ const VERIFY = {
   }
 };
 
-// ================= MAT: процедурные материалы (Standard — предсказуемый свет) =================
+// ================= MAT =================
 const MAT = {
   cache: {}, size: 512, W: null,
   tex(name, painter) {
@@ -612,6 +593,7 @@ const WORLD = {
     this.moon.intensity = .07; this.moon.diffuse = new B.Color3(.42, .48, .72);
     this.flash = new B.SpotLight('flash', RT.cam.position.clone(), new B.Vector3(0, 0, 1), .86, 2.4, sc);
     this.flash.intensity = 0; this.flash.range = 32; this.flash.diffuse = new B.Color3(1, .94, .8); this.flash.specular = new B.Color3(.5, .45, .35);
+    RT.flashLight = this.flash;
     const list = MAP.allRooms();
     for (let i = 0; i < list.length; i++) {
       guard(() => this.buildRoom(list[i], W), 'room ' + list[i].id);
@@ -627,6 +609,7 @@ const WORLD = {
       for (const m of sc.meshes) if (m.material === W.flame || m.material === W.eye || m.material === W.keyM || m.material === W.heart) this.glow.addIncludedOnlyMesh(m);
     }, 'glow');
     guard(() => this.setupShadows(), 'shadows');
+    guard(() => this.spawnThrowables(), 'throwables');
     progress?.('Готово', .96); await nextFrame();
     return this;
   },
@@ -783,7 +766,7 @@ const WORLD = {
     const g = new B.TransformNode('f_' + kind + '_' + this.movables.length + '_' + Math.round(x * 9), RT.scene);
     g.position.set(x, 0, z); g.rotation.y = rot; g.parent = root;
     const mov = (mass, size, throwable, hw, hd, label) => {
-      const mv = { id: 'mv' + this.movables.length, kind, label, x, z, y: g.position.y, restY: g.position.y, vx: 0, vz: 0, vy: 0, mass, size, hw, hd, mesh: g, fallen: false, held: false, throwable: !!throwable, flying: false, pushCd: 0 };
+      const mv = { id: 'mv' + this.movables.length, kind, label, x, z, y: g.position.y, restY: g.position.y, vx: 0, vz: 0, vy: 0, mass, size, hw, hd, mesh: g, fallen: false, held: false, throwable: !!throwable, flying: false, pushCd: 0, destroyed: false };
       g.metadata = { interact: 'movable', mvid: mv.id }; this.movables.push(mv); return mv;
     };
     const cont = (mesh, lid, lidType, label) => {
@@ -800,7 +783,7 @@ const WORLD = {
       case 'bed': case 'bed2': { const w = kind === 'bed2' ? 3.2 : 2.2; this.box('bed', w, .5, 4, W.wood, 0, .25, 0, g); this.box('mat', w - .2, .34, 3.8, W.fabric, 0, .66, 0, g); this.box('head', w, 1.6, .26, W.wood, 0, .8, -2, g); this.box('pil', w * .6, .24, .8, W.paper, 0, .95, -1.4, g); this.solid(x, z, w / 2 + .1, 2.1); break; }
       case 'wardrobe': { const body = this.box('wd', 2.2, 3.4, 1, W.wood, 0, 1.7, 0, g); const piv = new B.TransformNode('wdp', RT.scene); piv.parent = g; piv.position.set(-1.1, 0, .55); const lid = this.box('wdD', 1.05, 3.2, .09, W.door, .55, 1.7, 0, piv); this.box('wdD2', 1.05, 3.2, .09, W.door, .55, 1.7, .55, g); this.box('wdT', 2.3, .16, 1.1, W.trim, 0, 3.46, 0, g); cont(body, piv, 'swing', 'Шкаф'); this.solid(x, z, 1.2, .6); break; }
       case 'drawer': { const m = this.box('dr', 1.2, 1.1, .9, W.wood, 0, .55, 0, g); const lid = this.box('drD', 1.1, .3, .8, W.door, 0, .8, 0, g); this.sph('drK', .09, W.metal, 0, .8, .44, g); cont(m, lid, 'slide', 'Комод'); this.solid(x, z, .65, .5); break; }
-      case 'chest': { const m = this.box('ch', 1.6, .9, 1, W.wood, 0, .45, 0, g); const piv = new B.TransformNode('chp', RT.scene); piv.parent = g; piv.position.set(0, .9, -.5); const lid = this.box('chL', 1.6, .2, 1, W.door, 0, .1, .5, piv); this.box('chB', 1.64, .12, .12, W.metal, 0, .5, .5, g); cont(m, piv, 'lid', 'Сундук'); this.solid(x, z, .85, .55); break; }
+      case 'chest': { const m = this.box('ch', 1.6, .9, 1, W.wood, 0, .45, 0, g); const piv = new B.TransformNode('chp', RT.scene); piv.parent = g; piv.position.set(0, .9, -.5); const lid = this.box('chL', 1.6, .2, 1, W.door, 0, .1, .5, piv); this.box('chB', 1.64, .12, .12, W.metal, 0, .5, .5, g); cont(m, lid, 'lid', 'Сундук'); this.solid(x, z, .85, .55); break; }
       case 'box': { const m = this.box('bx', .9, .7, .9, W.paper, 0, .35, 0, g); const lid = this.box('bxL', .95, .1, .95, W.paper, 0, .75, 0, g); cont(m, lid, 'pop', 'Коробка'); mov(4, .5, true, .48, .48, 'Коробка'); break; }
       case 'vase': case 'vaseOnTable': { const m = this.cyl('vs', .9, .3, .55, W.tile, 0, .45, 0, g); this.cyl('vsN', .28, .18, .3, W.tile, 0, .98, 0, g); cont(m, null, 'break', 'Ваза'); const mv = mov(2, .3, true, .3, .3, 'Ваза'); mv.y = g.position.y; mv.restY = g.position.y; break; }
       case 'table': { this.box('tb', 2.2, .14, 1.4, W.wood, 0, 1.05, 0, g); for (const p of [[-1, -.6], [1, -.6], [-1, .6], [1, .6]]) this.box('tl', .13, 1, .13, W.wood, p[0], .5, p[1], g); this.solid(x, z, 1.15, .75); break; }
@@ -808,7 +791,7 @@ const WORLD = {
       case 'lamp': { this.cyl('lp', 1.8, .08, .13, W.metal, 0, .9, 0, g); this.cyl('ls', .5, .5, .7, W.fabricRed, 0, 1.9, 0, g); const fl = this.sph('lf', .16, W.flame, 0, 1.86, 0, g); const pl = new B.PointLight('pl' + this.candles.length, new B.Vector3(x, 2, z), RT.scene); pl.intensity = .55; pl.range = 11; pl.diffuse = new B.Color3(1, .68, .34); this.candles.push({ pl, flame: fl, ph: rng() * 7, x, z, base: .55 }); this.solid(x, z, .3, .3); break; }
       case 'sconce': { this.box('sc', .18, .42, .14, W.metal, 0, 2.3, 0, g); const fl = this.sph('scf', .13, W.flame, 0, 2.56, .09, g); const pl = new B.PointLight('sc' + this.candles.length, new B.Vector3(x, 2.55, z), RT.scene); pl.intensity = .38; pl.range = 8; pl.diffuse = new B.Color3(1, .62, .3); this.candles.push({ pl, flame: fl, ph: rng() * 7, x, z, base: .38 }); break; }
       case 'chandelier': { this.cyl('chR', .8, .06, .06, W.metal, 0, H - .5, 0, g); this.cyl('chB', .3, 1.4, 1, W.metal, 0, H - 1, 0, g, 8); const fs = []; for (let i = 0; i < 5; i++) { const a = i / 5 * 6.283; fs.push(this.sph('chf' + i, .13, W.flame, Math.cos(a) * .6, H - .95, Math.sin(a) * .6, g)); } const pl = new B.PointLight('ch' + this.candles.length, new B.Vector3(x, H - 1.1, z), RT.scene); pl.intensity = .85; pl.range = 17; pl.diffuse = new B.Color3(1, .72, .38); this.candles.push({ pl, flame: fs[0], multi: fs, ph: rng() * 7, x, z, base: .85 }); break; }
-      case 'lampPost': { this.cyl('lpp', 3.4, .1, .15, W.metal, 0, 1.7, 0, g); this.sph('lph', .42, W.flame, 0, 3.5, 0, g); const pl = new B.PointLight('lp' + this.candles.length, new B.Vector3(x, 3.5, z), RT.scene); pl.intensity = .75; pl.range = 16; pl.diffuse = new B.Color3(1, .76, .42); this.candles.push({ pl, ph: rng() * 7, x, z, base: .75 }); this.solid(x, z, .22, .22); break; }
+      case 'lampPost': { this.cyl('lpp', 3.4, .1, .15, W.metal, 0, 1.7, 0, g); this.sph('lph', .42, W.flame, 0, 3.5, 0, g); const pl = new B.PointLight('lp' + this.candles.length, new B.Vector3(x, 3.5, z), RT.scene); pl.intensity = .75; pl.range = 16; pl.diffuse = new B.Color3(1, .76, .42); this.candles.push({ ph: rng() * 7, x, z, base: .75 }); this.solid(x, z, .22, .22); break; }
       case 'bookshelf': { this.box('bs', 2, 3, .6, W.wood, 0, 1.5, 0, g); for (let i = 0; i < 4; i++) this.box('bk' + i, 1.8, .5, .42, i % 2 ? W.fabricRed : W.fabric, 0, .5 + i * .7, .1, g); this.solid(x, z, 1.05, .35); break; }
       case 'rug': this.box('rug', 3.6, .04, 2.6, W.carpet, 0, .022, 0, g); break;
       case 'runner': { const hz = (rt.x1 - rt.x0) > (rt.z1 - rt.z0); this.box('run', hz ? (rt.x1 - rt.x0) - 1.2 : 1.7, .035, hz ? 1.7 : (rt.z1 - rt.z0) - 1.2, W.carpet, 0, .024, 0, g); break; }
@@ -817,7 +800,7 @@ const WORLD = {
       case 'paintingBig': { const m = this.box('ptb', 4, 3.4, .12, W.paint, 0, 2.6, 0, g); this.box('ptbf', 4.4, 3.8, .09, W.gold, 0, 2.6, -.04, g); m.metadata = { interact: 'painting' }; this.painting = { mesh: m, x, y: 2.6, z }; break; }
       case 'gramophone': { const m = this.box('gr', .8, .6, .8, W.wood, 0, .3, 0, g); this.cyl('grh', .8, .9, .2, W.metal, 0, 1, 0, g); m.metadata = { interact: 'gramophone' }; this.solid(x, z, .45, .45); break; }
       case 'radio': { const m = this.box('rd', .9, .6, .5, W.wood, 0, .9, 0, g); this.box('rdt', .8, .5, .4, W.wood, 0, .35, 0, g); m.metadata = { interact: 'radio' }; break; }
-      case 'plant': this.cyl('pp', .6, .5, .42, W.tile, 0, .3, 0, g); this.sph('pl', 1.15, W.leaf, 0, 1.1, 0, g); mov(9, .5, false, .5, .5, 'Кадка'); break; }
+      case 'plant': this.cyl('pp', .6, .5, .42, W.tile, 0, .3, 0, g); this.sph('pl', 1.15, W.leaf, 0, 1.1, 0, g); mov(9, .5, false, .5, .5, 'Кадка'); break;
       case 'column': { this.cyl('col', H, .7, .82, W.plaster, 0, H / 2, 0, g, 14); this.box('colB', 1.15, .3, 1.15, W.trim, 0, .15, 0, g); this.box('colT', 1.15, .3, 1.15, W.trim, 0, H - .15, 0, g); this.solid(x, z, .52, .52); break; }
       case 'bench': { this.box('bn', 2.2, .16, .62, W.wood, 0, .55, 0, g); this.box('bn1', .14, .55, .5, W.wood, -.95, .27, 0, g); this.box('bn2', .14, .55, .5, W.wood, .95, .27, 0, g); this.solid(x, z, 1.15, .35); break; }
       case 'sink': this.box('sk', 1, .9, .7, W.tile, 0, .45, 0, g); this.cyl('skb', .22, .72, .72, W.tile, 0, 1, 0, g); this.solid(x, z, .55, .4); break;
@@ -947,12 +930,154 @@ const WORLD = {
     this.flash.position.addInPlace(fwd.scale(.4)).addInPlace(right.scale(.22 + s.x));
     this.flash.position.y -= .18 - s.y;
     this.flash.direction = fwd.add(right.scale(s.x * 1.3)).add(new B.Vector3(0, s.y * 1.3, 0)).normalize();
+    // decay look velocities
+    P._lookVX *= Math.exp(-dt * 10); P._lookVY *= Math.exp(-dt * 10);
   },
   lightning() {
     for (const w of this.windows) w.mat.emissiveColor = new B.Color3(.55, .6, .85);
     this.moon.intensity = .9;
     RT.later(() => { for (const w of this.windows) w.mat.emissiveColor = new B.Color3(.03, .045, .08); this.moon.intensity = .07; }, 170);
     RT.later(() => { this.moon.intensity = .45; RT.later(() => { this.moon.intensity = .07; }, 110); }, 340);
+  },
+  updateMovables(dt) {
+    for (const m of this.movables) {
+      if (m.destroyed) continue;
+      if (m.held) {
+        const P = RT.player;
+        m.x = P.x + Math.sin(P.yaw) * 1.3;
+        m.z = P.z + Math.cos(P.yaw) * 1.3;
+        m.y = P.crouching ? 1.0 : 1.35;
+        m.mesh.position.set(m.x, m.y, m.z);
+        m.mesh.rotation.set(0, P.yaw, 0);
+        continue;
+      }
+      if (m.flying) {
+        m.vy -= 14 * dt;
+        m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt;
+        m.mesh.position.set(m.x, m.y, m.z);
+        m.mesh.rotation.x += dt * 8; m.mesh.rotation.z += dt * 6;
+        // Hit floor
+        if (m.y <= m.restY) {
+          m.y = m.restY; m.flying = false;
+          m.mesh.position.y = m.restY;
+          m.vx = 0; m.vy = 0; m.vz = 0;
+          AU.play(m.kind === 'vase' ? 'break_1' : 'fall', { pos: { x: m.x, z: m.z }, vol: .7 });
+          if (m.kind === 'vase') { this.spawnShards(m.x, m.y, m.z); m.destroyed = true; m.mesh.dispose(); }
+          continue;
+        }
+        // Hit Voland
+        const V = RT.voland;
+        if (V && V.hp > 0 && d2(m.x, m.z, V.x, V.z) < 1.3 && m.y > 0.5 && m.y < 3) {
+          V.hit(Math.round(m.mass * 2.2 + rndI(4, 9)), m);
+          m.flying = false; m.vy = 0;
+          AU.play(pick(['voland_hit_1', 'voland_hit_2']), { vol: .9 });
+          if (RT.isMobile) HAP.bossHit();
+          continue;
+        }
+        // Wall collision
+        if (!NAV.canStand(m.x, m.z, 0.15, null)) {
+          m.x -= m.vx * dt * 1.5; m.z -= m.vz * dt * 1.5;
+          m.vx *= -0.35; m.vz *= -0.35;
+        }
+      }
+    }
+  },
+  updatePickups(dt) {
+    const P = RT.player;
+    for (const p of this.pickups) {
+      if (p.taken) continue;
+      if (!p.rest) {
+        p.vy -= 12 * dt;
+        p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+        if (p.y <= .15) { p.y = .15; p.vy = 0; p.vx *= .5; p.vz *= .5; if (Math.abs(p.vx) < .1 && Math.abs(p.vz) < .1) p.rest = true; }
+        p.mesh.position.set(p.x, p.y, p.z);
+      }
+      // spin coins/keys
+      p.spin += dt * 2;
+      if (p.kind === 'coin') p.mesh.rotation.y = p.spin;
+      else if (p.kind === 'key' || p.kind === 'exitkey') p.mesh.rotation.y = p.spin * .6;
+      // auto pickup coins near player
+      if (P && !P.dead) {
+        const d = d2(p.x, p.z, P.x, P.z);
+        if (p.kind === 'coin' && d < 1.6) {
+          P.coins += p.n; p.taken = true; p.mesh.dispose();
+          AU.coinTick({ x: p.x, z: p.z });
+          if (RT.isMobile) HAP.tap();
+          continue;
+        }
+        if ((p.kind === 'heart' || p.kind === 'key' || p.kind === 'exitkey') && d < 2.2) {
+          WORLD.takePickup(p);
+        }
+      }
+    }
+  },
+  takePickup(p) {
+    const P = RT.player; if (!P || p.taken) return;
+    p.taken = true;
+    if (p.kind === 'coin') { P.coins += p.n; AU.play('money', { vol: .7 }); }
+    else if (p.kind === 'heart') {
+      P.hearts.push(p.n);
+      AU.play('heart_appear', { vol: .6 });
+      AU.play('heart_jump', { vol: .4 });
+      HUD.toast('+ Сердце (' + p.n + ')');
+    } else if (p.kind === 'key') {
+      P.keys.push('k' + P.keys.length);
+      AU.play(pick(['key_take_1', 'key_take_2']), { vol: .8 });
+      HUD.toast('Ключ подобран');
+    } else if (p.kind === 'exitkey') {
+      P.hasExitKey = true;
+      AU.play(pick(['key_exit_take_1', 'key_exit_take_2']), { vol: .9 });
+      HUD.toast('Ключ от выхода!');
+    }
+    if (p.mesh) p.mesh.dispose();
+  },
+  updateProjectiles(dt) {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.x += p.vx * dt; p.z += p.vz * dt; p.t += dt;
+      if (p.mesh) p.mesh.position.set(p.x, p.y, p.z);
+      const P = RT.player;
+      // Hit player
+      if (P && !P.dead && d2(p.x, p.z, P.x, P.z) < .9) {
+        P.damage(12 * RT.diff.dmg, { x: p.x, z: p.z });
+        AU.play('projectile_explode_' + rndI(1, 4), { pos: { x: p.x, z: p.z }, vol: .8 });
+        if (p.mesh) p.mesh.dispose();
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+      // Hit wall
+      if (!NAV.inRoom(p.x, p.z) || !NAV.canStand(p.x, p.z, .1, null) || p.t > p.life) {
+        if (p.t < p.life) {
+          this.spawnShards(p.x, 1, p.z);
+          AU.play('projectile_explode_' + rndI(1, 4), { pos: { x: p.x, z: p.z }, vol: .7 });
+          this.scorch(p.x, p.z);
+        }
+        if (p.mesh) p.mesh.dispose();
+        this.projectiles.splice(i, 1);
+      }
+    }
+  },
+  updateShards(dt) {
+    for (let i = this.shards.length - 1; i >= 0; i--) {
+      const s = this.shards[i];
+      s.vy -= 12 * dt;
+      s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+      s.t += dt;
+      s.mesh.position.set(s.x, s.y, s.z);
+      if (s.t > 2.5 || s.y < 0.05) { s.mesh.dispose(); this.shards.splice(i, 1); }
+    }
+  },
+  updateContainerAnim(dt) {
+    for (const c of this.containers) {
+      if (!c.anim) continue;
+      c.animT = Math.min(1, c.animT + dt * 2.8);
+      const t = easeOut(c.animT);
+      if (c.lidType === 'swing') c.lid.rotation.y = -t * 1.7;
+      else if (c.lidType === 'lid') c.lid.rotation.x = -t * 1.2;
+      else if (c.lidType === 'slide') c.lid.position.z = t * .65;
+      else if (c.lidType === 'pop') c.lid.position.y = .75 + t * .5;
+      if (c.animT >= 1) c.anim = null;
+    }
   }
 };
 
@@ -981,7 +1106,7 @@ const NAV = {
   },
   hitSolid(x, z, r) { for (const s of this.solids) if (x > s.x0 - r && x < s.x1 + r && z > s.z0 - r && z < s.z1 + r) return true; return false; },
   ext(m) { const c = Math.abs(Math.cos(m.mesh.rotation.y)), s = Math.abs(Math.sin(m.mesh.rotation.y)); return { hw: m.hw * c + m.hd * s, hd: m.hw * s + m.hd * c }; },
-  hitMov(x, z, r, ignore) { for (const m of WORLD.movables) { if (m.held || m.flying || m === ignore) continue; const e = this.ext(m); if (x > m.x - e.hw - r && x < m.x + e.hw + r && z > m.z - e.hd - r && z < m.z + e.hd + r) return m; } return null; },
+  hitMov(x, z, r, ignore) { for (const m of WORLD.movables) { if (m.held || m.flying || m === ignore || m.destroyed) continue; const e = this.ext(m); if (x > m.x - e.hw - r && x < m.x + e.hw + r && z > m.z - e.hd - r && z < m.z + e.hd + r) return m; } return null; },
   canStand(x, z, r, ignore) {
     r = r === undefined ? C.RADIUS : r;
     if (!this.inRoom(x, z)) return false;
@@ -1005,1223 +1130,1209 @@ const NAV = {
     return { w: Math.min(w, 4), d: Math.min(d, 3) };
   },
   los(a, b) { const n = this.wallsBetween(a, b); return n.w === 0 && n.d === 0; },
-  farthest(from) { let best = null, bd = -1; for (const r of WORLD.rooms) { if (!r.def.always || r.def.type === 'void') continue; const d = d2(r.cx, r.cz, from.x, from.z); if (d > bd) { bd = d; best = { x: r.cx, z: r.cz }; } } return best || { x: 32 * S, z: 20 * S }; },
-  randomWalkable() { const rs = WORLD.rooms.filter(r => r.def.always && r.def.type !== 'void'); const r = pick(rs); for (let i = 0; i < 14; i++) { const x = rnd(r.x0 + 1, r.x1 - 1), z = rnd(r.z0 + 1, r.z1 - 1); if (this.canStand(x, z, .5)) return { x, z }; } return { x: r.cx, z: r.cz }; },
-  update(dt) {
-    const p = RT.player;
-    for (const st of [...WORLD.coinStreams]) {
-      st.t += dt;
-      while (st.t >= st.next && st.left > 0) { st.next += .055; st.left--; const a = rnd(0, 6.283); WORLD.spawnPickup('coin', st.value, st.x + Math.cos(a) * .2, st.y + .5, st.z + Math.sin(a) * .2, true, Math.cos(a) * rnd(.6, 1.8), Math.sin(a) * rnd(.6, 1.8)); }
-      if (st.left <= 0) WORLD.coinStreams.splice(WORLD.coinStreams.indexOf(st), 1);
+  farthest(from) {
+    let best = null, bestD = -1;
+    for (const r of WORLD.rooms) {
+      if (!r.def.door || r.def.boss) continue;
+      const d = d2(from.x, from.z, r.cx, r.cz);
+      if (d > bestD) { bestD = d; best = r; }
     }
-    for (const c of WORLD.containers) {
-      if (!c.anim) continue;
-      c.animT += dt; const t = c.animT;
-      if (c.anim === 'wobble') { c.mesh.rotation.z = Math.sin(t * 30) * .05 * (1 - t / .3); if (t >= .3) { c.mesh.rotation.z = 0; c.anim = 'open'; c.animT = 0; } }
-      else {
-        const k = easeOut(clamp(t / .5, 0, 1));
-        if (c.lidType === 'swing') c.lid.rotation.y = -1.7 * k;
-        else if (c.lidType === 'slide') c.lid.position.z = .5 * k;
-        else if (c.lidType === 'lid') c.lid.rotation.x = -1.15 * k;
-        else if (c.lidType === 'pop') { c.lid.position.y = .75 + .5 * k; c.lid.rotation.z = .8 * k; }
-        else if (c.lidType === 'break') { c.mesh.rotation.z = 1.4 * k; if (k >= 1 && !c._broke) { c._broke = true; c.mesh.setEnabled(false); WORLD.spawnShards(c.x, c.y, c.z); AU.play('break_1', { pos: { x: c.x, z: c.z }, vol: .8 }); } }
-        if (t >= .55 && !c.spawned) QUEST.spawnLoot(c);
-      }
-    }
-    for (const s of [...WORLD.shards]) { s.t += dt; s.vy -= 16 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt; if (s.y <= .03) { s.y = .03; s.vy = 0; s.vx *= .8; s.vz *= .8; } s.mesh.position.set(s.x, s.y, s.z); s.mesh.rotation.x += dt * 6; if (s.t > 6) { s.mesh.dispose(); WORLD.shards.splice(WORLD.shards.indexOf(s), 1); } }
-    for (const s of [...WORLD.scorches]) { s.t += dt; if (s.t > 25) { s.mesh.dispose(); WORLD.scorches.splice(WORLD.scorches.indexOf(s), 1); } }
-    for (const m of WORLD.movables) {
-      if (m.pushCd > 0) m.pushCd -= dt;
-      if (m.held || m.flying) continue;
-      const fr = Math.exp(-dt * (m.fallen ? 5 : 3.2)); m.vx *= fr; m.vz *= fr;
-      const nx = m.x + m.vx * dt, nz = m.z + m.vz * dt;
-      if (this.canStand(nx, m.z, m.size, m)) m.x = nx; else m.vx *= -.35;
-      if (this.canStand(m.x, nz, m.size, m)) m.z = nz; else m.vz *= -.35;
-      if (!m.fallen && m.pushCd <= 0 && p._moving) {
-        const dd = d2(m.x, m.z, p.x, p.z);
-        if (dd < m.size + .5) {
-          const dx = (m.x - p.x) / (dd || 1), dz = (m.z - p.z) / (dd || 1);
-          if (dx * (p._mvx || 0) + dz * (p._mvz || 0) > .4) { const push = (p.running ? 4.2 : 2.2) / m.mass; m.vx += dx * push; m.vz += dz * push; m.pushCd = .3; if (push * m.mass > 2.6 && m.mass < 12) this.knock(m); }
-        }
-      }
-      const rest = m.fallen ? m.size * .5 : m.restY;
-      if (m.vy !== 0 || m.y > rest + .002) { m.vy -= 18 * dt; m.y += m.vy * dt; if (m.y <= rest) { m.y = rest; m.vy = 0; } } else m.y = rest;
-      m.mesh.position.set(m.x, m.y, m.z);
-      if (m.fallen) m.mesh.rotation.z = lerp(m.mesh.rotation.z, Math.PI / 2, Math.min(1, dt * 8));
-    }
-    for (const pk of WORLD.pickups) {
-      if (pk.taken) continue;
-      const restY = pk.kind === 'coin' ? .06 : .2;
-      if (!pk.rest) {
-        pk.vy -= 16 * dt; pk.x += pk.vx * dt; pk.y += pk.vy * dt; pk.z += pk.vz * dt;
-        if (pk.y <= restY) { pk.y = restY; pk.vy *= -.32; pk.vx *= .55; pk.vz *= .55; if (Math.abs(pk.vy) < .5) { pk.rest = true; pk.vy = 0; } }
-        if (!this.canStand(pk.x, pk.z, .08)) { pk.x -= pk.vx * dt * 2; pk.z -= pk.vz * dt * 2; pk.vx *= -.4; pk.vz *= -.4; }
-      } else pk.spin += dt * 2;
-      pk.mesh.position.set(pk.x, pk.y + (pk.rest && pk.kind !== 'coin' ? Math.sin(pk.spin) * .05 : 0), pk.z);
-      pk.mesh.rotation.y = pk.spin;
-      if (pk.kind === 'coin' && pk.rest) pk.mesh.rotation.x = Math.PI / 2;
-      if (pk.rest && d2(pk.x, pk.z, p.x, p.z) < 1.15) QUEST.collect(pk);
-    }
-    for (const pr of [...WORLD.projectiles]) {
-      pr.t += dt; pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.z += pr.vz * dt;
-      pr.mesh.position.set(pr.x, pr.y, pr.z);
-      if (pr.snd) { pr.snd.pos = { x: pr.x, z: pr.z }; AU.update3D(pr.snd); }
-      const hitP = d2(pr.x, pr.z, p.x, p.z) < .95 && Math.abs(pr.y - 1.2) < 1.6;
-      const hitW = !this.canStand(pr.x, pr.z, .2) || pr.t > 4;
-      if (hitP || hitW) {
-        AU.play(pick(['projectile_explode_1', 'projectile_explode_2', 'projectile_explode_3', 'projectile_explode_4']), { pos: { x: pr.x, z: pr.z }, vol: 1, reverb: true });
-        WORLD.scorch(pr.x, pr.z);
-        if (hitP) { p.health.damage(Math.round(C.BOSS.fire * RT.diff.dmg)); RT.shake = 1; HAP.damage(1); }
-        if (pr.snd) AU.stop(pr.snd, .1);
-        pr.mesh.dispose(); WORLD.projectiles.splice(WORLD.projectiles.indexOf(pr), 1);
-      }
-    }
-    for (const m of WORLD.movables) {
-      if (!m.flying) continue;
-      m.vy -= 16 * dt; m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt;
-      m.mesh.position.set(m.x, m.y, m.z); m.mesh.rotation.x += dt * 8;
-      if (m.flySnd) { m.flySnd.pos = { x: m.x, z: m.z }; AU.update3D(m.flySnd); }
-      const V = RT.voland;
-      if (V.spawned && V.mode === 'boss' && d2(m.x, m.z, V.x, V.z) < 1.5 && m.y < 3) {
-        V.hit(RT.diff.throw); m.flying = false; m.vx = m.vz = m.vy = 0; m.restY = 0; m.y = 0;
-        if (m.flySnd) { AU.stop(m.flySnd, .1); m.flySnd = null; }
-        this.knock(m); continue;
-      }
-      if (m.y <= m.size * .4 || !this.canStand(m.x, m.z, .2, m)) {
-        m.flying = false; m.restY = 0; m.y = Math.max(m.y, 0); m.vy = 0; m.vx *= .3; m.vz *= .3;
-        if (m.flySnd) { AU.stop(m.flySnd, .1); m.flySnd = null; }
-        AU.play(m.mass > 8 ? 'crash' : 'fall', { pos: { x: m.x, z: m.z }, vol: .85 });
-        RT.noise(m.x, m.z, C.HEAR.break); this.knock(m);
-      }
-    }
+    return best;
   },
-  knock(m) {
-    if (m.fallen) return; m.fallen = true; m.restY = 0;
-    AU.play(m.kind === 'vase' || m.kind === 'vaseOnTable' ? 'break_1' : m.mass > 10 ? 'floor_sink_1' : 'fall', { pos: { x: m.x, z: m.z }, vol: .85 });
-    RT.noise(m.x, m.z, C.HEAR.break); HAP.spatial({ x: m.x, z: m.z }, [20, 40, 30]);
-    if (m.kind === 'vase' || m.kind === 'vaseOnTable') { const c = WORLD.containers.find(c => c.mesh === m.mesh && !c.opened); if (c) QUEST.openContainer(c, true); WORLD.spawnShards(m.x, m.y, m.z); m.mesh.setEnabled(false); }
+  waypoints(fromX, fromZ, toX, toZ) {
+    const ra = this.inRoom(fromX, fromZ), rb = this.inRoom(toX, toZ);
+    if (!ra || !rb) return null;
+    if (ra === rb) return [{ x: toX, z: toZ }];
+    const pass = id => { const d = WORLD.doors.get(id); return d && d.state === 'open'; };
+    const path = ADJ.path(ra.def.id, rb.def.id, pass, QUEST.bossAccess());
+    if (!path) return null;
+    const pts = [];
+    for (let i = 1; i < path.length; i++) {
+      const rr = WORLD.rooms.find(r => r.def.id === path[i]);
+      if (rr) pts.push({ x: rr.cx, z: rr.cz });
+    }
+    pts.push({ x: toX, z: toZ });
+    return pts;
   }
 };
 
-// ================= HEALTH =================
-class Health {
-  constructor() { this.hp = 100; this.cap = 100; this.pulse = C.PULSE.calm; this.target = C.PULSE.calm; this.fear = 0; this.fearT = 0; this.lastDmg = -99; this.regenAcc = 0; this.beat = 0; this.invuln = 0; this.stamina = 100; this.heartGain = 0; }
-  update(dt) {
-    this.pulse = lerp(this.pulse, this.target, dt * 1.6);
-    if (this.fear > 0) { this.fearT -= dt; if (this.fearT <= 0) { this.fear = 0; this.target = C.PULSE.calm; this.cap = 100; } }
-    if (this.invuln > 0) this.invuln -= dt;
-    if (RT.time - this.lastDmg > C.REGEN_DELAY && this.hp < this.cap && this.fear === 0) { this.regenAcc += dt; if (this.regenAcc >= 1) { this.regenAcc = 0; this.hp = Math.min(this.cap, this.hp + 1); } }
-    if (RT.player.running) { this.stamina = Math.max(0, this.stamina - C.STAM.drain * dt); if (this.stamina <= 0) RT.player.running = false; }
-    else this.stamina = Math.min(100, this.stamina + C.STAM.regen * dt);
-    this.heartGain = lerp(this.heartGain, this.fear > 0 ? clamp((this.pulse - 80) / 60, 0, 1) : 0, dt * 1.4);
-    this.beat += dt * this.pulse / 60;
-    if (this.beat >= 1) { this.beat -= 1; if (this.heartGain > .05) { AU.heart(this.pulse > 110, .2 + .6 * this.heartGain); HAP.heartbeat(this.heartGain); } }
-  }
-  damage(a) {
-    if (this.invuln > 0 || RT.over) return false;
-    this.hp = Math.max(0, this.hp - a); this.invuln = C.INVULN; this.lastDmg = RT.time; this.regenAcc = 0;
-    AU.play('damage', { vol: .9, pos: RT.camPos }); if (RT.hud) RT.hud.flashDamage(); HAP.damage(a / 20); RT.shake = Math.max(RT.shake, .6);
-    if (this.hp <= 0) QUEST.die();
-    return true;
-  }
-  heal(n) { this.hp = Math.min(this.cap, this.hp + n); AU.play('heal', { vol: .7, pos: RT.camPos }); }
-  scare(level) {
-    this.fear = level; this.fearT = rnd(C.FEAR_T[0], C.FEAR_T[1]);
-    this.target = level === 2 ? C.PULSE.heavy : C.PULSE.light;
-    if (level === 2) { this.cap = C.HEAVY_CAP; this.hp = Math.min(this.hp, this.cap); }
-    AU.play('heart_jump', { vol: .9, space: false }); HAP.scare(level); RT.shake = Math.max(RT.shake, level === 2 ? 1 : .5);
-  }
-}
-
 // ================= PLAYER =================
 const PLAYER = {
-  x: 0, z: 0, health: null, running: false, crouch: false, crouchK: 0, flashOn: true,
-  bob: 0, breath: 0, distAcc: 0, keys: {}, joy: { x: 0, y: 0, id: null }, look: { id: null, lx: 0, ly: 0 },
-  held: null, bursting: false, flashCharge: 0, flashCd: 0, aimTarget: null,
-  _room: null, _moving: false, _mvx: 0, _mvz: 0, _lookVX: 0, _lookVY: 0, _pyaw: 0, _ppitch: 0,
   init() {
-    this.health = new Health();
-    const sp = MAP.spawn; this.x = sp.x * S; this.z = sp.z * S; RT.yaw = sp.yaw; RT.pitch = 0; this._pyaw = RT.yaw;
-    RT.on(document, 'keydown', e => this.key(e, true));
-    RT.on(document, 'keyup', e => this.key(e, false));
-    RT.on(RT.canvas, 'click', () => { if (!RT.isMobile && !RT.paused && !RT.gbhOpen && !RT.over && RT.mode === 'play') guard(() => RT.canvas.requestPointerLock(), 'lock'); });
-    RT.on(document, 'mousemove', e => { if (document.pointerLockElement !== RT.canvas || RT.paused || RT.gbhOpen) return; RT.yaw += e.movementX * .0022; RT.pitch = clamp(RT.pitch + e.movementY * .0022, -1.35, 1.35); });
-    RT.on(document, 'mousedown', e => { if (document.pointerLockElement === RT.canvas && e.button === 0 && RT.mode === 'play') this.action(); });
-    this.bindTouch();
-  },
-  key(e, down) {
-    const k = e.key.toLowerCase(); this.keys[k] = down;
-    if (!down) { if (k === 'shift') this.running = false; if (k === 'q') this.releaseBurst(); return; }
-    if (k === 'escape') { if (RT.gbhOpen) HUD.gbClose(); else Game1.togglePause(); e.preventDefault(); return; }
-    if (RT.gbhOpen) return;
-    if (RT.mode === 'dialogue' && (k === ' ' || k === 'e' || k === 'enter')) { QUEST.advanceDialogue(); e.preventDefault(); return; }
-    if (RT.paused || RT.over) return;
-    if (k === 'e') this.action();
-    if (k === 'f') this.toggleFlash();
-    if (k === 'c') this.toggleCrouch();
-    if (k === 'shift') this.running = true;
-    if (k === 'q') this.startBurst();
-    if (k === 'tab') { HUD.gbOpen(); e.preventDefault(); }
-  },
-  bindTouch() {
-    const joy = RT.hud.el.joy, knob = RT.hud.el.joyKnob;
-    const set = e => { const r = joy.getBoundingClientRect(); let dx = (e.clientX - r.left - r.width / 2) / (r.width / 2), dy = (e.clientY - r.top - r.height / 2) / (r.height / 2); const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; } this.joy.x = dx; this.joy.y = dy; knob.style.transform = 'translate(calc(-50% + ' + dx * 34 + 'px), calc(-50% + ' + dy * 34 + 'px))'; };
-    RT.on(joy, 'pointerdown', e => { this.joy.id = e.pointerId; guard(() => joy.setPointerCapture(e.pointerId), 'cap'); set(e); e.preventDefault(); e.stopPropagation(); });
-    RT.on(joy, 'pointermove', e => { if (e.pointerId === this.joy.id) set(e); });
-    const end = e => { if (e.pointerId === this.joy.id) { this.joy.id = null; this.joy.x = this.joy.y = 0; knob.style.transform = 'translate(-50%,-50%)'; } };
-    RT.on(joy, 'pointerup', end); RT.on(joy, 'pointercancel', end);
-    const look = RT.hud.el.look;
-    RT.on(look, 'pointerdown', e => { if (this.look.id !== null) return; this.look.id = e.pointerId; this.look.lx = e.clientX; this.look.ly = e.clientY; guard(() => look.setPointerCapture(e.pointerId), 'cap2'); e.preventDefault(); });
-    RT.on(look, 'pointermove', e => { if (e.pointerId !== this.look.id || RT.paused || RT.gbhOpen) return; RT.yaw += (e.clientX - this.look.lx) * .005; RT.pitch = clamp(RT.pitch + (e.clientY - this.look.ly) * .005, -1.35, 1.35); this.look.lx = e.clientX; this.look.ly = e.clientY; });
-    const endL = e => { if (e.pointerId === this.look.id) this.look.id = null; };
-    RT.on(look, 'pointerup', endL); RT.on(look, 'pointercancel', endL);
-    const bind = (el, fn) => RT.on(el, 'pointerdown', e => { e.preventDefault(); e.stopPropagation(); fn(); });
-    bind(RT.hud.el.act, () => this.action());
-    bind(RT.hud.el.dlg, () => QUEST.advanceDialogue());
-    bind(RT.hud.el.flash, () => this.toggleFlash());
-    bind(RT.hud.el.crouch, () => this.toggleCrouch());
-    bind(RT.hud.el.run, () => this.toggleRun());
-    bind(RT.hud.el.pause, () => Game1.togglePause());
-    RT.on(RT.hud.el.burst, 'pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.startBurst(); });
-    RT.on(RT.hud.el.burst, 'pointerup', e => { e.stopPropagation(); this.releaseBurst(); });
-    RT.on(RT.hud.el.burst, 'pointercancel', () => this.releaseBurst());
-  },
-  toggleFlash() { this.flashOn = !this.flashOn; AU.play(this.flashOn ? 'flashlight_on' : 'flashlight_off', { vol: .7, pos: RT.camPos }); HAP.tap(); RT.hud.el.flash.classList.toggle('on', this.flashOn); },
-  toggleCrouch() { this.crouch = !this.crouch; if (this.crouch) this.running = false; HAP.tap(); RT.hud.el.crouch.classList.toggle('on', this.crouch); },
-  toggleRun() { if (this.crouch) return; this.running = !this.running && this.health.stamina > 15; RT.hud.el.run.classList.toggle('on', this.running); HAP.tap(); },
-  startBurst() { if (this.flashCd > 0 || this.bursting || RT.mode !== 'play' || RT.gbhOpen || RT.paused) return; this.bursting = true; this.flashCharge = 0; AU.chargeStart(); },
-  releaseBurst() {
-    if (!this.bursting) return; this.bursting = false; AU.chargeStop();
-    const p = clamp(this.flashCharge / C.FLASH_MAX, .15, 1);
-    AU.flashBurst(p); this.flashCd = C.FLASH_CD; RT.hud.flashWhite(p);
-    const V = RT.voland;
-    if (V.spawned) { const d = d2(V.x, V.z, this.x, this.z), ang = Math.atan2(V.x - this.x, V.z - this.z) - RT.yaw; if (d < 14 * p + 4 && Math.cos(ang) > .2 && NAV.los({ x: this.x, z: this.z }, { x: V.x, z: V.z })) V.blind(rnd(C.BLIND[0], C.BLIND[1]) * p + C.BLIND[0] * (1 - p)); }
-    this.flashCharge = 0;
-  },
-  aim() {
-    const hit = guard(() => RT.scene.pickWithRay(RT.cam.getForwardRay(C.INTERACT), m => m.metadata && m.metadata.interact && m.isEnabled()), 'pick');
-    if (hit && hit.hit && hit.pickedMesh) {
-      const md = hit.pickedMesh.metadata;
-      if (md.interact === 'door') {
-        const d = WORLD.doors.get(md.id);
-        if (d) { const gated = d.gate === 'k4f' && !RT.stats.k4f; return { type: 'door', obj: d, allowed: !gated && d.state !== 'hard' && d.state !== 'sealed' && (d.state !== 'locked' || RT.stats.keys > 0), label: gated ? 'Заперто' : d.state === 'locked' ? (RT.stats.keys > 0 ? 'Открыть ключом' : 'Нужен ключ') : (d.state === 'hard' || d.state === 'sealed' || d.state === 'boss') ? 'Заперто' : d.state === 'open' ? 'Закрыть' : 'Открыть' }; }
-      }
-      if (md.interact === 'container') { const c = WORLD.containers.find(c => c.cid === md.cid); if (c && !c.opened) return { type: 'container', obj: c, allowed: true, label: c.label || 'Осмотреть' }; }
-      if (md.interact === 'pickup') { const pk = WORLD.pickups.find(p => p.id === md.pid); if (pk && !pk.taken) return { type: 'pickup', obj: pk, allowed: true, label: 'Взять' }; }
-      if (md.interact === 'movable') { const m = WORLD.movables.find(m => m.id === md.mvid); if (m) return { type: 'movable', obj: m, allowed: true, label: this.held ? 'Бросить' : (RT.voland && RT.voland.mode === 'boss' && m.throwable) ? 'Взять' : (m.label || 'Толкнуть') }; }
-      if (md.interact === 'exit') { const e = WORLD.exitDoor; return { type: 'exit', obj: e, allowed: e.state === 'ready' || (RT.stats.exitKey && e.state === 'chained'), label: e.state === 'ready' ? 'Открыть' : RT.stats.exitKey ? 'Снять цепи' : 'Заперто' }; }
-      if (md.interact === 'radio') return { type: 'radio', allowed: true, label: 'Радио' };
-      if (md.interact === 'gramophone') return { type: 'gramophone', allowed: true, label: 'Граммофон' };
-    }
-    if (this.held) return { type: 'throw', obj: this.held, allowed: true, label: 'Бросить' };
-    return null;
-  },
-  action() {
-    if (RT.paused || RT.over || RT.gbhOpen) return;
-    if (RT.mode === 'dialogue') { QUEST.advanceDialogue(); return; }
-    if (RT.mode !== 'play') return;
-    const t = this.aim(); HAP.action();
-    if (!t) { if (this.held) this.throwHeld(); return; }
-    if (t.type === 'door') QUEST.useDoor(t.obj);
-    else if (t.type === 'container') QUEST.openContainer(t.obj);
-    else if (t.type === 'pickup') QUEST.collect(t.obj);
-    else if (t.type === 'movable') { if (this.held) this.throwHeld(); else if (RT.voland && RT.voland.mode === 'boss' && t.obj.throwable) this.grab(t.obj); else this.push(t.obj); }
-    else if (t.type === 'throw') this.throwHeld();
-    else if (t.type === 'exit') QUEST.useExit();
-    else if (t.type === 'radio') { AU.play(pick(['radio_1', 'radio_2', 'radio_3']), { vol: .6, pos: { x: this.x, z: this.z } }); RT.noise(this.x, this.z, C.HEAR.loot); }
-    else if (t.type === 'gramophone') { AU.loop('gramophone', 'gramo', { vol: .45, pos: { x: this.x, z: this.z } }); RT.noise(this.x, this.z, C.HEAR.loot); }
-  },
-  grab(m) { this.held = m; m.held = true; AU.play('throw', { vol: .4, pos: RT.camPos }); },
-  throwHeld() {
-    const m = this.held; if (!m) return;
-    this.held = null; m.held = false; m.flying = true; RT.stats.throws++;
-    const dir = RT.cam.getDirection(B.Axis.Z);
-    m.x = this.x + dir.x; m.z = this.z + dir.z; m.y = RT.camPos.y;
-    m.vx = dir.x * 15; m.vz = dir.z * 15; m.vy = 3 - RT.pitch * 8;
-    m.flySnd = AU.play('item_fly', { vol: .6, pos: { x: m.x, z: m.z }, loop: true, tag: 'fly' + m.id });
-    AU.play('throw', { vol: .8, pos: RT.camPos }); RT.noise(m.x, m.z, C.HEAR.throw);
-  },
-  push(m) {
-    const dir = RT.cam.getDirection(B.Axis.Z);
-    m.vx += dir.x * 7 / m.mass; m.vz += dir.z * 7 / m.mass; m.pushCd = .3;
-    m.mesh.rotation.z = .05; RT.later(() => { if (!m.fallen) m.mesh.rotation.z = 0; }, 200);
-    AU.play('fall', { vol: .3, pos: { x: m.x, z: m.z } }); RT.noise(m.x, m.z, C.HEAR.loot);
-    if (m.mass < 4) NAV.knock(m);
+    RT.player = {
+      x: MAP.spawn.x * S, z: MAP.spawn.z * S,
+      yaw: MAP.spawn.yaw, pitch: 0,
+      bob: 0, bobT: 0,
+      flashOn: false, flashCharge: 0, flashCd: 0, bursting: false, burstT: 0,
+      stamina: 100, health: 100, maxHealth: 100,
+      fear: 0, fearT: 0,
+      coins: 0, hearts: [], keys: [], hasExitKey: false,
+      crouching: false, sprinting: false, moving: false,
+      holding: null,
+      invuln: 0, regenT: 0, stepT: 0,
+      _moving: false, _mvx: 0, _mvz: 0,
+      _lookVX: 0, _lookVY: 0,
+      dead: false,
+      lastNoiseT: 0,
+    };
+    RT.player.x = MAP.spawn.x * S;
+    RT.player.z = MAP.spawn.z * S;
+    RT.camPos = { x: RT.player.x, y: EYE, z: RT.player.z };
   },
   update(dt) {
-    const k = this.keys;
-    let f = 0, s = 0;
-    if (k['w'] || k['arrowup'] || k['ц']) f += 1;
-    if (k['s'] || k['arrowdown'] || k['ы']) f -= 1;
-    if (k['d'] || k['arrowright'] || k['в']) s += 1;
-    if (k['a'] || k['arrowleft'] || k['ф']) s -= 1;
-    if (Math.abs(this.joy.y) > .15) f -= this.joy.y;
-    if (Math.abs(this.joy.x) > .15) s += this.joy.x;
-    const l = Math.hypot(f, s); if (l > 1) { f /= l; s /= l; }
-    this.crouchK = lerp(this.crouchK, this.crouch ? 1 : 0, Math.min(1, dt * 8));
-    const speed = lerp(this.running && this.health.stamina > 0 ? C.RUN : C.WALK, C.CROUCH, this.crouchK);
-    const spd = speed * dt;
-    const fx = Math.sin(RT.yaw), fz = Math.cos(RT.yaw), rx = Math.cos(RT.yaw), rz = -Math.sin(RT.yaw);
-    const vx = (fx * f + rx * s) * spd, vz = (fz * f + rz * s) * spd;
-    const ox = this.x, oz = this.z;
-    if (NAV.canStand(this.x + vx, this.z)) this.x += vx;
-    if (NAV.canStand(this.x, this.z + vz)) this.z += vz;
-    const moved = Math.hypot(this.x - ox, this.z - oz);
-    this._moving = moved > .0004;
-    this._mvx = (this.x - ox) / Math.max(dt, .001); this._mvz = (this.z - oz) / Math.max(dt, .001);
-    if (this._moving) {
-      this.distAcc += moved;
-      if (this.distAcc >= (this.running ? 2.1 : 1.6)) {
-        this.distAcc = 0;
-        const r = NAV.roomAt(this.x, this.z);
-        const kind = r ? (r.type === 'lux' || r.type === 'corridor' ? 'carpet' : r.type === 'toilet' || r.type === 'stone' ? 'stone' : r.type === 'balcony' ? 'wood' : 'floor') : 'wood';
-        AU.step(kind, { x: this.x, z: this.z }, this.crouchK > .5 ? .1 : this.running ? .55 : .38);
-        if (this.crouchK < .5) RT.noise(this.x, this.z, this.running ? C.HEAR.run : C.HEAR.walk);
+    const P = RT.player; if (!P || P.dead) return;
+    // Movement input
+    let dx = 0, dz = 0;
+    if (INPUT.keys.w) dz += 1;
+    if (INPUT.keys.s) dz -= 1;
+    if (INPUT.keys.a) dx -= 1;
+    if (INPUT.keys.d) dx += 1;
+    const inLen = Math.hypot(dx, dz);
+    if (inLen > 0) { dx /= inLen; dz /= inLen; }
+
+    P.sprinting = (INPUT.keys.shift || INPUT.touchSprint) && inLen > 0 && P.stamina > 3 && !P.crouching;
+    P.crouching = (INPUT.keys.ctrl || INPUT.touchCrouch) && !P.sprinting;
+
+    let speed = C.WALK;
+    if (P.sprinting) speed = C.RUN;
+    if (P.crouching) speed = C.CROUCH;
+    // Fear slows slightly
+    speed *= (1 - clamp(P.fear, 0, 100) * 0.0008);
+
+    const cy = Math.cos(P.yaw), sy = Math.sin(P.yaw);
+    const fwdX = Math.sin(P.yaw), fwdZ = Math.cos(P.yaw);
+    const rgtX = Math.cos(P.yaw), rgtZ = -Math.sin(P.yaw);
+    let mvx = 0, mvz = 0;
+    if (inLen > 0) {
+      if (INPUT.keys.w) { mvx += fwdX; mvz += fwdZ; }
+      if (INPUT.keys.s) { mvx -= fwdX; mvz -= fwdZ; }
+      if (INPUT.keys.a) { mvx -= rgtX; mvz -= rgtZ; }
+      if (INPUT.keys.d) { mvx += rgtX; mvz += rgtZ; }
+      const mlen = Math.hypot(mvx, mvz) || 1;
+      mvx = mvx / mlen * speed;
+      mvz = mvz / mlen * speed;
+    }
+
+    // Collision
+    const nx = P.x + mvx * dt, nz = P.z + mvz * dt;
+    if (NAV.canStand(nx, P.z, C.RADIUS, null)) P.x = nx;
+    if (NAV.canStand(P.x, nz, C.RADIUS, null)) P.z = nz;
+
+    P._moving = inLen > 0;
+    P._mvx = mvx; P._mvz = mvz;
+    P.moving = P._moving;
+
+    // Bob + steps
+    if (P._moving) {
+      P.bobT += dt * (P.sprinting ? 12 : P.crouching ? 4 : 8);
+      P.bob = Math.sin(P.bobT) * 0.045 * (P.sprinting ? 1.6 : 1);
+      P.stepT -= dt;
+      if (P.stepT <= 0) {
+        P.stepT = P.sprinting ? 0.28 : P.crouching ? 0.62 : 0.44;
+        const room = NAV.inRoom(P.x, P.z);
+        let mat = 'wood';
+        if (room) {
+          const t = room.def.type;
+          if (t === 'toilet' || t === 'stone' || t === 'balcony') mat = 'stone';
+          else if (t === 'corridor' || t === 'hall') mat = 'carpet';
+          else if (room.def.outdoor) mat = 'stone';
+        }
+        AU.step(mat, { x: P.x, z: P.z }, P.sprinting ? 0.9 : P.crouching ? 0.35 : 0.6);
+        RT.noise(P.x, P.z, P.sprinting ? C.HEAR.run : C.HEAR.walk);
+        if (RT.isMobile) HAP.tap();
       }
-      this.bob += dt * (this.running ? 13 : 8.5) * (1 - this.crouchK * .5);
+    } else {
+      P.bob = lerp(P.bob, 0, dt * 6);
     }
-    this.breath += dt * 1.3;
-    this._lookVX = (RT.yaw - this._pyaw) / Math.max(dt, .001);
-    this._lookVY = (RT.pitch - this._ppitch) / Math.max(dt, .001);
-    this._pyaw = RT.yaw; this._ppitch = RT.pitch;
-    const room = NAV.roomAt(this.x, this.z);
-    if (room && room.id !== this._room) {
-      const prev = this._room; this._room = room.id;
-      RT.hud.roomName(room.name); QUEST.ambience(room);
-      if (room.id === 'study' && QUEST.phase === 'k4f') QUEST.enterBossRoom();
-      if (prev && MAP.room(prev) && MAP.room(prev).door && room.type === 'corridor' && Math.random() < C.FLYBY) RT.voland.flyby();
+
+    // Stamina
+    if (P.sprinting) P.stamina = Math.max(0, P.stamina - C.STAM.drain * dt);
+    else P.stamina = Math.min(100, P.stamina + C.STAM.regen * dt);
+
+    // Flashlight charging
+    if (P.bursting) {
+      P.flashCharge += dt;
+      if (P.flashCharge >= C.FLASH_MAX) PLAYER.fireBurst();
     }
-    if (this.bursting) this.flashCharge = Math.min(C.FLASH_MAX, this.flashCharge + dt);
-    if (this.flashCd > 0) this.flashCd = Math.max(0, this.flashCd - dt);
-    if (this.held) { const dir = RT.cam.getDirection(B.Axis.Z); this.held.x = this.x + dir.x * 1.6; this.held.z = this.z + dir.z * 1.6; this.held.y = RT.camPos.y - .3; this.held.mesh.position.set(this.held.x, this.held.y, this.held.z); }
-    this.health.update(dt);
-    this.aimTarget = this.aim();
-    const f2 = MAP.room('foyer');
-    if (WORLD.exitDoor.state === 'open' && this.z > (f2.z + f2.d) * S + .8 && Math.abs(this.x - WORLD.exitDoor.x) < EXITW) QUEST.win();
+    if (P.flashCd > 0) P.flashCd -= dt;
+
+    // Invuln + regen
+    if (P.invuln > 0) P.invuln -= dt;
+    if (P.regenT > 0) P.regenT -= dt;
+    else if (P.health < P.maxHealth && P.health > 0) P.health = Math.min(P.maxHealth, P.health + dt * 2.5);
+
+    // Fear
+    PLAYER.updateFear(dt);
+
+    // Camera
+    const eyeH = P.crouching ? EYE_CROUCH : EYE;
+    const targetY = eyeH + P.bob;
+    RT.camPos.x = P.x; RT.camPos.y = targetY; RT.camPos.z = P.z;
+    RT.cam.position.set(P.x, targetY, P.z);
+    RT.cam.rotation.x = P.pitch;
+    RT.cam.rotation.y = P.yaw;
+    RT.cam.rotation.z = 0;
+    RT.yaw = P.yaw; RT.pitch = P.pitch;
   },
-  camera(dt) {
-    const eye = lerp(EYE, EYE_CROUCH, this.crouchK);
-    const amp = this._moving ? (this.running ? .05 : .032) * (1 - this.crouchK * .5) : 0;
-    const y = eye + Math.sin(this.bob * 2) * amp + Math.sin(this.breath) * .01;
-    if (RT.mode === 'dead') { const k = clamp(QUEST.deathT / C.DEATH.fall, 0, 1); RT.cam.position.set(this.x, lerp(y, .4, easeIn(k)), this.z); RT.cam.rotation.set(RT.pitch * (1 - k), RT.yaw, k * Math.PI / 2); }
-    else if (RT.mode === 'portal' && WORLD.painting) { const p = WORLD.painting, k = easeIn(clamp(QUEST.portalT / 2.5, 0, 1)); RT.cam.position.set(lerp(this.x, p.x, k), lerp(y, p.y, k), lerp(this.z, p.z + .6, k)); RT.cam.rotation.set(0, Math.atan2(p.x - this.x, p.z - this.z), k * 2); RT.cam.fov = lerp(.9, 1.6, k); }
-    else {
-      const roll = this._moving ? Math.sin(this.bob) * .008 * (this.running ? 1.6 : 1) : 0;
-      RT.cam.position.set(this.x, y, this.z);
-      RT.cam.rotation.set(RT.pitch, RT.yaw, roll + (RT.shake > 0 ? Math.sin(performance.now() * .05) * .012 * RT.shake : 0));
-      RT.cam.fov = lerp(RT.cam.fov, this.running && this._moving ? 1.0 : .9, dt * 4);
+  updateFear(dt) {
+    const P = RT.player, V = RT.voland;
+    let fear = 0;
+    // Proximity to Voland
+    if (V && V.hp > 0) {
+      const d = d2(P.x, P.z, V.x, V.z);
+      if (d < 14) fear += (1 - d / 14) * 55;
+      if (V.state === 'chase' || V.state === 'attack') fear += 30;
+      if (d < 5) fear += 25;
     }
-    RT.camPos = { x: RT.cam.position.x, y: RT.cam.position.y, z: RT.cam.position.z };
-    if (RT.shake > 0) RT.shake = Math.max(0, RT.shake - dt * 1.8);
+    // Darkness
+    if (!P.flashOn) {
+      let lit = false;
+      for (const c of WORLD.candles) if (d2(c.x, c.z, P.x, P.z) < 6) { lit = true; break; }
+      if (!lit) fear += 22;
+    }
+    // Low health
+    if (P.health < 40) fear += (40 - P.health) * 0.6;
+    // Time pressure
+    if (RT.quest && RT.quest.timeLeft < 300) fear += 15;
+    P.fear = clamp(lerp(P.fear, clamp(fear, 0, 100), dt * 1.2), 0, 100);
+    // Heartbeat
+    P.fearT -= dt;
+    if (P.fearT <= 0) {
+      P.fearT = lerp(C.PULSE.heavy, C.PULSE.calm, 1 - P.fear / 100) / 1000;
+      if (P.fear > 15) {
+        AU.heart(P.fear > 55, clamp(P.fear / 100, .1, .9));
+        if (RT.isMobile && P.fear > 40) HAP.heartbeat(P.fear / 100);
+      }
+    }
+  },
+  fireBurst() {
+    const P = RT.player;
+    if (P.flashCharge < 2 || P.flashCd > 0) { P.bursting = false; P.flashCharge = 0; AU.chargeStop(); return; }
+    const power = P.flashCharge / C.FLASH_MAX;
+    AU.flashBurst(power);
+    AU.chargeStop();
+    P.flashCd = C.FLASH_CD;
+    P.flashCharge = 0;
+    P.bursting = false;
+    // Blind Voland
+    const V = RT.voland;
+    if (V && V.hp > 0) {
+      const d = d2(P.x, P.z, V.x, V.z);
+      if (d < 14 && NAV.los({ x: P.x, z: P.z }, { x: V.x, z: V.z })) {
+        V.blind = rnd(C.BLIND[0], C.BLIND[1]);
+        V.stun = Math.max(V.stun, .6);
+        HUD.toast('Ослеплён!');
+      }
+    }
+  },
+  damage(amount, fromPos) {
+    const P = RT.player;
+    if (!P || P.dead || P.invuln > 0) return;
+    amount *= RT.diff.dmg;
+    P.health -= amount;
+    P.invuln = C.INVULN;
+    P.regenT = C.REGEN_DELAY;
+    P.fear = clamp(P.fear + 35, 0, 100);
+    AU.play('damage', { vol: .85 });
+    if (RT.isMobile) HAP.damage(clamp(amount / 25, .3, 1));
+    RT.shake = Math.max(RT.shake, .35);
+    if (P.health <= 0) { P.health = 0; GAME.die(); }
+  },
+  heal(amount) {
+    const P = RT.player; if (!P) return;
+    P.health = Math.min(P.maxHealth, P.health + amount);
+    AU.play('heal', { vol: .7 });
+    HUD.toast('+' + amount + ' HP');
+  },
+  useHeart() {
+    const P = RT.player;
+    if (!P.hearts.length) { HUD.toast('Нет сердец'); return; }
+    const n = P.hearts.pop();
+    PLAYER.heal(n);
   }
 };
 
 // ================= VOLAND =================
 const VOLAND = {
-  spawned: false, mode: 'dormant', x: 0, z: 0, hp: C.BOSS.hp, mesh: null,
-  target: null, path: null, pathI: 0, stateT: 0, blindT: 0, scareCd: 6, losT: 0, corner: null, stuckT: 0, fireCd: 3, dashCd: 0, flybyEnt: null, peekEnt: null, _pathTo: null,
   init() {
-    const W = MAT.W, g = new B.TransformNode('voland', RT.scene);
-    WORLD.cyl('vC', 2.6, .7, 1.6, W.dark, 0, 1.3, 0, g, 14);
-    WORLD.sph('vH', .76, W.paper, 0, 2.75, 0, g);
-    WORLD.cyl('vT', .5, .55, .6, W.dark, 0, 3.2, 0, g, 14);
-    WORLD.sph('vE1', .13, W.eye, -.16, 2.8, .33, g);
-    WORLD.sph('vE2', .13, W.eye, .16, 2.8, .33, g);
-    g.setEnabled(false); this.mesh = g;
-    if (WORLD.glow) for (const m of g.getChildMeshes()) if (m.material === W.eye) WORLD.glow.addIncludedOnlyMesh(m);
+    const P = RT.player;
+    const far = NAV.farthest({ x: P.x, z: P.z });
+    const sx = far ? far.cx : MAP.spawn.x * S;
+    const sz = far ? far.cz : MAP.spawn.z * S;
+    RT.voland = {
+      x: sx, z: sz, y: 0,
+      state: 'idle', stateT: 0,
+      hp: C.BOSS.hp, maxHp: C.BOSS.hp,
+      fireCd: rnd(1, 3), moveCd: 0,
+      targetX: sx, targetZ: sz,
+      path: null, pathI: 0,
+      lastHeard: null, heardT: 0,
+      blind: 0, stun: 0,
+      speed: 3.2 * RT.diff.spd,
+      mesh: null, eyeL: null, eyeR: null,
+      defeatT: 0, talkT: 0,
+      playerSeen: false,
+      _stepT: 0,
+    };
+    VOLAND.buildMesh();
   },
-  spawn() { const f = NAV.farthest({ x: PLAYER.x, z: PLAYER.z }); this.x = f.x; this.z = f.z; this.spawned = true; this.mode = 'roam'; this.mesh.setEnabled(true); this.sync(); AU.play('scary_1', { vol: 1, reverb: true }); HAP.scare(1); RT.hud.gbPing('СИГНАЛ: ДВИЖЕНИЕ'); },
-  despawn() { this.spawned = false; this.mode = 'dormant'; this.mesh.setEnabled(false); AU.stopLoop('chase', 1); AU.vanish({ x: this.x, z: this.z }); },
-  sync() { this.mesh.position.set(this.x, Math.sin(performance.now() * .002) * .08, this.z); this.mesh.rotation.y = Math.atan2(PLAYER.x - this.x, PLAYER.z - this.z); this.mesh.setEnabled(this.spawned); },
-  hear(x, z, r) {
-    if (!this.spawned || this.mode === 'boss' || this.blindT > 0 || this.mode === 'chase') return;
-    if (d2(x, z, this.x, this.z) > r * RT.diff.hear) return;
-    this.target = { x, z }; this.mode = 'investigate'; this.stateT = 0; this.path = null;
+  buildMesh() {
+    const W = MAT.W, V = RT.voland;
+    const g = new B.TransformNode('voland', RT.scene);
+    const body = WORLD.cyl('vBody', 2.4, .55, .95, W.dark, 0, 1.2, 0, g);
+    const head = WORLD.sph('vHead', .68, W.dark, 0, 2.65, 0, g);
+    const eyeL = WORLD.sph('vEyeL', .14, W.eye, -.15, 2.72, .28, g);
+    const eyeR = WORLD.sph('vEyeR', .14, W.eye, .15, 2.72, .28, g);
+    WORLD.cyl('vArmL', 1.7, .16, .22, W.dark, -.5, 1.9, 0, g);
+    WORLD.cyl('vArmR', 1.7, .16, .22, W.dark, .5, 1.9, 0, g);
+    WORLD.cyl('vCloak', 2.1, .45, 1.15, W.dark, 0, 1, 0, g);
+    // Hat
+    WORLD.cyl('vHatB', .06, 1.1, 1.1, W.dark, 0, 3.15, 0, g);
+    WORLD.cyl('vHatT', .85, .55, .6, W.dark, 0, 3.55, 0, g);
+    g.position.set(V.x, 0, V.z);
+    g.metadata = { interact: 'voland' };
+    V.mesh = g; V.eyeL = eyeL; V.eyeR = eyeR;
+    if (WORLD.glow) { WORLD.glow.addIncludedOnlyMesh(eyeL); WORLD.glow.addIncludedOnlyMesh(eyeR); }
   },
-  blind(t) { if (!this.spawned) return; this.blindT = t; this.mode = 'blind'; this.corner = null; this.target = null; this.path = null; AU.stopLoop('chase', .5); AU.play(pick(['voland_hit_1', 'voland_hit_2']), { pos: { x: this.x, z: this.z }, vol: .9 }); HAP.bossHit(); },
-  hit(dmg) {
-    this.hp = Math.max(0, this.hp - dmg);
-    AU.play(pick(['voland_hit_1', 'voland_hit_2']), { pos: { x: this.x, z: this.z }, vol: 1 });
-    HAP.bossHit(); RT.shake = Math.max(RT.shake, .4); RT.stats.hits++;
-    this.x += rnd(-1.5, 1.5); this.z += rnd(-1.5, 1.5);
-    if (this.hp <= 0) QUEST.bossDefeated(); else QUEST.bossMusic();
-  },
-  here() { const r = NAV.roomAt(this.x, this.z); return r ? r.id : 'corS'; },
-  passAI(id) { const d = WORLD.doors.get(id); return !!d && (d.state === 'open' || d.state === 'closed'); },
-  goTo(tx, tz, speed, dt) {
-    const from = this.here(), tr = NAV.roomAt(tx, tz);
-    const targetRoom = tr ? tr.id : null;
-    if (!this.path || this._pathTo !== targetRoom) { this._pathTo = targetRoom; this.path = targetRoom ? ADJ.path(from, targetRoom, id => this.passAI(id), true) : null; this.pathI = 0; }
-    let wx = tx, wz = tz;
-    if (this.path && this.pathI < this.path.length) {
-      const rr = MAP.room(this.path[this.pathI]);
-      if (rr) { const c = WORLD.center(rr); wx = c.x; wz = c.z; }
-      if (d2(this.x, this.z, wx, wz) < 1.7) this.pathI++;
+  hear(x, z, radius) {
+    const V = RT.voland; if (!V || V.hp <= 0) return;
+    radius *= RT.diff.hear;
+    const d = d2(V.x, V.z, x, z);
+    if (d > radius) return;
+    if (d > radius * .5 && !NAV.los({ x: V.x, z: V.z }, { x, z })) return;
+    V.lastHeard = { x, z };
+    V.heardT = 6;
+    if (V.state === 'idle' || V.state === 'patrol') {
+      V.state = 'search';
+      V.stateT = 0;
+      V.targetX = x; V.targetZ = z;
+      V.path = NAV.waypoints(V.x, V.z, x, z);
+      V.pathI = 0;
     }
-    const dx = wx - this.x, dz = wz - this.z, d = Math.hypot(dx, dz);
-    if (d < .4) return true;
-    const vx = dx / d * speed * dt, vz = dz / d * speed * dt;
-    let moved = false;
-    if (NAV.canStand(this.x + vx, this.z, .45)) { this.x += vx; moved = true; }
-    if (NAV.canStand(this.x, this.z + vz, .45)) { this.z += vz; moved = true; }
-    if (!moved) {
-      for (const dr of WORLD.doors.values()) if (dr.state === 'closed' && d2(this.x, this.z, dr.cx, dr.cz) < 2.6) { QUEST.setDoor(dr, 'open', true); this.path = null; break; }
-      this.stuckT += dt; if (this.stuckT > 2) { this.path = null; this.stuckT = 0; this.target = NAV.randomWalkable(); }
-    } else this.stuckT = 0;
-    return false;
   },
   update(dt) {
-    if (this.flybyEnt) this.updFlyby(dt);
-    if (this.peekEnt) this.updPeek(dt);
-    if (!this.spawned) return;
-    this.stateT += dt;
-    const p = { x: PLAYER.x, z: PLAYER.z }, me = { x: this.x, z: this.z };
-    const dist = d2(this.x, this.z, PLAYER.x, PLAYER.z);
-    const see = NAV.los(me, p) && dist < (this.mode === 'boss' ? C.BOSS.seeRange : 14);
-    if (this.blindT > 0) { this.blindT -= dt; this.sync(); if (this.blindT <= 0) { this.mode = QUEST.phase === 'boss' ? 'boss' : 'roam'; this.target = null; } return; }
-    if (this.mode === 'boss') { this.updBoss(dt, see, dist); this.sync(); return; }
-    this.scareCd -= dt;
-    if (this.scareCd <= 0 && RT.mode === 'play') { this.scareCd = rnd(C.SCARE_CD[0], C.SCARE_CD[1]); this.scare(p, dist); }
-    if (this.mode === 'roam') {
-      if (!this.target || this.stateT > 12) { this.target = Math.random() < .55 ? { x: PLAYER.x + rnd(-9, 9), z: PLAYER.z + rnd(-9, 9) } : NAV.randomWalkable(); this.stateT = 0; this.path = null; }
-      if (see && dist < 13 && PLAYER.crouchK < .5) { this.mode = 'chase'; this.stateT = 0; this.path = null; AU.loop('chase', 'chase', { vol: .75, bus: 'music' }); PLAYER.health.scare(1); }
-      else if (this.goTo(this.target.x, this.target.z, 2.4 * RT.diff.spd, dt)) this.target = null;
-    } else if (this.mode === 'investigate') {
-      if (see && dist < 13) { this.mode = 'chase'; this.stateT = 0; this.path = null; AU.loop('chase', 'chase', { vol: .75, bus: 'music' }); PLAYER.health.scare(1); }
-      else if (!this.target || this.goTo(this.target.x, this.target.z, 3.2 * RT.diff.spd, dt) || this.stateT > 12) { this.mode = 'roam'; this.target = null; }
-    } else if (this.mode === 'chase') {
-      if (see) { this.corner = { x: PLAYER.x, z: PLAYER.z }; this.losT = 0; this.goTo(PLAYER.x, PLAYER.z, 4.6 * RT.diff.spd, dt); }
-      else {
-        this.losT += dt;
-        if (this.corner) { if (this.goTo(this.corner.x, this.corner.z, 4.2 * RT.diff.spd, dt)) { this.corner = null; this.mode = 'investigate'; this.target = NAV.randomWalkable(); AU.stopLoop('chase', 1); } }
-        else { this.mode = 'investigate'; AU.stopLoop('chase', 1); }
-        if (this.losT > 8) { this.mode = 'roam'; this.corner = null; AU.stopLoop('chase', 1); }
+    const V = RT.voland; if (!V) return;
+    const P = RT.player;
+    if (V.blind > 0) V.blind -= dt;
+    if (V.stun > 0) V.stun -= dt;
+    if (V.fireCd > 0) V.fireCd -= dt;
+    if (V.heardT > 0) V.heardT -= dt;
+    V.stateT += dt;
+
+    // Death animation
+    if (V.hp <= 0) {
+      V.defeatT += dt;
+      if (V.defeatT < 4) {
+        V.mesh.position.y = -V.defeatT * 0.8;
+        V.mesh.rotation.x = V.defeatT * .6;
+        if (V.eyeL) V.eyeL.scaling.setAll(Math.max(0, 1 - V.defeatT * .5));
+        if (V.eyeR) V.eyeR.scaling.setAll(Math.max(0, 1 - V.defeatT * .5));
       }
-      if (dist < 1.9 && this.dashCd <= 0) { this.dashCd = 2; PLAYER.health.damage(Math.round(12 * RT.diff.dmg)); PLAYER.health.scare(2); RT.shake = 1; }
+      return;
     }
-    if (this.dashCd > 0) this.dashCd -= dt;
-    if (Math.random() < dt * .2) { const near = WORLD.movables.find(m => !m.fallen && d2(m.x, m.z, this.x, this.z) < 2.5); if (near) NAV.knock(near); }
-    this.sync();
-  },
-  updBoss(dt, see, dist) {
-    if (see) { QUEST.bossMusic(); this.goTo(PLAYER.x, PLAYER.z, 3.4 * RT.diff.spd, dt); }
-    else {
-      if (AU.musId !== 'boss_search') AU.music('boss_search', .8, 1.2);
-      if (!this.target || this.stateT > 8) { this.target = { x: PLAYER.x + rnd(-6, 6), z: PLAYER.z + rnd(-6, 6) }; this.stateT = 0; this.path = null; }
-      this.goTo(this.target.x, this.target.z, 2.6 * RT.diff.spd, dt);
+
+    // Position mesh
+    V.mesh.position.x = V.x;
+    V.mesh.position.z = V.z;
+
+    // Blind/stun: flail
+    if (V.blind > 0 || V.stun > 0) {
+      V.mesh.rotation.z = Math.sin(RT.time * 20) * .12;
+      return;
     }
-    this.fireCd -= dt;
-    if (see && this.fireCd <= 0 && dist > 3) { this.fireCd = rnd(C.BOSS.fireCd[0], C.BOSS.fireCd[1]); this.fireball(); }
-    if (dist < 2.1 && this.dashCd <= 0) { this.dashCd = 2.2; PLAYER.health.damage(Math.round(14 * RT.diff.dmg)); PLAYER.health.scare(2); RT.shake = 1; }
-    if (this.dashCd > 0) this.dashCd -= dt;
+    V.mesh.rotation.z = 0;
+
+    const dToP = d2(V.x, V.z, P.x, P.z);
+    const seeP = dToP < C.BOSS.seeRange && NAV.los({ x: V.x, z: V.z }, { x: P.x, z: P.z });
+    V.playerSeen = seeP;
+
+    // Face player when alerted
+    if (V.state === 'chase' || V.state === 'attack' || seeP) {
+      const ang = Math.atan2(P.x - V.x, P.z - V.z);
+      V.mesh.rotation.y = lerp(V.mesh.rotation.y, ang, dt * 5);
+    }
+
+    // State transitions
+    if (seeP && (V.state === 'idle' || V.state === 'patrol' || V.state === 'search')) {
+      V.state = 'chase';
+      V.stateT = 0;
+      V.path = null;
+      AU.play('scary_1', { pos: { x: V.x, z: V.z }, vol: .9 });
+      if (RT.isMobile) HAP.scare(2);
+      // Boss music
+      VOLAND.updateMusic();
+    }
+
+    switch (V.state) {
+      case 'idle':
+        if (V.stateT > 4) { V.state = 'patrol'; V.stateT = 0; VOLAND.pickPatrol(); }
+        break;
+      case 'patrol':
+        if (VOLAND.followPath(dt)) {
+          V.state = 'idle'; V.stateT = 0;
+          V.path = null;
+        }
+        break;
+      case 'search':
+        VOLAND.followPath(dt);
+        if (d2(V.x, V.z, V.targetX, V.targetZ) < 1.8 || V.stateT > 14) {
+          V.state = 'idle'; V.stateT = 0; V.path = null;
+        }
+        break;
+      case 'chase':
+        if (!seeP && dToP > 16 && V.heardT <= 0) {
+          V.state = 'search'; V.stateT = 0;
+          V.targetX = P.x; V.targetZ = P.z;
+          V.path = NAV.waypoints(V.x, V.z, P.x, P.z);
+          V.pathI = 0;
+        } else {
+          VOLAND.moveToward(P.x, P.z, dt);
+          if (dToP < 4.2 && V.fireCd <= 0) {
+            VOLAND.melee();
+          } else if (dToP > 4.2 && dToP < C.BOSS.seeRange && V.fireCd <= 0) {
+            VOLAND.fireProjectile();
+          }
+        }
+        break;
+    }
+
+    // Footstep sounds for Voland
+    V._stepT -= dt;
+    if (V._stepT <= 0 && V.state !== 'idle') {
+      V._stepT = 0.5;
+      AU.step('stone', { x: V.x, z: V.z }, 0.5);
+    }
   },
-  fireball() {
-    const m = WORLD.sph('fireball', .55, MAT.W.flame, this.x, 2.2, this.z);
-    if (WORLD.glow) WORLD.glow.addIncludedOnlyMesh(m);
-    const dx = PLAYER.x - this.x, dz = PLAYER.z - this.z, d = Math.hypot(dx, dz) || 1;
-    const pr = { x: this.x, y: 2.2, z: this.z, vx: dx / d * 11, vz: dz / d * 11, vy: (RT.camPos.y - 2.2) / (d / 11), t: 0, mesh: m, snd: null };
-    pr.snd = AU.play(pick(['projectile_fly_1', 'projectile_fly_2', 'projectile_fly_3']), { vol: .7, pos: { x: this.x, z: this.z }, loop: true, tag: 'proj' + WORLD.projectiles.length });
-    WORLD.projectiles.push(pr);
-    AU.play('throw', { vol: .5, pos: { x: this.x, z: this.z } });
+  pickPatrol() {
+    const V = RT.voland;
+    const rooms = WORLD.rooms.filter(r => r.def.door && !r.def.boss);
+    const target = pick(rooms);
+    V.targetX = target.cx; V.targetZ = target.cz;
+    V.path = NAV.waypoints(V.x, V.z, V.targetX, V.targetZ);
+    V.pathI = 0;
   },
-  scare(p, dist) {
-    const roll = Math.random();
-    if (roll < .3 && dist > 5) { const bx = p.x - Math.sin(RT.yaw) * 2.2, bz = p.z - Math.cos(RT.yaw) * 2.2; if (NAV.canStand(bx, bz, .4)) { this.peekEnt = { type: 'back', x: bx, z: bz, t: 0 }; AU.scary({ x: bx, z: bz }, .5); } }
-    else if (roll < .5) { const t = NAV.randomWalkable(); this.peekEnt = { type: 'peek', x: t.x, z: t.z, t: 0 }; }
-    else if (roll < .78) AU.play(pick(['fall', 'crash', 'break_1']), { pos: { x: p.x + rnd(-8, 8), z: p.z + rnd(-8, 8) }, vol: .7, reverb: true });
-    else if (dist < 12) { PLAYER.health.scare(2); AU.scary({ x: p.x, z: p.z }, 1); AU.laugh(); }
+  followPath(dt) {
+    const V = RT.voland;
+    if (!V.path || V.pathI >= V.path.length) return true;
+    const wp = V.path[V.pathI];
+    VOLAND.moveToward(wp.x, wp.z, dt);
+    if (d2(V.x, V.z, wp.x, wp.z) < 1.2) {
+      V.pathI++;
+      if (V.pathI >= V.path.length) return true;
+    }
+    return false;
   },
-  doorPeek(d) {
-    if (!this.spawned || Math.random() > .35) return;
-    this.peekEnt = { type: 'door', x: d.cx, z: d.cz, t: 0 };
-    RT.later(() => { if (this.peekEnt && this.peekEnt.type === 'door') { this.peekEnt = null; AU.vanish({ x: d.cx, z: d.cz }); PLAYER.health.scare(1); this.sync(); } }, 450);
+  moveToward(tx, tz, dt) {
+    const V = RT.voland;
+    const dx = tx - V.x, dz = tz - V.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.15) return;
+    const nx = dx / d, nz = dz / d;
+    const spd = V.speed;
+    const nX = V.x + nx * spd * dt, nZ = V.z + nz * spd * dt;
+    if (NAV.canStand(nX, V.z, 0.42, null)) V.x = nX;
+    if (NAV.canStand(V.x, nZ, 0.42, null)) V.z = nZ;
   },
-  flyby() {
-    if (!this.spawned || this.mode === 'boss') return;
-    const dir = Math.random() < .5 ? 1 : -1;
-    this.flybyEnt = { x: PLAYER.x + Math.sin(RT.yaw) * 2, z: PLAYER.z + Math.cos(RT.yaw) * 2, dx: Math.cos(RT.yaw) * dir, dz: -Math.sin(RT.yaw) * dir, t: 0 };
-    AU.play('suck_loop', { vol: .35, pos: { x: PLAYER.x, z: PLAYER.z }, cutTo: .6 });
+  melee() {
+    const V = RT.voland, P = RT.player;
+    V.fireCd = rnd(C.BOSS.fireCd[0], C.BOSS.fireCd[1]) * (RT.diff.fire / 18);
+    AU.play('scary_1', { pos: { x: V.x, z: V.z }, vol: 1.0 });
+    P.damage(26, { x: V.x, z: V.z });
+    if (RT.isMobile) HAP.damage(0.9);
   },
-  updFlyby(dt) { const f = this.flybyEnt; f.t += dt; f.x += f.dx * 26 * dt; f.z += f.dz * 26 * dt; this.mesh.setEnabled(true); this.mesh.position.set(f.x, 0, f.z); if (f.t > .7 || !NAV.canStand(f.x, f.z, .3)) { this.flybyEnt = null; this.sync(); } },
-  updPeek(dt) {
-    const pk = this.peekEnt; pk.t += dt;
-    if (pk.type === 'back') {
-      const ang = Math.atan2(pk.x - PLAYER.x, pk.z - PLAYER.z) - RT.yaw;
-      if (Math.cos(ang) > .3) { this.peekEnt = null; AU.vanish(pk); PLAYER.health.scare(1); this.sync(); return; }
-      this.mesh.setEnabled(true); this.mesh.position.set(pk.x, 0, pk.z);
-      if (pk.t > 4) { this.peekEnt = null; this.sync(); }
-    } else if (pk.type === 'peek') {
-      this.mesh.setEnabled(true); this.mesh.position.set(pk.x, 0, pk.z);
-      if (pk.t > 2.5) { this.peekEnt = null; AU.vanish(pk); this.sync(); }
-    } else { this.mesh.setEnabled(true); this.mesh.position.set(pk.x, 0, pk.z); }
+  fireProjectile() {
+    const V = RT.voland, P = RT.player;
+    V.fireCd = rnd(C.BOSS.fireCd[0], C.BOSS.fireCd[1]) * (RT.diff.fire / 18);
+    const dx = P.x - V.x, dz = P.z - V.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const spd = 13;
+    const proj = {
+      x: V.x, y: 1.9, z: V.z,
+      vx: dx / d * spd, vz: dz / d * spd,
+      t: 0, life: 3.5,
+      mesh: WORLD.sph('proj', .42, MAT.W.heart, V.x, 1.9, V.z),
+    };
+    WORLD.projectiles.push(proj);
+    AU.play('projectile_fly_' + rndI(1, 3), { pos: { x: V.x, z: V.z }, vol: .7 });
+  },
+  hit(damage, from) {
+    const V = RT.voland; if (!V || V.hp <= 0) return;
+    V.hp = Math.max(0, V.hp - damage);
+    V.stun = 0.5;
+    if (V.state === 'idle' || V.state === 'patrol') { V.state = 'chase'; V.stateT = 0; }
+    VOLAND.updateMusic();
+    if (V.hp <= 0) {
+      V.state = 'dead'; V.defeatT = 0;
+      AU.stopMusic(0.4);
+      AU.play('boss_defeated', { vol: .9 });
+      if (RT.isMobile) HAP.win();
+      QUEST.onBossDefeated();
+    }
+  },
+  updateMusic() {
+    const V = RT.voland; if (!V) return;
+    if (V.hp > 70) AU.music('boss_phase_1', .7, .5);
+    else if (V.hp > 40) AU.music('boss_phase_2', .8, .5);
+    else AU.music('boss_phase_3', .9, .5);
   }
 };
 
 // ================= QUEST =================
 const QUEST = {
-  phase: 'explore', startT: C.START_TIMER, scaryT: 8, thunderT: 35, deathT: 0, winT: 0, portalT: 0,
-  dlgIdx: 0, dlgChar: 0, dlgT: 0, unlockStage: 0, unlockT: 0, _fd: false, _rs: false, _warn: false, _portalDone: false,
-  init(resume) {
-    if (resume) { this.phase = RT.save.phase || 'hunt'; this.startT = RT.save.startT || 0; }
-    else { this.phase = 'explore'; this.startT = C.START_TIMER; }
-    this.scaryT = rnd(C.SCARY[0], C.SCARY[1]); this.thunderT = rnd(C.THUNDER[0], C.THUNDER[1]);
+  init() {
+    RT.quest = {
+      doorsOpened: 0, keysFound: 0,
+      bossDefeated: false, exitKeySpawned: false,
+      timeLeft: C.START_TIMER,
+      scaryT: rnd(C.SCARY[0], C.SCARY[1]),
+      thunderT: rnd(C.THUNDER[0], C.THUNDER[1]),
+      scareCd: rnd(C.SCARE_CD[0], C.SCARE_CD[1]),
+      winT: 0,
+    };
+  },
+  bossAccess() { return RT.quest && RT.quest.doorsOpened >= 15; },
+  openDoor(d) {
+    const Q = RT.quest;
+    if (d.role === 'key') {
+      d.state = 'open'; d.target = 1.85;
+      Q.doorsOpened++;
+      AU.play('door_unlock_' + rndI(1, 3), { pos: { x: d.cx, z: d.cz }, vol: .8 });
+      AU.play('door_open_1', { pos: { x: d.cx, z: d.cz }, vol: .7 });
+      if (Q.doorsOpened >= 15) {
+        HUD.toast('Все 15 дверей открыты. Мастерская доступна.');
+        AU.play('puzzle_solved', { vol: .7 });
+        if (RT.voland && RT.voland.hp > 0) {
+          AU.play('boss_talk', { vol: .7 });
+          HUD.dialogue(DIALOGUE[0]);
+          RT.later(() => HUD.dialogue(DIALOGUE[1]), 3200);
+          RT.later(() => HUD.dialogue(DIALOGUE[2]), 6400);
+        }
+      }
+    } else if (d.role === 'hard') {
+      const P = RT.player;
+      if (P.hasExitKey) {
+        d.state = 'open'; d.target = 1.85;
+        AU.play('door_unlock_' + rndI(1, 3), { pos: { x: d.cx, z: d.cz }, vol: .8 });
+        AU.play('door_open_1', { pos: { x: d.cx, z: d.cz }, vol: .7 });
+      } else {
+        AU.play('door_locked_' + rndI(1, 4), { pos: { x: d.cx, z: d.cz }, vol: .7 });
+        d.rattle = .5;
+        HUD.toast('Заперто намертво. Нужен ключ от выхода.');
+      }
+    } else if (d.role === 'boss') {
+      if (QUEST.bossAccess()) {
+        d.state = 'open'; d.target = 1.85;
+        AU.play('door_unlock_' + rndI(1, 3), { pos: { x: d.cx, z: d.cz }, vol: .8 });
+        AU.play('door_open_1', { pos: { x: d.cx, z: d.cz }, vol: .7 });
+        HUD.toast('Мастерская открыта');
+      } else {
+        AU.play('door_locked_' + rndI(1, 4), { pos: { x: d.cx, z: d.cz }, vol: .7 });
+        d.rattle = .5;
+        HUD.toast('Заперто. Нужно открыть 15 дверей.');
+      }
+    }
+    RT.noise(d.cx, d.cz, C.HEAR.door);
+    if (RT.isMobile) HAP.door();
+  },
+  onBossDefeated() {
+    const Q = RT.quest;
+    Q.bossDefeated = true;
+    HUD.toast('Воланд повержен!');
+    AU.play('boss_defeated', { vol: .9 });
+    // Spawn exit key in foyer
+    if (!Q.exitKeySpawned) {
+      Q.exitKeySpawned = true;
+      RT.later(() => {
+        const foyer = WORLD.containers.filter(c => c.room === 'foyer' && !c.spawned && !c.opened);
+        if (foyer.length) {
+          const c = pick(foyer);
+          c.roll = { kind: 'exitkey' };
+          c.opened = false; c.spawned = false;
+        } else {
+          const r = MAP.room('foyer');
+          const cx = (r.x + r.w / 2) * S, cz = (r.z + r.d / 2) * S;
+          WORLD.spawnPickup('exitkey', 1, cx, 1, cz, false);
+        }
+        AU.play('key_appear', { vol: .8 });
+        HUD.toast('Ключ от выхода появился в фойе');
+      }, 3000);
+    }
+    // Stop chase music
+    AU.stopMusic(1.0);
+    RT.later(() => AU.music('danger', .3, 1.5), 1500);
   },
   update(dt) {
-    if (RT.mode === 'dead') { this.updDeath(dt); return; }
-    if (RT.mode === 'won') { this.updWin(dt); return; }
-    if (RT.mode === 'portal') { this.updPortal(dt); return; }
-    if (RT.mode === 'dialogue') { this.updDialogue(dt); return; }
-    if (RT.mode !== 'play') return;
-    if (this.phase === 'explore' && !VOLAND.spawned) {
-      this.startT -= dt;
-      if (this.startT <= 3 && !this._warn) { this._warn = true; AU.stopMusic(2.5); }
-      if (this.startT <= 0) { this.phase = 'hunt'; VOLAND.spawn(); }
+    const Q = RT.quest; if (!Q) return;
+    Q.timeLeft = Math.max(0, Q.timeLeft - dt);
+
+    // Random scares
+    Q.scaryT -= dt;
+    if (Q.scaryT <= 0) {
+      Q.scaryT = rnd(C.SCARY[0], C.SCARY[1]);
+      const P = RT.player;
+      if (P && !P.dead) {
+        const nearRoom = NAV.inRoom(P.x, P.z);
+        const pos = nearRoom ? { x: nearRoom.cx + rnd(-3, 3), z: nearRoom.cz + rnd(-3, 3) } : null;
+        AU.scary(pos, rnd(.5, .9));
+        P.fear = clamp(P.fear + rnd(6, 14), 0, 100);
+        if (RT.isMobile) HAP.scare(1);
+        RT.shake = Math.max(RT.shake, .08);
+      }
     }
-    this.scaryT -= dt;
-    if (this.scaryT <= 0) { this.scaryT = rnd(C.SCARY[0], C.SCARY[1]); AU.scary({ x: PLAYER.x + rnd(-10, 10), z: PLAYER.z + rnd(-10, 10) }, rnd(.5, .85)); }
-    this.thunderT -= dt;
-    if (this.thunderT <= 0) { this.thunderT = rnd(C.THUNDER[0], C.THUNDER[1]); AU.thunder(); WORLD.lightning(); HAP.thunder(); }
-    if (WORLD.exitDoor.state === 'unlocking') this.updUnlock(dt);
+    // Thunder
+    Q.thunderT -= dt;
+    if (Q.thunderT <= 0) {
+      Q.thunderT = rnd(C.THUNDER[0], C.THUNDER[1]);
+      AU.thunder();
+      WORLD.lightning();
+      if (RT.isMobile) HAP.thunder();
+      if (RT.player) RT.player.fear = clamp(RT.player.fear + 8, 0, 100);
+    }
+    // Autosave
+    Q._saveT = (Q._saveT || 0) - dt;
+    if (Q._saveT <= 0) { Q._saveT = C.AUTOSAVE; GAME.save(); }
+    // Win check
+    const e = WORLD.exitDoor;
+    if (e && e.state === 'open') {
+      const P = RT.player;
+      if (P && d2(P.x, P.z, e.x, e.z) < 3) GAME.win();
+    }
   },
-  ambience(room) {
-    AU.stopLoopsExcept(['chase', 'gramo'], .8);
-    const pos = { x: (room.x + room.w / 2) * S, z: (room.z + room.d / 2) * S };
-    if (room.type === 'hall' || room.type === 'corridor') AU.loop('wind_hall_' + rndI(1, 4), 'amb', { vol: .26, pos, range: 32 });
-    else if (room.outdoor) AU.loop('wind_' + rndI(1, 4), 'amb', { vol: .3, pos, range: 32 });
-    else if (room.type === 'dining') AU.loop('noise', 'amb', { vol: .2, pos, range: 32 });
-  },
-  setDoor(d, state, byAI) {
-    d.state = state; d.target = state === 'open' ? 1.85 : 0;
-    AU.play(state === 'open' ? 'door_open_1' : pick(['door_close_1', 'door_close_2']), { pos: { x: d.cx, z: d.cz }, vol: byAI ? .6 : .85 });
-    if (!byAI) { RT.noise(d.cx, d.cz, C.HEAR.door); HAP.door(); }
-  },
-  useDoor(d) {
-    if (d.gate === 'k4f' && !RT.stats.k4f) { d.rattle = .22; AU.play('door_locked_2', { pos: { x: d.cx, z: d.cz }, vol: .85 }); HAP.buzz([15, 30, 15], .5); return; }
-    if (d.state === 'open') { this.setDoor(d, 'closed'); return; }
-    if (d.state === 'closed' || d.state === 'boss') { this.setDoor(d, 'open'); VOLAND.doorPeek(d); return; }
-    if (d.state === 'locked') {
-      if (RT.stats.keys > 0) {
-        RT.stats.keys--; AU.play('keys_take', { vol: .85, pos: { x: d.cx, z: d.cz } });
-        RT.later(() => { this.setDoor(d, 'open'); RT.stats.doors++; RT.hud.gbPing('ДВЕРЬ ' + RT.stats.doors + '/15'); this.checkDoors(); }, 400);
-      } else { d.rattle = .22; AU.play(pick(['door_locked_1', 'door_locked_2', 'door_locked_3', 'door_locked_4']), { pos: { x: d.cx, z: d.cz }, vol: .85 }); HAP.buzz([15, 30, 15], .6); }
+  interactExit(e) {
+    const P = RT.player;
+    if (e.state === 'open') return;
+    if (e.state === 'chained') {
+      if (QUEST.bossDefeated) {
+        e.state = 'locked';
+        AU.play('lock_open', { pos: { x: e.x, z: e.z }, vol: .8 });
+        HUD.toast('Цепи сняты. Нужен ключ от выхода.');
+      } else {
+        AU.play('door_locked_' + rndI(1, 4), { pos: { x: e.x, z: e.z }, vol: .7 });
+        HUD.toast('Цепи. Сначала разберись с Воландом.');
+      }
       return;
     }
-    d.rattle = .22; AU.play('door_locked_2', { pos: { x: d.cx, z: d.cz }, vol: .85 }); HAP.buzz([15, 30, 15], .5);
-  },
-  checkDoors() {
-    if (RT.stats.doors >= 15 && !RT.stats.k4f) {
-      RT.stats.k4f = true; this.phase = 'k4f';
-      AU.play('puzzle_solved', { vol: 1 }); RT.later(() => AU.play('key_show', { vol: 1 }), 600);
-      VOLAND.despawn(); RT.hud.gbPing('КЛЮЧ МАСТЕРСКОЙ'); HAP.win(); SAVE.write(Game1.snapshot());
+    if (e.state === 'locked') {
+      if (P.hasExitKey) {
+        e.state = 'open'; e.angle = 0; e.target = 1.9;
+        AU.play('keys_take', { vol: .8 });
+        AU.play('door_unlock_' + rndI(1, 3), { pos: { x: e.x, z: e.z }, vol: .9 });
+        AU.play('door_open_1', { pos: { x: e.x, z: e.z }, vol: .9 });
+        e.light.intensity = 1.2;
+        HUD.toast('Выход открыт! Беги!');
+        for (const c of e.chains) c.visibility = 0;
+        e.lock.visibility = 0;
+      } else {
+        AU.play('door_locked_' + rndI(1, 4), { pos: { x: e.x, z: e.z }, vol: .7 });
+        HUD.toast('Нужен ключ от выхода');
+      }
     }
-  },
-  openContainer(c, silent) {
-    if (c.opened) return; c.opened = true; c.anim = silent ? 'open' : 'wobble'; c.animT = 0;
-    if (!silent) { AU.play('door_open_1', { pos: { x: c.x, z: c.z }, vol: .4 }); RT.noise(c.x, c.z, C.HEAR.loot); HAP.tap(); }
-    SAVE.write(Game1.snapshot());
-  },
-  spawnLoot(c) {
-    c.spawned = true; const roll = c.roll; if (!roll || roll.kind === 'none') return;
-    const y = c.y + .5;
-    if (roll.kind === 'coin') { const count = clamp(Math.round(roll.n / 6), 5, 18); WORLD.coinStreams.push({ x: c.x, y, z: c.z, left: count, value: Math.ceil(roll.n / count), t: 0, next: 0 }); AU.play('coin', { pos: { x: c.x, z: c.z }, vol: .6 }); }
-    else if (roll.kind === 'heart') { WORLD.spawnPickup('heart', roll.n, c.x, y, c.z, true); AU.play('heart_appear', { pos: { x: c.x, z: c.z }, vol: .75 }); }
-    else if (roll.kind === 'key') { WORLD.spawnPickup('key', 1, c.x, y, c.z, true); AU.play(pick(['key_drop_1', 'key_drop_2']), { pos: { x: c.x, z: c.z }, vol: .85 }); RT.hud.gbPing('КЛЮЧ ОБНАРУЖЕН'); }
-    SAVE.write(Game1.snapshot());
-  },
-  collect(pk) {
-    if (pk.taken) return; pk.taken = true; pk.mesh.setEnabled(false);
-    if (pk.kind === 'coin') { RT.stats.coins += pk.n; AU.coinTick({ x: pk.x, z: pk.z }); HAP.tap(); }
-    else if (pk.kind === 'heart') PLAYER.health.heal(pk.n);
-    else if (pk.kind === 'key') { RT.stats.keys++; AU.play(pick(['key_take_1', 'key_take_2']), { vol: .9, pos: RT.camPos }); RT.hud.gbPing('КЛЮЧ +1'); HAP.action(); }
-    else if (pk.kind === 'exitkey') { RT.stats.exitKey = true; AU.play(pick(['key_exit_take_1', 'key_exit_take_2']), { vol: 1, pos: RT.camPos }); RT.hud.gbPing('КЛЮЧ ВЫХОДА'); HAP.win(); }
-    SAVE.write(Game1.snapshot());
-  },
-  enterBossRoom() {
-    if (this.phase !== 'k4f') return;
-    this.phase = 'dialogue'; RT.mode = 'dialogue';
-    const c = WORLD.center(MAP.room('study'));
-    VOLAND.spawned = true; VOLAND.mode = 'boss'; VOLAND.x = c.x; VOLAND.z = c.z - 2;
-    VOLAND.mesh.setEnabled(true); VOLAND.sync();
-    AU.music('boss_talk', .8, 1);
-    this.dlgIdx = 0; this.dlgChar = 0; this.dlgT = 0;
-    RT.hud.showDialogue(DIALOGUE[0].who, ''); AU.laugh();
-  },
-  updDialogue(dt) {
-    const line = DIALOGUE[this.dlgIdx]; if (!line) return;
-    this.dlgT += dt;
-    if (this.dlgChar < line.text.length && this.dlgT > .035) { this.dlgT = 0; this.dlgChar++; if (this.dlgChar % 3 === 0) AU.blip(); RT.hud.setDialogueText(line.text.slice(0, this.dlgChar)); }
-    VOLAND.sync();
-  },
-  advanceDialogue() {
-    const line = DIALOGUE[this.dlgIdx]; if (!line) return;
-    if (this.dlgChar < line.text.length) { this.dlgChar = line.text.length; RT.hud.setDialogueText(line.text); return; }
-    this.dlgIdx++;
-    if (this.dlgIdx >= DIALOGUE.length) { this.startPortal(); return; }
-    this.dlgChar = 0; this.dlgT = 0;
-    RT.hud.showDialogue(DIALOGUE[this.dlgIdx].who, ''); AU.blip();
-  },
-  startPortal() { RT.mode = 'portal'; this.portalT = 0; this.phase = 'portal'; RT.hud.hideDialogue(); AU.stopMusic(1); AU.loop('suck_loop', 'suck', { vol: .85 }); },
-  updPortal(dt) {
-    this.portalT += dt;
-    if (this.portalT >= 2.5 && !this._portalDone) {
-      this._portalDone = true;
-      AU.stopLoop('suck', .3); AU.play('boss_portal', { vol: 1 });
-      RT.hud.white(1, .4);
-      RT.later(() => {
-        for (const d of WORLD.doors.values()) if (d.role !== 'boss') { d.state = 'sealed'; d.target = 0; }
-        WORLD.exitDoor.state = 'chained';
-        PLAYER.x = MAP.spawn.x * S; PLAYER.z = MAP.spawn.z * S; RT.yaw = Math.PI; PLAYER._room = null;
-        WORLD.spawnThrowables();
-        const f = NAV.farthest({ x: PLAYER.x, z: PLAYER.z });
-        VOLAND.x = f.x; VOLAND.z = f.z; VOLAND.mode = 'boss'; VOLAND.hp = C.BOSS.hp; VOLAND.spawned = true;
-        this.phase = 'boss'; RT.mode = 'play';
-        AU.music('boss_search', .85, 1.5);
-        RT.hud.white(0, 1.2); RT.hud.gbPing('УГРОЗА: ВОЛАНД');
-        SAVE.write(Game1.snapshot());
-      }, 500);
-    }
-  },
-  bossMusic() { AU.music(VOLAND.hp >= 70 ? 'boss_phase_3' : VOLAND.hp >= 40 ? 'boss_phase_2' : 'boss_phase_1', .85, 1.2); },
-  bossDefeated() {
-    this.phase = 'exit';
-    AU.stopMusic(1); AU.play('boss_defeated', { vol: 1, reverb: true });
-    VOLAND.mesh.setEnabled(false); VOLAND.spawned = false; VOLAND.mode = 'dormant';
-    RT.stats.boss = true; HAP.win();
-    RT.later(() => { AU.play('key_appear', { vol: 1, reverb: true }); WORLD.spawnPickup('exitkey', 1, VOLAND.x, 1, VOLAND.z, false); RT.hud.gbPing('КЛЮЧ ВЫХОДА'); }, 1200);
-    SAVE.write(Game1.snapshot());
-  },
-  useExit() {
-    const e = WORLD.exitDoor;
-    if (e.state === 'ready') { e.state = 'open'; AU.play('door_open_1', { vol: 1, pos: { x: e.x, z: e.z } }); AU.play('lock_open', { vol: .8, pos: { x: e.x, z: e.z } }); e.light.intensity = 3.5; e.glowPlane.visibility = .75; RT.hud.white(.4, 1.5); return; }
-    if (e.state === 'chained' && RT.stats.exitKey) { e.state = 'unlocking'; this.unlockStage = 0; this.unlockT = 0; AU.play('key_show', { vol: 1, pos: { x: e.x, z: e.z } }); return; }
-    if (e.state === 'chained') AU.play('door_locked_3', { vol: .85, pos: { x: e.x, z: e.z } });
-  },
-  updUnlock(dt) {
-    const e = WORLD.exitDoor; this.unlockT += dt;
-    const d1 = AU.dur('door_unlock_1') || 2.5, d2v = AU.dur('door_unlock_2') || 2, d3 = AU.dur('door_unlock_3') || .6;
-    if (this.unlockStage === 0) {
-      if (this.unlockT <= dt * 1.5) AU.play('door_unlock_1', { vol: 1, pos: { x: e.x, z: e.z } });
-      e.chains[0].position.x = EXITW / 2 + Math.sin(performance.now() * .04) * .1;
-      if (this.unlockT >= d1) { this.unlockStage = 1; this.unlockT = 0; e.chains[0].setEnabled(false); AU.play('door_unlock_2', { vol: 1, pos: { x: e.x, z: e.z } }); HAP.door(); }
-    } else if (this.unlockStage === 1) {
-      for (let i = 1; i < 3; i++) e.chains[i].scaling.setAll(Math.max(.01, 1 - this.unlockT / d2v));
-      if (this.unlockT >= d2v) { this.unlockStage = 2; this.unlockT = 0; e.chains.forEach(c => c.setEnabled(false)); AU.play('door_unlock_3', { vol: 1, pos: { x: e.x, z: e.z } }); }
-    } else {
-      e.lock.rotation.z = Math.min(1.2, this.unlockT * 3);
-      if (this.unlockT >= d3) { e.state = 'ready'; e.lock.setEnabled(false); RT.hud.gbPing('ВЫХОД ГОТОВ'); HAP.action(); }
-    }
-  },
-  die() {
-    if (RT.over) return; RT.over = true; RT.mode = 'dead'; this.deathT = 0; this._fd = false; this._rs = false;
-    AU.stopMusic(.5); AU.stopLoopsExcept([], .5); HAP.death();
-    RT.later(() => { AU.music('lose_theme', 1, .3); RT.hud.showDeath(); RT.container.style.transition = 'filter ' + C.DEATH.gray + 's ease'; RT.container.style.filter = 'grayscale(1) brightness(.55) contrast(1.1)'; }, C.DEATH.musicAt * 1000);
-  },
-  updDeath(dt) {
-    this.deathT += dt;
-    const dur = AU.dur('lose_theme') || 3;
-    const fadeAt = C.DEATH.musicAt + Math.max(1.5, dur - C.DEATH.fade);
-    if (!this._fd && this.deathT >= fadeAt) { this._fd = true; RT.hud.fade(1, C.DEATH.fade); }
-    if (!this._rs && this.deathT >= fadeAt + C.DEATH.fade) { this._rs = true; this.results(false); }
-  },
-  win() { if (RT.over) return; RT.over = true; RT.mode = 'won'; this.winT = 0; this._fd = false; this._rs = false; AU.stopMusic(.5); AU.stopLoopsExcept([], .5); AU.music('win_theme', 1, .5); HAP.win(); RT.hud.white(1, 1.5); },
-  updWin(dt) { this.winT += dt; if (!this._fd && this.winT >= 4) { this._fd = true; RT.hud.fade(1, 2); } if (!this._rs && this.winT >= 6) { this._rs = true; this.results(true); } },
-  results(won) { SAVE.bankAdd(RT.stats.coins); SAVE.clear(); AU.stopMusic(.5); AU.music(won ? 'win_results' : 'lose_results', .85, .8); RT.hud.showResults(won); }
+  }
 };
-
-// ================= ТУННЕЛЬ ЗАГРУЗКИ =================
-function createTunnel(cv) {
-  const gl = guard(() => cv.getContext('webgl', { antialias: false, alpha: false, depth: false, powerPreference: 'low-power' }), 'gl');
-  if (!gl) return null;
-  const VS = 'attribute vec2 p;varying vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
-  const FS = 'precision highp float;varying vec2 uv;uniform vec2 R;uniform float T;uniform float B;uniform float E;' +
-    'float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}' +
-    'void main(){vec2 q=(uv-.5);q.x*=R.x/max(R.y,1.);float r=length(q);float a=atan(q.y,q.x);' +
-    'float sp=T*(1.2+B*3.0);float tun=fract(1.0/max(r,.06)*.35-sp*.25);' +
-    'float rings=smoothstep(.0,.5,tun)*smoothstep(1.,.5,tun);' +
-    'float spokes=pow(abs(sin(a*6.0+sp*.4)),8.0);' +
-    'vec3 col=mix(vec3(.05,.02,.08),vec3(.35,.06,.10),rings*.7+spokes*.25);' +
-    'col+=vec3(.6,.12,.14)*pow(max(0.,1.-r*1.6),3.0)*.6;' +
-    'col*=smoothstep(1.1,.25,r);col+=hs(uv*R+T)*.03;' +
-    'col=mix(col,vec3(.45,.02,.02),E*.6);gl_FragColor=vec4(col,1.);}';
-  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) { gl.deleteShader(o); return null; } return o; };
-  const vs = sh(gl.VERTEX_SHADER, VS), fs = sh(gl.FRAGMENT_SHADER, FS);
-  if (!vs || !fs) return null;
-  const pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.linkProgram(pr);
-  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return null;
-  gl.useProgram(pr);
-  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
-  const a = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-  const uR = gl.getUniformLocation(pr, 'R'), uT = gl.getUniformLocation(pr, 'T'), uB = gl.getUniformLocation(pr, 'B'), uE = gl.getUniformLocation(pr, 'E');
-  let on = false, raf = 0, t0 = performance.now(), last = 0, boost = 0, err = 0;
-  const loop = now => {
-    if (!on) return;
-    raf = requestAnimationFrame(loop);
-    if (now - last < 33) return; last = now;
-    const w = Math.max(240, innerWidth), h = Math.max(160, innerHeight);
-    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; gl.viewport(0, 0, w, h); }
-    gl.uniform2f(uR, cv.width, cv.height); gl.uniform1f(uT, (now - t0) / 1000); gl.uniform1f(uB, boost); gl.uniform1f(uE, err);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
-  };
-  return {
-    start() { on = true; t0 = performance.now(); raf = requestAnimationFrame(loop); },
-    stop() { on = false; cancelAnimationFrame(raf); guard(() => { const e = gl.getExtension('WEBGL_lose_context'); if (e) e.loseContext(); }, 'lose'); },
-    boost() { boost = 1; }, setError(v) { err = v ? 1 : 0; }
-  };
-}
 
 // ================= HUD =================
 const HUD = {
-  el: {}, gb: { mode: 'boot', menuIdx: 0, t: 0, msg: '', msgT: 0 }, tunnel: null, tunnelCv: null,
-  build() {
-    const gbSrc = (window.GameAssets && window.GameAssets.gameboy) || './Текстуры/gameboy/gameboy.png';
-    const hbSrc = (window.GameAssets && window.GameAssets.health_bg) || './Текстуры/Здоровье/Здоровье фон.png';
-    const hfSrc = (window.GameAssets && window.GameAssets.health) || './Текстуры/Здоровье/Здоровье.png';
-    RT.container.innerHTML =
-'<div class="g1-hud" id="g1-hud">' +
-  '<div class="g1-look" id="g1-look"></div>' +
-  '<div class="g1-vig"></div><div class="g1-dmg" id="g1-dmg"></div>' +
-  '<div class="g1-room" id="g1-room"></div><div class="g1-obj" id="g1-obj"></div>' +
-  '<button class="g1-icon g1-pausebtn" id="g1-pause">II</button>' +
-  '<div class="g1-health"><img class="g1-health__bg" src="' + hbSrc + '" alt="">' +
-    '<div class="g1-health__fgwrap" id="g1-hwrap"><img class="g1-health__fg" src="' + hfSrc + '" alt=""></div>' +
-    '<div class="g1-health__num" id="g1-hnum">100</div></div>' +
-  '<div class="g1-joy" id="g1-joy"><div class="g1-joy__base"></div><div class="g1-joy__knob" id="g1-joyknob"></div></div>' +
-  '<div class="g1-peek" id="g1-peek"><img src="' + gbSrc + '" alt=""><canvas id="g1-pkscreen" width="160" height="144"></canvas></div>' +
-  '<div class="g1-gbback" id="g1-gbback"></div>' +
-  '<div class="g1-gbfull" id="g1-gbfull"><img class="g1-gb__img" src="' + gbSrc + '" alt="">' +
-    '<canvas class="g1-gb__screen" id="g1-gbscreen" width="160" height="144"></canvas>' +
-    '<div class="g1-gb__btn" data-gb="up" style="left:21%;top:56.5%;width:14%;height:8%"></div>' +
-    '<div class="g1-gb__btn" data-gb="down" style="left:21%;top:70%;width:14%;height:8%"></div>' +
-    '<div class="g1-gb__btn" data-gb="left" style="left:13%;top:62%;width:10%;height:9%"></div>' +
-    '<div class="g1-gb__btn" data-gb="right" style="left:33%;top:62%;width:10%;height:9%"></div>' +
-    '<div class="g1-gb__btn" data-gb="a" style="left:70%;top:58%;width:12%;height:8.5%;border-radius:50%"></div>' +
-    '<div class="g1-gb__btn" data-gb="b" style="left:57%;top:61%;width:12%;height:8.5%;border-radius:50%"></div>' +
-    '<div class="g1-gb__btn" data-gb="select" style="left:41%;top:77.5%;width:10%;height:4.5%"></div>' +
-    '<div class="g1-gb__btn" data-gb="start" style="left:52%;top:77.5%;width:10%;height:4.5%"></div></div>' +
-  '<div class="g1-cross" id="g1-cross"><div class="g1-cross__ring"></div><div class="g1-cross__dot"></div><div class="g1-cross__lbl" id="g1-lbl"></div></div>' +
-  '<button class="g1-btn g1-btn--act" id="g1-act"><span>✋</span></button>' +
-  '<button class="g1-btn g1-btn--dlg" id="g1-dlg"><span>💬</span></button>' +
-  '<button class="g1-btn g1-btn--flash on" id="g1-flash"><span>🔦</span></button>' +
-  '<button class="g1-btn g1-btn--crouch" id="g1-crouch"><span>🧎</span></button>' +
-  '<button class="g1-btn g1-btn--run" id="g1-run"><span>🏃</span></button>' +
-  '<button class="g1-btn g1-btn--burst" id="g1-burst"><span>⚡</span><div class="g1-cd" id="g1-bcd"></div></button>' +
-  '<div class="g1-charge" id="g1-charge"><i id="g1-chargebar"></i></div>' +
-  '<div class="g1-dlgbox" id="g1-dlgbox"><div class="who" id="g1-dwho"></div><div class="txt" id="g1-dtxt"></div></div>' +
-  '<div class="g1-lose" id="g1-lose"></div><div class="g1-fade" id="g1-fade"></div><div class="g1-white" id="g1-white"></div>' +
-  '<div class="g1-modal" id="g1-modal"><div class="g1-modal__card" id="g1-mcard"></div></div>' +
-  '<div class="g1-res" id="g1-res"></div>' +
-'</div><style>' + this.css() + '</style>';
-    const ids = ['hud', 'dmg', 'room', 'obj', 'pause', 'hwrap', 'hnum', 'peek', 'pkscreen', 'gbback', 'gbfull', 'gbscreen', 'cross', 'lbl', 'look', 'joy', 'joyknob', 'act', 'dlg', 'flash', 'crouch', 'run', 'burst', 'bcd', 'charge', 'chargebar', 'dlgbox', 'dwho', 'dtxt', 'lose', 'fade', 'white', 'modal', 'mcard', 'res'];
-    for (const id of ids) this.el[id] = $id('g1-' + id);
-    this.el.joyKnob = this.el.joyknob;
-    this.gb.ctx = this.el.gbscreen.getContext('2d');
-    this.gb.pctx = this.el.pkscreen.getContext('2d');
-    this.el.hud.classList.toggle('is-mobile', RT.isMobile);
-    RT.on(this.el.peek, 'pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.gbOpen(); });
-    RT.on(this.el.gbback, 'pointerdown', e => { e.stopPropagation(); this.gbClose(); });
-    const btns = this.el.gbfull.querySelectorAll('.g1-gb__btn');
-    for (const b of btns) RT.on(b, 'pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.gbPress(b.dataset.gb); });
-    RT.later(() => { this.gb.mode = 'menu'; }, 2200);
-  },
-  loadBegin() {
-    const ls = $id('loading-screen');
-    if (ls) { ls.classList.add('active'); ls.classList.remove('err'); }
-    const old = $id('load-gl'); if (old) old.style.display = 'none';
-    const l1 = $id('load-line1'), l2 = $id('load-line2'), l3 = $id('load-line3');
-    if (l1) l1.textContent = 'Подготовка...'; if (l2) l2.textContent = ''; if (l3) l3.textContent = '';
-    const host = ls || RT.container;
-    const cv = document.createElement('canvas');
-    cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:0;display:block';
-    host.insertBefore(cv, host.firstChild);
-    this.tunnelCv = cv;
-    this.tunnel = createTunnel(cv);
-    if (this.tunnel) this.tunnel.start();
-    const id = ['menu_loading', 'menu_titles', 'menu_theme'].find(i => AU.has(i)) || 'menu_titles';
-    AU.load(id).then(() => { if (AU.has(id)) AU.music(id, .8, .9); });
-  },
-  loadStage(t, p) { const l1 = $id('load-line1'), l2 = $id('load-line2'); if (l1) l1.textContent = t; if (l2) l2.textContent = Math.round(p * 100) + '%'; },
-  async loadFinish() {
-    AU.stopMusic(1.5);
-    if (this.tunnel) this.tunnel.boost();
-    const wo = $id('white-overlay');
-    if (wo) { wo.style.transition = 'opacity 1.5s cubic-bezier(.4,0,.2,1)'; wo.style.opacity = '1'; }
-    else this.white(1, 1.5);
-    await sleep(1500);
-    if (this.tunnel) { this.tunnel.stop(); this.tunnel = null; }
-    if (this.tunnelCv) { this.tunnelCv.remove(); this.tunnelCv = null; }
-    const ls = $id('loading-screen'); if (ls) ls.classList.remove('active');
-    if (wo) { wo.style.transition = 'none'; wo.style.opacity = '0'; } else this.white(0, .8);
-  },
-  loadError(msg) {
-    const ls = $id('loading-screen');
-    if (ls) { ls.classList.add('active'); ls.classList.add('err'); }
-    if (this.tunnel) this.tunnel.setError(true);
-    const l1 = $id('load-line1'), l3 = $id('load-line3');
-    if (l1) l1.textContent = 'Ошибка запуска';
-    if (l3) l3.textContent = msg;
-    AU.stopMusic(1);
-    L('load-error', msg, [], null, 'error');
-  },
-  gbOpen() {
-    if (RT.gbhOpen || RT.over || RT.mode !== 'play') return;
-    RT.gbhOpen = true; AU.play('btn_select', { vol: .6, space: false }); HAP.tap();
-    this.el.peek.classList.add('away'); RT.setSlow(true);
-    RT.later(() => { this.el.gbback.classList.add('on'); this.el.gbfull.classList.remove('out'); this.el.gbfull.classList.add('in'); }, C.GBH_AWAY * 1000);
-    guard(() => document.exitPointerLock(), 'unlock');
-  },
-  gbClose() {
-    if (!RT.gbhOpen) return;
-    RT.gbhOpen = false; AU.play('btn_back', { vol: .6, space: false }); HAP.tap();
-    this.el.gbfull.classList.remove('in'); this.el.gbfull.classList.add('out');
-    this.el.gbback.classList.remove('on'); RT.setSlow(false);
-    RT.later(() => this.el.peek.classList.remove('away'), C.GBH_OUT * 1000);
-  },
-  gbPress(btn) {
-    AU.play('btn_select', { vol: .5, space: false }); HAP.tap();
-    const g = this.gb;
-    if (btn === 'start') { this.gbClose(); return; }
-    if (btn === 'select') { g.mode = g.mode === 'map' ? 'stats' : 'map'; return; }
-    if (g.mode === 'menu') {
-      if (btn === 'up') g.menuIdx = (g.menuIdx + 2) % 3;
-      if (btn === 'down') g.menuIdx = (g.menuIdx + 1) % 3;
-      if (btn === 'a') g.mode = ['map', 'stats', 'help'][g.menuIdx];
-    } else if (btn === 'b') { g.mode = 'menu'; AU.play('btn_back', { vol: .5, space: false }); }
-  },
-  gbPing(t) { this.gb.msg = t; this.gb.msgT = 3; AU.play('gameboy_message', { vol: .6, space: false }); },
-  renderGb(dt) {
-    const c = this.gb.ctx, W = C.GB.W, Hh = C.GB.H, g = this.gb;
-    g.t += dt;
-    c.fillStyle = '#9bbc0f'; c.fillRect(0, 0, W, Hh);
-    c.fillStyle = '#0f380f'; c.font = 'bold 9px monospace';
-    if (g.mode === 'boot') { c.font = 'bold 12px monospace'; c.fillText('GAME BOY', 42, 60); c.fillText('HORROR', 52, 76); if (Math.floor(g.t * 2) % 2) c.fillText('>', 76, 100); }
-    else if (g.mode === 'menu') {
-      c.fillText('= МЕНЮ GBH', 8, 14);
-      const items = ['КАРТА', 'СТАТУС', 'ПОМОЩЬ'];
-      for (let i = 0; i < 3; i++) { c.fillStyle = i === g.menuIdx ? '#0f380f' : '#306230'; c.fillText((i === g.menuIdx ? '> ' : '  ') + items[i], 12, 40 + i * 18); }
-      c.fillStyle = '#306230'; c.fillText('A-выбор START-выход', 8, 132);
-    } else if (g.mode === 'map') {
-      c.fillText('КАРТА ОСОБНЯКА', 8, 12);
-      const rooms = WORLD.rooms;
-      let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
-      for (const r of rooms) { x0 = Math.min(x0, r.x0); z0 = Math.min(z0, r.z0); x1 = Math.max(x1, r.x1); z1 = Math.max(z1, r.z1); }
-      const sc = Math.min((W - 16) / (x1 - x0), (Hh - 32) / (z1 - z0));
-      const ox = 8 - x0 * sc, oz = 20 - z0 * sc;
-      for (const r of rooms) {
-        const d = WORLD.doors.get(r.def.id);
-        c.fillStyle = r.def.always ? '#8bac0f' : (d && d.state === 'open' ? '#9bbc0f' : '#306230');
-        c.fillRect(r.x0 * sc + ox, r.z0 * sc + oz, (r.x1 - r.x0) * sc, (r.z1 - r.z0) * sc);
-      }
-      c.strokeStyle = '#0f380f'; c.lineWidth = 1;
-      for (const r of rooms) c.strokeRect(r.x0 * sc + ox, r.z0 * sc + oz, (r.x1 - r.x0) * sc, (r.z1 - r.z0) * sc);
-      c.fillStyle = Math.floor(g.t * 3) % 2 ? '#0f380f' : '#306230';
-      c.beginPath(); c.arc(PLAYER.x * sc + ox, PLAYER.z * sc + oz, 3, 0, 7); c.fill();
-      if (VOLAND.spawned && d2(VOLAND.x, VOLAND.z, PLAYER.x, PLAYER.z) < 26) { c.fillStyle = '#0f380f'; c.fillRect(VOLAND.x * sc + ox - 2, VOLAND.z * sc + oz - 2, 4, 4); }
-      c.fillStyle = '#306230'; c.fillText('B-назад', 8, 138);
-    } else if (g.mode === 'stats') {
-      c.fillText('СТАТУС', 8, 14);
-      c.fillText('ВРЕМЯ  ' + fmtTime(RT.time), 8, 34);
-      c.fillText('ДВЕРИ  ' + RT.stats.doors + '/15', 8, 50);
-      c.fillText('МОНЕТЫ ' + RT.stats.coins, 8, 66);
-      c.fillText('КЛЮЧИ  ' + RT.stats.keys, 8, 82);
-      c.fillText('HP     ' + Math.round(PLAYER.health.hp), 8, 98);
-      c.fillText('БАНК   ' + SAVE.bankGet(), 8, 114);
-      c.fillStyle = '#306230'; c.fillText('B-назад', 8, 138);
-    } else {
-      c.fillText('ПОМОЩЬ', 8, 14); c.font = '8px monospace';
-      c.fillText('E/рука действие', 8, 34); c.fillText('F фонарь', 8, 48);
-      c.fillText('C присед тихо', 8, 62); c.fillText('SHIFT бег шум', 8, 76);
-      c.fillText('Q вспышка зажать', 8, 90); c.fillText('TAB GBH', 8, 104);
-      c.fillText('B-назад', 8, 138);
-    }
-    if (g.msgT > 0) { g.msgT -= dt; c.fillStyle = '#0f380f'; c.fillRect(0, Hh - 16, W, 16); c.fillStyle = '#9bbc0f'; c.font = 'bold 8px monospace'; c.fillText(g.msg.slice(0, 24), 4, Hh - 5); }
-    c.fillStyle = 'rgba(15,56,15,.08)'; for (let y = 0; y < Hh; y += 2) c.fillRect(0, y, W, 1);
-    this.gb.pctx.drawImage(this.el.gbscreen, 0, 0);
-  },
-  objective() {
-    const p = QUEST.phase;
-    if (p === 'explore' || p === 'hunt') return 'Двери ' + RT.stats.doors + '/15 · Ключи ' + RT.stats.keys;
-    if (p === 'k4f') return 'Ключ мастерской получен — найди мастерскую';
-    if (p === 'boss') return 'Уничтожь Воланда · HP ' + VOLAND.hp;
-    if (p === 'exit') return RT.stats.exitKey ? 'Ключ от выхода — к двери фойе' : 'Найди ключ от выхода';
-    return '';
+  root: null, el: {},
+  init() {
+    const d = document.createElement('div');
+    d.id = 'wm_hud';
+    d.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:50;font-family:monospace;color:#ddd;text-shadow:0 0 6px #000;';
+    d.innerHTML = `
+      <div id="wm_health" style="position:absolute;left:18px;bottom:26px;width:180px;">
+        <div style="font-size:11px;color:#a88;margin-bottom:2px;">ЗДОРОВЬЕ</div>
+        <div style="height:8px;background:#221;border:1px solid #553;"><div id="wm_healthbar" style="height:100%;background:#c33;width:100%;transition:width .2s;"></div></div>
+        <div style="font-size:11px;color:#88a;margin-top:6px;margin-bottom:2px;">ВЫНОСЛИВОСТЬ</div>
+        <div style="height:5px;background:#221;border:1px solid #335;"><div id="wm_stambr" style="height:100%;background:#48a;width:100%;transition:width .1s;"></div></div>
+        <div style="font-size:11px;color:#aa8;margin-top:6px;margin-bottom:2px;">СТРАХ</div>
+        <div style="height:5px;background:#221;border:1px solid #553;"><div id="wm_fearbar" style="height:100%;background:#a44;width:0%;transition:width .3s;"></div></div>
+      </div>
+      <div id="wm_top" style="position:absolute;top:14px;left:50%;transform:translateX(-50%);text-align:center;">
+        <div id="wm_timer" style="font-size:22px;letter-spacing:2px;color:#ccb;">60:00</div>
+        <div id="wm_doors" style="font-size:12px;color:#aaa;margin-top:2px;"></div>
+      </div>
+      <div id="wm_inv" style="position:absolute;right:18px;bottom:26px;text-align:right;font-size:13px;line-height:1.6;">
+        <div id="wm_coins">🪙 0</div>
+        <div id="wm_hearts">❤ 0</div>
+        <div id="wm_keys">🔑 0</div>
+        <div id="wm_exitkey" style="color:#fc6;display:none;">🗝 ВЫХОД</div>
+      </div>
+      <div id="wm_prompt" style="position:absolute;left:50%;top:58%;transform:translateX(-50%);font-size:14px;color:#eee;opacity:0;transition:opacity .15s;"></div>
+      <div id="wm_toast" style="position:absolute;left:50%;bottom:110px;transform:translateX(-50%);font-size:14px;color:#ffd;opacity:0;transition:opacity .3s;text-align:center;"></div>
+      <div id="wm_dialog" style="position:absolute;left:50%;bottom:140px;transform:translateX(-50%);max-width:70%;text-align:center;font-size:15px;color:#ffb;opacity:0;transition:opacity .4s;"></div>
+      <div id="wm_cross" style="position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:rgba(255,255,255,.35);"></div>
+    `;
+    document.body.appendChild(d);
+    this.root = d;
+    for (const id of ['wm_healthbar','wm_stambr','wm_fearbar','wm_timer','wm_doors','wm_coins','wm_hearts','wm_keys','wm_exitkey','wm_prompt','wm_toast','wm_dialog','wm_cross']) this.el[id] = d.querySelector('#' + id);
+    // Apply fear vignette as CSS filter on canvas
+    this._toastT = 0; this._dialogT = 0;
   },
   update(dt) {
-    const h = PLAYER.health;
-    const beat = 1 + Math.max(0, Math.sin(h.beat * Math.PI * 2)) * (.04 + .1 * h.heartGain);
-    this.el.hwrap.style.transform = 'scale(' + ((.3 + .7 * clamp(h.hp / 100, 0, 1)) * beat).toFixed(3) + ')';
-    this.el.hnum.textContent = Math.max(0, Math.round(h.hp));
-    this.el.hud.classList.toggle('low', h.hp < 32);
-    this.el.dmg.style.opacity = String(clamp(this._dmg || 0, 0, .85));
-    this._dmg = Math.max(0, (this._dmg || 0) - dt * 1.6);
-    const t = PLAYER.aimTarget;
-    this.el.cross.classList.toggle('hot', !!t && !RT.gbhOpen);
-    this.el.cross.classList.toggle('blocked', !!t && !t.allowed);
-    this.el.lbl.textContent = t ? t.label : '';
-    this.el.act.classList.toggle('ready', !!t && t.allowed);
-    this.el.act.style.opacity = t && !RT.gbhOpen ? '1' : '.15';
-    this.el.dlg.style.display = RT.mode === 'dialogue' ? 'flex' : 'none';
-    this.el.charge.style.display = PLAYER.bursting ? 'block' : 'none';
-    this.el.chargebar.style.width = (PLAYER.flashCharge / C.FLASH_MAX * 100) + '%';
-    this.el.burst.classList.toggle('cool', PLAYER.flashCd > 0);
-    this.el.bcd.style.height = (PLAYER.flashCd / C.FLASH_CD * 100) + '%';
-    this.el.obj.textContent = this.objective();
-    this.renderGb(dt);
+    const P = RT.player, Q = RT.quest; if (!P || !Q) return;
+    if (this.el.wm_healthbar) this.el.wm_healthbar.style.width = clamp(P.health, 0, 100) + '%';
+    if (this.el.wm_stambr) this.el.wm_stambr.style.width = clamp(P.stamina, 0, 100) + '%';
+    if (this.el.wm_fearbar) this.el.wm_fearbar.style.width = clamp(P.fear, 0, 100) + '%';
+    if (this.el.wm_timer) this.el.wm_timer.textContent = fmtTime(Q.timeLeft);
+    if (this.el.wm_doors) this.el.wm_doors.textContent = 'Двери: ' + Q.doorsOpened + ' / 15';
+    if (this.el.wm_coins) this.el.wm_coins.textContent = '🪙 ' + P.coins;
+    if (this.el.wm_hearts) this.el.wm_hearts.textContent = '❤ ' + P.hearts.length;
+    if (this.el.wm_keys) this.el.wm_keys.textContent = '🔑 ' + P.keys.length;
+    if (this.el.wm_exitkey) this.el.wm_exitkey.style.display = P.hasExitKey ? 'block' : 'none';
+    // Prompt
+    const it = INPUT.currentInteract;
+    if (it) {
+      let txt = '';
+      if (it.type === 'door') {
+        const d = it.d;
+        if (d.role === 'key') txt = '[E] Открыть дверь (нужен ключ)';
+        else if (d.role === 'hard') txt = P.hasExitKey ? '[E] Открыть дверь' : '[E] Заперто';
+        else if (d.role === 'boss') txt = QUEST.bossAccess() ? '[E] Войти в мастерскую' : '[E] Заперто (нужно 15 дверей)';
+      } else if (it.type === 'container') txt = '[E] ' + it.c.label;
+      else if (it.type === 'pickup') txt = '[E] Подобрать';
+      else if (it.type === 'exit') txt = P.hasExitKey ? '[E] Открыть выход' : '[E] Выход';
+      else if (it.type === 'movable') txt = P.holding ? '[E] Бросить' : '[E] Взять';
+      else if (it.type === 'gramophone') txt = '[E] Завести граммофон';
+      else if (it.type === 'radio') txt = '[E] Включить радио';
+      if (this.el.wm_prompt) { this.el.wm_prompt.textContent = txt; this.el.wm_prompt.style.opacity = txt ? 1 : 0; }
+    } else {
+      if (this.el.wm_prompt) this.el.wm_prompt.style.opacity = 0;
+    }
+    // Toast decay
+    if (this._toastT > 0) {
+      this._toastT -= dt;
+      if (this._toastT <= 0 && this.el.wm_toast) this.el.wm_toast.style.opacity = 0;
+    }
+    if (this._dialogT > 0) {
+      this._dialogT -= dt;
+      if (this._dialogT <= 0 && this.el.wm_dialog) this.el.wm_dialog.style.opacity = 0;
+    }
+    // Fear vignette
+    if (RT.canvas) {
+      const fear = P.fear / 100;
+      RT.canvas.style.filter = fear > .3 ? `contrast(${1 + fear * .15}) brightness(${1 - fear * .1})` : '';
+    }
   },
-  roomName(n) {
-    if (!n) return;
-    const e = this.el.room; e.textContent = n; e.style.transition = 'none'; e.style.opacity = '0';
-    requestAnimationFrame(() => { e.style.transition = 'opacity .6s'; e.style.opacity = '1'; clearTimeout(this._rt); this._rt = RT.later(() => { e.style.opacity = '0'; }, 2200); });
+  toast(msg) {
+    if (!this.el.wm_toast) return;
+    this.el.wm_toast.textContent = msg;
+    this.el.wm_toast.style.opacity = 1;
+    this._toastT = 3.2;
   },
-  flashDamage() { this._dmg = .85; },
-  flashWhite(p) { this.white(.3 + p * .3, .1); RT.later(() => this.white(0, .5), 120); },
-  white(v, s) { this.el.white.style.transition = 'opacity ' + s + 's ease'; this.el.white.style.opacity = String(v); },
-  fade(v, s) { this.el.fade.style.transition = 'opacity ' + s + 's ease'; this.el.fade.style.opacity = String(v); },
-  showDialogue(who, txt) { this.el.dlgbox.style.display = 'block'; this.el.dwho.textContent = who; this.el.dtxt.textContent = txt; },
-  setDialogueText(t) { this.el.dtxt.textContent = t; },
-  hideDialogue() { this.el.dlgbox.style.display = 'none'; },
-  showDeath() {
-    const src = (window.GameAssets && window.GameAssets.good_night) || './Текстуры/Игра/Good night!.png';
-    this.el.lose.style.backgroundImage = "url('" + src + "')";
-    this.el.lose.style.display = 'block';
-    requestAnimationFrame(() => { this.el.lose.style.opacity = '1'; });
+  dialogue(d) {
+    if (!this.el.wm_dialog) return;
+    this.el.wm_dialog.innerHTML = `<b style="color:#f88;">${d.who}:</b> ${d.text}`;
+    this.el.wm_dialog.style.opacity = 1;
+    this._dialogT = 5.5;
+    AU.blip();
   },
-  showResults(won) {
-    const t = Math.floor(RT.time);
-    const rank = won ? (t < 600 && RT.stats.coins > 800 ? 'S' : t < 900 ? 'A' : t < 1400 ? 'B' : 'C') : '—';
-    this.el.res.style.display = 'flex';
-    this.el.res.innerHTML =
-      '<h2 style="color:' + (won ? '#5BE584' : '#c81f2e') + '">' + (won ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ') + '</h2>' +
-      '<div class="g1-rank">РАНГ ' + rank + '</div>' +
-      '<div class="rs">Время: <b>' + fmtTime(t) + '</b></div>' +
-      '<div class="rs">Двери: <b>' + RT.stats.doors + '/15</b></div>' +
-      '<div class="rs">Монеты: <b>' + RT.stats.coins + '</b> · Банк: <b>' + SAVE.bankGet() + '</b></div>' +
-      '<div class="rs">Броски/попадания: <b>' + RT.stats.throws + '/' + RT.stats.hits + '</b></div>' +
-      '<div class="rs">Воланд: <b>' + (RT.stats.boss ? 'побеждён' : 'жив') + '</b></div>' +
-      '<div class="g1-mbtns"><button class="g1-mb primary" id="g1-again">Ещё раз</button><button class="g1-mb ghost" id="g1-tomenu">В меню</button></div>';
-    $id('g1-again').onclick = () => { SAVE.clear(); location.reload(); };
-    $id('g1-tomenu').onclick = () => Game1.exitToMenu();
-  },
-  css() {
-    return ".g1-hud{position:absolute;inset:0;pointer-events:none;z-index:50;font-family:'WolandFont',system-ui,sans-serif;color:#f0e7d5;--ix:14px;--iy:12px;--btn:60px;--joy:128px;--gbw:min(36vmin,280px);--hbw:min(20vmin,120px);opacity:0;transition:opacity .8s;touch-action:none;-webkit-user-select:none;user-select:none}" +
-".g1-hud.playing{opacity:1}.g1-hud button{pointer-events:auto;font-family:inherit}" +
-".g1-look{position:absolute;inset:0;pointer-events:auto;touch-action:none;z-index:1;display:none}.g1-hud.is-mobile .g1-look{display:block}" +
-".g1-vig{position:absolute;inset:0;z-index:2;background:radial-gradient(ellipse at 50% 50%,transparent 44%,rgba(4,2,8,.66) 100%)}" +
-".g1-dmg{position:absolute;inset:0;z-index:2;opacity:0;background:radial-gradient(ellipse at 50% 50%,transparent 32%,rgba(200,31,46,.75) 100%)}" +
-".g1-hud.low .g1-vig{animation:g1p 1.1s ease-in-out infinite}@keyframes g1p{0%,100%{opacity:.7}50%{opacity:1}}" +
-".g1-room{position:absolute;z-index:8;top:calc(var(--iy) + env(safe-area-inset-top));left:var(--ix);font-size:clamp(14px,3vmin,22px);font-weight:900;opacity:0;text-shadow:0 2px 10px #000}" +
-".g1-obj{position:absolute;z-index:8;top:calc(var(--iy) + 40px + env(safe-area-inset-top));left:var(--ix);font-size:clamp(10px,1.8vmin,13px);color:#d9c9a8;text-shadow:0 2px 8px #000;opacity:.85}" +
-".g1-pausebtn{position:absolute;z-index:9;top:calc(var(--iy) + env(safe-area-inset-top));left:50%;transform:translateX(-50%)}" +
-".g1-icon{width:42px;height:42px;border-radius:11px;cursor:pointer;font-size:15px;font-weight:900;background:rgba(12,9,18,.6);border:1px solid rgba(217,164,65,.36);color:#f4d488}" +
-".g1-health{position:absolute;z-index:8;left:var(--ix);bottom:calc(var(--iy) + env(safe-area-inset-bottom));width:var(--hbw);aspect-ratio:1/1;filter:drop-shadow(0 6px 18px rgba(0,0,0,.75))}" +
-".g1-health__bg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}" +
-".g1-health__fgwrap{position:absolute;inset:0;transform-origin:50% 52%;transition:transform .12s linear}" +
-".g1-health__fg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}" +
-".g1-health__num{position:absolute;left:105%;bottom:18%;font-size:clamp(15px,3vmin,24px);font-weight:900;color:#e8c86a;text-shadow:0 2px 6px #000}" +
-".g1-joy{position:absolute;z-index:6;left:var(--ix);bottom:calc(var(--iy) + var(--hbw) + 22px);width:var(--joy);height:var(--joy);pointer-events:auto;touch-action:none;display:none}" +
-".g1-hud.is-mobile .g1-joy{display:block}" +
-".g1-joy__base{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 50% 45%,rgba(240,231,213,.1),rgba(10,7,16,.42) 70%);border:2px solid rgba(217,164,65,.34)}" +
-".g1-joy__knob{position:absolute;left:50%;top:50%;width:42%;height:42%;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle at 40% 35%,rgba(255,255,255,.5),rgba(217,164,65,.32) 60%,rgba(20,14,26,.7));border:1.5px solid rgba(240,231,213,.6)}" +
-".g1-peek{position:absolute;z-index:7;right:6px;bottom:0;width:var(--gbw);aspect-ratio:840/1200;transform:translateY(56%);transition:transform .3s cubic-bezier(.4,0,.6,1);pointer-events:auto;cursor:pointer;filter:drop-shadow(-6px -4px 16px rgba(0,0,0,.8))}" +
-".g1-peek.away{transform:translateY(56%) translateX(160%)}" +
-".g1-peek img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}" +
-".g1-peek canvas{position:absolute;left:29.3%;top:12.8%;width:41.2%;height:26.2%;image-rendering:pixelated;pointer-events:none}" +
-".g1-gbback{position:absolute;inset:0;z-index:40;background:rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .45s}" +
-".g1-gbback.on{opacity:1;pointer-events:auto}" +
-".g1-gbfull{position:absolute;z-index:41;left:50%;bottom:0;height:min(94vh,820px);aspect-ratio:840/1200;transform:translate(-50%,115%);transition:transform .6s cubic-bezier(.2,.8,.2,1);pointer-events:none;filter:drop-shadow(0 10px 40px rgba(0,0,0,.9))}" +
-".g1-gbfull.in{transform:translate(-50%,1.5vh);pointer-events:auto}" +
-".g1-gbfull.out{transition:transform .75s cubic-bezier(.5,0,.8,.4);transform:translate(-50%,115%);pointer-events:none}" +
-".g1-gb__img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}" +
-".g1-gb__screen{position:absolute;left:29.3%;top:12.8%;width:41.2%;height:26.2%;border-radius:3px;image-rendering:pixelated;pointer-events:none;box-shadow:0 0 16px rgba(155,188,15,.4)}" +
-".g1-gb__btn{position:absolute;cursor:pointer;pointer-events:auto;border-radius:8px}.g1-gb__btn:active{background:rgba(255,255,255,.2)}" +
-".g1-cross{position:absolute;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px}" +
-".g1-cross__dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:#f0e7d5;box-shadow:0 0 6px rgba(0,0,0,.9)}" +
-".g1-cross__ring{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px;border-radius:50%;border:2px solid rgba(240,231,213,.9);opacity:0;transform:scale(.5);transition:.22s cubic-bezier(.22,.9,.24,1)}" +
-".g1-cross.hot .g1-cross__ring{opacity:1;transform:scale(1);animation:g1r 1.4s ease-in-out infinite}" +
-".g1-cross.hot.blocked .g1-cross__ring{border-color:#ff3b3b;box-shadow:0 0 12px rgba(255,40,40,.7)}" +
-".g1-cross.hot:not(.blocked) .g1-cross__ring{border-color:#fff;box-shadow:0 0 12px rgba(255,255,255,.5)}" +
-"@keyframes g1r{0%,100%{transform:scale(1)}50%{transform:scale(1.15)}}" +
-".g1-cross__lbl{position:absolute;left:50%;top:calc(50% + 26px);transform:translateX(-50%);font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap;text-shadow:0 2px 8px #000;opacity:0;transition:.2s}" +
-".g1-cross.hot .g1-cross__lbl{opacity:1}.g1-cross.hot.blocked .g1-cross__lbl{color:#ff6b6b}" +
-".g1-btn{position:absolute;z-index:6;width:var(--btn);height:var(--btn);border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 42% 34%,rgba(255,255,255,.14),rgba(14,10,22,.5) 72%);border:2px solid rgba(240,231,213,.3);color:#f0e7d5;transition:transform .14s,border-color .2s,box-shadow .2s,opacity .3s;touch-action:none;overflow:hidden}" +
-".g1-btn span{font-size:calc(var(--btn)*.4);line-height:1}.g1-btn:active{transform:scale(.9)}" +
-".g1-btn.on{border-color:#d9a441;box-shadow:0 0 20px rgba(217,164,65,.6)}.g1-btn.cool{opacity:.45}" +
-".g1-btn--act{right:calc(var(--ix) + var(--gbw) + 14px);bottom:calc(var(--iy) + var(--btn)*2 + 26px);opacity:.15}" +
-".g1-btn--act.ready{opacity:1;border-color:#fff;box-shadow:0 0 20px rgba(255,255,255,.4)}" +
-".g1-btn--dlg{right:calc(var(--ix) + var(--gbw) + 14px);bottom:calc(var(--iy) + var(--btn)*3 + 40px);display:none;border-color:#d9a441}" +
-".g1-btn--flash{right:calc(var(--ix) + var(--gbw) + 14px);bottom:calc(var(--iy) + var(--btn) + 12px)}" +
-".g1-btn--crouch{right:calc(var(--ix) + var(--gbw) + var(--btn) + 26px);bottom:calc(var(--iy) + var(--btn) + 12px)}" +
-".g1-btn--run{right:calc(var(--ix) + var(--gbw) + var(--btn) + 26px);bottom:var(--iy)}" +
-".g1-btn--burst{right:calc(var(--ix) + var(--gbw) + 14px);bottom:var(--iy)}" +
-".g1-cd{position:absolute;left:0;bottom:0;width:100%;height:0;background:rgba(0,0,0,.6);pointer-events:none}" +
-".g1-charge{position:absolute;z-index:6;left:50%;top:58%;transform:translateX(-50%);width:180px;height:10px;border-radius:6px;background:rgba(0,0,0,.55);border:1px solid #d9a441;display:none}" +
-".g1-charge i{display:block;height:100%;width:0;background:linear-gradient(90deg,#f4d488,#fff);border-radius:6px}" +
-".g1-dlgbox{position:absolute;z-index:30;left:50%;bottom:16px;transform:translateX(-50%);width:min(92%,620px);background:rgba(10,7,16,.92);border:2px solid #d9a441;border-radius:12px;padding:14px 18px;display:none}" +
-".g1-dlgbox .who{color:#f4d488;font-weight:900;font-size:14px;margin-bottom:6px}.g1-dlgbox .txt{font-size:15px;line-height:1.45;min-height:44px}" +
-".g1-lose{position:absolute;inset:0;z-index:71;display:none;background:#000 center/contain no-repeat;opacity:0;transition:opacity .8s}" +
-".g1-fade{position:absolute;inset:0;z-index:72;background:#000;opacity:0;pointer-events:none}" +
-".g1-white{position:absolute;inset:0;z-index:73;background:#fff;opacity:0;pointer-events:none}" +
-".g1-modal{position:absolute;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:rgba(4,3,9,.25);pointer-events:auto}.g1-modal.on{display:flex}" +
-".g1-modal__card{width:min(94vw,440px);padding:24px;border-radius:20px;text-align:center;background:linear-gradient(160deg,rgba(34,22,48,.96),rgba(13,10,20,.98));border:1px solid rgba(217,164,65,.4)}" +
-".g1-modal__card h2{font-size:22px;font-weight:900;margin:0 0 8px}.g1-sub{font-size:12.5px;color:#a2937c;margin-bottom:16px}" +
-".g1-stats{display:flex;gap:8px;justify-content:center;margin-bottom:18px;flex-wrap:wrap}" +
-".g1-stats span{flex:1;min-width:88px;padding:9px 6px;border-radius:11px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:#a2937c}" +
-".g1-stats b{display:block;margin-top:4px;font-size:16px;color:#f0e7d5}" +
-".g1-mbtns{display:flex;gap:10px;margin-top:12px;justify-content:center}" +
-".g1-mb{height:46px;padding:0 26px;border-radius:12px;cursor:pointer;font-size:14px;font-weight:800;color:#f0e7d5;background:linear-gradient(160deg,rgba(255,255,255,.1),rgba(255,255,255,.03));border:1px solid rgba(240,231,213,.28)}" +
-".g1-mb.primary{background:linear-gradient(160deg,#ff4a52,#c81f2e 55%,#7a0f18)}.g1-mb.ghost{background:transparent;color:#a2937c}" +
-".g1-res{position:absolute;inset:0;z-index:85;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:rgba(5,4,7,.97);pointer-events:auto}" +
-".g1-res h2{font-size:38px;letter-spacing:3px;margin:0}.g1-rank{font-size:26px;color:#f4d488;font-weight:900}.g1-res .rs{font-size:16px;color:#ccc}" +
-"@media (max-height:430px){.g1-hud{--btn:52px;--joy:104px;--gbw:min(30vmin,220px)}}";
-  }
+  showGbh() { /* реализовано как сообщение */ }
 };
 
-// ================= GAME1 =================
-const CDN = ['https://cdn.babylonjs.com/babylon.js', 'https://cdn.jsdelivr.net/npm/babylonjs@7.54.3/babylon.js', 'https://unpkg.com/babylonjs@7.54.3/babylon.js'];
-function loadScript(u, ms) {
-  return new Promise((res, rej) => {
-    const s = document.createElement('script');
-    const to = setTimeout(() => { s.remove(); rej(new Error('timeout ' + u)); }, ms || 12000);
-    s.src = u; s.async = true;
-    s.onload = () => { clearTimeout(to); res(true); };
-    s.onerror = () => { clearTimeout(to); s.remove(); rej(new Error(u)); };
-    document.head.appendChild(s);
-  });
-}
-async function ensureBabylon() {
-  if (window.BABYLON) return window.BABYLON;
-  for (const u of CDN) {
-    try { await loadScript(u, 12000); if (window.BABYLON) return window.BABYLON; }
-    catch (e) { L('cdn', u, [], e, 'warn'); }
-  }
-  throw new Error('Не удалось загрузить 3D-движок');
-}
-
-const Game1 = {
-  async start(payload) {
-    try { await this._start(payload); }
-    catch (e) {
-      L('start-fatal', String(e && e.message || e), ['Game1.start()'], e, 'error');
-      guard(() => window.WError && window.WError.runtime && window.WError.runtime('game1 start failed', e), 'WError');
-      guard(() => HUD.loadError(String(e && e.message || e)), 'loadError');
-    }
-  },
-  async _start(payload) {
-    RT.container = $id('game-container');
-    if (!RT.container) throw new Error('Нет контейнера игры');
-    RT.isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches);
-    RT.diffId = DIFF[payload && payload.difficulty] ? payload.difficulty : 'normal';
-    RT.diff = DIFF[RT.diffId];
-    RT.stats = { doors: 0, coins: 0, keys: 0, k4f: false, exitKey: false, boss: false, throws: 0, hits: 0 };
-    RT.save = SAVE.load();
-    RT.seed = RT.save ? RT.save.seed : (Date.now() % 2147483647);
-    RT.scen = VERIFY.make(RT.seed);
-    RT.seed = RT.scen.seed;
-    RT.time = (RT.save && RT.save.time) || 0;
-    const st = (window.Settings && window.Settings.current) || {};
-    RT.quality = RT.isMobile ? 'medium' : (st.render3D === 'low' ? 'low' : st.render3D === 'medium' ? 'medium' : 'high');
-    MAT.size = st.textureQuality === 'low' ? 256 : st.textureQuality === 'ultra' ? 1024 : 512;
-
-    HUD.build(); RT.hud = HUD;
-    AU.init();
-    HUD.loadBegin();
-    HUD.loadStage('Движок...', .05);
-    B = await ensureBabylon();
-    HUD.loadStage('Звук...', .1);
-    await AU.loadCritical((d, t) => HUD.loadStage('Звук ' + d + '/' + t, .1 + .25 * d / t));
-
-    RT.canvas = document.createElement('canvas');
-    RT.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none;z-index:0';
-    RT.container.insertBefore(RT.canvas, RT.container.firstChild);
-    RT.eng = new B.Engine(RT.canvas, true, { adaptToDeviceRatio: true, antialias: true, stencil: true, preserveDrawingBuffer: false });
-    RT.eng.setHardwareScalingLevel(clamp(window.innerHeight / (st.renderHeight || 720), .6, 2));
-    RT.scene = new B.Scene(RT.eng);
-    RT.scene.clearColor = new B.Color4(.012, .01, .022, 1);
-    RT.scene.ambientColor = new B.Color3(.12, .12, .15);
-    RT.scene.fogMode = B.Scene.FOGMODE_EXP2;
-    RT.scene.fogDensity = st.drawDistance === 'close' ? .045 : st.drawDistance === 'near' ? .036 : .028;
-    RT.scene.fogColor = new B.Color3(.012, .01, .022);
-    RT.cam = new B.UniversalCamera('cam', new B.Vector3(MAP.spawn.x * S, EYE, MAP.spawn.z * S), RT.scene);
-    RT.cam.minZ = .08; RT.cam.maxZ = 150; RT.cam.fov = .9; RT.cam.inertia = 0;
-    RT.scene.activeCamera = RT.cam;
-
-    NAV.init(); RT.nav = NAV;
-    MAT.build();
-    HUD.loadStage('Особняк...', .38);
-    await WORLD.build((t, p) => HUD.loadStage(t, p));
-    RT.world = WORLD;
-    VOLAND.init(); RT.voland = VOLAND;
-    PLAYER.init(); RT.player = PLAYER;
-    RT.quest = QUEST;
-    if (RT.save) this.restore(RT.save);
-    QUEST.init(!!RT.save);
-    this.bindGlobal();
-
-    HUD.loadStage('Готово!', 1);
-    await HUD.loadFinish();
-    HUD.el.hud.classList.add('playing');
-
-    RT.mode = 'play';
-    if (RT.save) {
-      QUEST.phase = ['boss', 'exit'].indexOf(RT.save.phase) >= 0 ? RT.save.phase : (RT.stats.k4f ? 'k4f' : (RT.save.phase === 'explore' ? 'explore' : 'hunt'));
-      if (RT.save.voland && RT.save.voland.spawned && QUEST.phase !== 'k4f') {
-        VOLAND.spawned = true; VOLAND.mode = RT.save.voland.mode || 'roam';
-        VOLAND.x = RT.save.voland.x; VOLAND.z = RT.save.voland.z; VOLAND.hp = RT.save.voland.hp || 100;
-        VOLAND.mesh.setEnabled(true);
+// ================= INPUT =================
+const INPUT = {
+  keys: {}, touchSprint: false, touchCrouch: false, touchFwd: 0, touchSide: 0,
+  currentInteract: null,
+  init() {
+    const canvas = RT.canvas;
+    // Keyboard
+    const kd = e => {
+      const k = e.key.toLowerCase();
+      if (['w','a','s','d','shift','control','e','f','r',' ','tab','escape'].includes(k) || e.code === 'Space') e.preventDefault();
+      this.keys[k] = true;
+      if (k === 'f') {
+        const P = RT.player;
+        if (P && !P.dead) {
+          if (P.bursting) {
+            // Release charge
+            PLAYER.fireBurst();
+          } else {
+            P.flashOn = !P.flashOn;
+            AU.play(P.flashOn ? 'flashlight_on' : 'flashlight_off', { vol: .5 });
+            if (P.flashOn) { P.bursting = true; P.flashCharge = 0; AU.chargeStart(); }
+          }
+        }
       }
-      if (QUEST.phase === 'boss') AU.music('boss_search', .8, 1);
-      else if (QUEST.phase === 'hunt') AU.music('start_theme', .6, 1);
-      else if (QUEST.phase === 'explore') AU.music('start_theme', .85, 1.5);
-    } else {
-      QUEST.phase = 'explore'; QUEST.startT = C.START_TIMER;
-      AU.music('start_theme', .85, 1.5);
-    }
-    PLAYER.camera(0);
-    const r0 = NAV.roomAt(PLAYER.x, PLAYER.z);
-    if (r0) { HUD.roomName(r0.name); QUEST.ambience(r0); PLAYER._room = r0.id; }
-
-    RT.running = true; RT._last = performance.now(); RT._saveT = 0;
-    RT.eng.runRenderLoop(() => this.tick());
-    L('start', 'game1 v7 запущен seed=' + RT.seed + ' resume=' + !!RT.save, ['Game1.start()']);
-  },
-  bindGlobal() {
-    RT.on(window, 'resize', () => guard(() => RT.eng && RT.eng.resize(), 'resize'));
-    RT.on(document, 'visibilitychange', () => { if (document.hidden && !RT.paused && !RT.over && RT.mode === 'play' && !RT.gbhOpen) this.togglePause(); });
-    RT.on(window, 'pagehide', () => { if (!RT.over && RT.player) SAVE.flush(this.snapshot()); });
-  },
-  tick() {
-    if (!RT.running || !RT.scene) return;
-    const now = performance.now();
-    const raw = Math.min(.05, (now - RT._last) / 1000); RT._last = now;
-    RT.timeScale = lerp(RT.timeScale, RT.targetScale, Math.min(1, raw * 4));
-    const dt = raw * RT.timeScale;
-    RT.time += dt;
-    const can = !RT.paused && !RT.gbhOpen && !RT.over;
-    if (RT.mode === 'play' && can) PLAYER.update(dt);
-    else if (RT.mode === 'play') { PLAYER.health.update(dt); PLAYER.aimTarget = null; PLAYER._moving = false; }
-    if (RT.mode === 'play' || RT.mode === 'dialogue') VOLAND.update(dt);
-    QUEST.update(dt);
-    NAV.update(dt);
-    WORLD.updateLights(raw);
-    WORLD.updateFlash(raw);
-    for (const d of WORLD.doors.values()) {
-      d.angle = lerp(d.angle, d.target, Math.min(1, dt * 6));
-      let rt = 0;
-      if (d.rattle > 0) { d.rattle -= dt; rt = Math.sin(performance.now() * .06) * .04 * (d.rattle / .22); }
-      d.pivot.rotation.y = d.baseRot + d.angle * d.sign + rt;
-    }
-    const e = WORLD.exitDoor;
-    if (e && e.state === 'open') { e.angle = lerp(e.angle, 1.85, dt * 3); e.pivot.rotation.y = e.angle; }
-    PLAYER.camera(dt);
-    HUD.update(raw);
-    RT._saveT += raw;
-    if (RT._saveT > C.AUTOSAVE && !RT.over && RT.mode === 'play') { RT._saveT = 0; SAVE.write(this.snapshot()); }
-    RT.scene.render();
-  },
-  snapshot() {
-    const doors = {}; for (const [id, d] of WORLD.doors) doors[id] = d.state;
-    const cont = {}; for (const c of WORLD.containers) if (c.opened) cont[c.cid] = { spawned: c.spawned };
-    return {
-      v: 7, seed: RT.seed, diff: RT.diffId, time: RT.time, phase: QUEST.phase, startT: QUEST.startT,
-      stats: Object.assign({}, RT.stats), doors, cont,
-      pickups: WORLD.pickups.filter(p => !p.taken).map(p => ({ kind: p.kind, n: p.n, x: p.x, y: p.y, z: p.z })),
-      movables: WORLD.movables.map(m => ({ id: m.id, x: m.x, z: m.z, y: m.y, fallen: m.fallen, rot: m.mesh.rotation.z, restY: m.restY })),
-      player: { x: PLAYER.x, z: PLAYER.z, hp: PLAYER.health.hp, cap: PLAYER.health.cap },
-      voland: { spawned: VOLAND.spawned, mode: VOLAND.mode, x: VOLAND.x, z: VOLAND.z, hp: VOLAND.hp },
-      exit: { state: WORLD.exitDoor.state === 'unlocking' ? 'chained' : WORLD.exitDoor.state }
+      if (k === 'e' && RT.mode === 'play') this.doInteract();
+      if (k === 'r') { const P = RT.player; if (P) PLAYER.useHeart(); }
+      if (k === 'escape') GAME.togglePause();
+      if (k === 'tab') { e.preventDefault(); /* GBH — упрощённо */ AU.play('gameboy_message', { vol: .5 }); }
     };
-  },
-  restore(s) {
-    RT.stats = Object.assign({}, RT.stats, s.stats || {});
-    for (const id in (s.doors || {})) { const d = WORLD.doors.get(id); if (d) { d.state = s.doors[id]; d.target = d.state === 'open' ? 1.85 : 0; d.angle = d.target; } }
-    for (const c of WORLD.containers) {
-      const cs = s.cont && s.cont[c.cid];
-      if (!cs) continue;
-      c.opened = true; c.spawned = cs.spawned;
-      if (c.lid) {
-        if (c.lidType === 'swing') c.lid.rotation.y = -1.7;
-        else if (c.lidType === 'slide') c.lid.position.z = .5;
-        else if (c.lidType === 'lid') c.lid.rotation.x = -1.15;
-        else if (c.lidType === 'pop') { c.lid.position.y = 1.25; c.lid.rotation.z = .8; }
+    const ku = e => {
+      const k = e.key.toLowerCase();
+      this.keys[k] = false;
+      if (k === 'f') {
+        const P = RT.player;
+        if (P && P.bursting) PLAYER.fireBurst();
       }
-      if (c.lidType === 'break') { c._broke = true; c.mesh.setEnabled(false); }
-    }
-    for (const p of (s.pickups || [])) WORLD.spawnPickup(p.kind, p.n, p.x, p.y, p.z, false);
-    for (const ms of (s.movables || [])) {
-      const m = WORLD.movables.find(v => v.id === ms.id);
-      if (!m) continue;
-      m.x = ms.x; m.z = ms.z; m.y = ms.y; m.restY = ms.restY || 0; m.fallen = ms.fallen;
-      m.mesh.position.set(m.x, m.y, m.z); m.mesh.rotation.z = ms.rot || 0;
-    }
-    PLAYER.x = s.player.x; PLAYER.z = s.player.z;
-    PLAYER.health.hp = s.player.hp; PLAYER.health.cap = s.player.cap;
-    if (s.exit && (s.exit.state === 'ready' || s.exit.state === 'open')) {
-      WORLD.exitDoor.state = s.exit.state;
-      WORLD.exitDoor.chains.forEach(c => c.setEnabled(false));
-      WORLD.exitDoor.lock.setEnabled(false);
-      if (s.exit.state === 'open') { WORLD.exitDoor.light.intensity = 3.5; WORLD.exitDoor.glowPlane.visibility = .75; }
-    }
-    if (['boss', 'exit'].indexOf(s.phase) >= 0) {
-      for (const d of WORLD.doors.values()) if (d.role !== 'boss' && d.state !== 'sealed') { d.state = 'sealed'; d.target = 0; }
-      WORLD.spawnThrowables();
-    }
-    L('restore', 'сейв восстановлен phase=' + s.phase, ['restore()']);
+    };
+    document.addEventListener('keydown', kd);
+    document.addEventListener('keyup', ku);
+    // Mouse look
+    document.addEventListener('mousemove', e => {
+      if (document.pointerLockElement !== canvas) return;
+      const P = RT.player; if (!P || RT.paused) return;
+      P.yaw += e.movementX * 0.002;
+      P.pitch = clamp(P.pitch - e.movementY * 0.002, -1.4, 1.4);
+      P._lookVX = clamp(e.movementX * 0.35, -12, 12);
+      P._lookVY = clamp(e.movementY * 0.35, -12, 12);
+    });
+    // Pointer lock
+    canvas.addEventListener('click', () => {
+      if (RT.mode === 'play' && !RT.paused && document.pointerLockElement !== canvas) {
+        canvas.requestPointerLock();
+      }
+    });
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement !== canvas && RT.mode === 'play' && !RT.paused) {
+        GAME.togglePause();
+      }
+    });
+    // Mobile
+    RT.isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || 'ontouchstart' in window;
+    if (RT.isMobile) this.initMobile();
   },
-  togglePause() {
-    if (RT.over || RT.gbhOpen || RT.mode !== 'play') return;
-    RT.paused = !RT.paused;
-    const m = HUD.el.modal;
-    if (!RT.paused) {
-      m.classList.remove('on'); RT.setSlow(false); AU.setPaused(false); AU.echoResume(); RT._last = performance.now();
+  initMobile() {
+    // Simple touch look + buttons
+    const c = RT.canvas;
+    let lookId = null, lookX = 0, lookY = 0;
+    c.addEventListener('touchstart', e => {
+      if (RT.mode !== 'play') return;
+      for (const t of e.changedTouches) {
+        if (t.clientX < window.innerWidth / 2) {
+          // movement joystick — простое управление
+          lookId = t.identifier; lookX = t.clientX; lookY = t.clientY;
+        } else {
+          // look — правый палец
+          this._touchLookId = t.identifier;
+          this._touchLX = t.clientX; this._touchLY = t.clientY;
+        }
+      }
+      e.preventDefault();
+    }, { passive: false });
+    c.addEventListener('touchmove', e => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === this._touchLookId) {
+          const P = RT.player; if (!P) continue;
+          const dx = t.clientX - this._touchLX, dy = t.clientY - this._touchLY;
+          this._touchLX = t.clientX; this._touchLY = t.clientY;
+          P.yaw += dx * 0.004;
+          P.pitch = clamp(P.pitch - dy * 0.004, -1.4, 1.4);
+        }
+      }
+      e.preventDefault();
+    }, { passive: false });
+    c.addEventListener('touchend', e => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === this._touchLookId) this._touchLookId = null;
+      }
+      e.preventDefault();
+    }, { passive: false });
+    // Buttons
+    const addBtn = (label, cb, x, y) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.style.cssText = `position:fixed;width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:18px;z-index:60;left:${x}px;bottom:${y}px;`;
+      b.addEventListener('touchstart', e => { e.preventDefault(); cb(true); }, { passive: false });
+      b.addEventListener('touchend', e => { e.preventDefault(); cb(false); }, { passive: false });
+      document.body.appendChild(b);
+      return b;
+    };
+    addBtn('E', () => this.doInteract(), window.innerWidth - 84, 100);
+    addBtn('⚡', () => { const P = RT.player; if (P) { if (P.bursting) PLAYER.fireBurst(); else { P.flashOn = !P.flashOn; P.bursting = P.flashOn; P.flashCharge = 0; if (P.flashOn) AU.chargeStart(); } } }, window.innerWidth - 84, 180);
+  },
+  findInteract() {
+    const P = RT.player; if (!P) return null;
+    const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
+    let best = null, bestScore = 0.65;
+    const consider = (type, x, z, obj, scoreMul) => {
+      const dx = x - P.x, dz = z - P.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > C.INTERACT) return;
+      const dot = (dx * fx + dz * fz) / (dist || 1);
+      if (dot < 0.45) return;
+      const score = dot / (dist + 0.8) * (scoreMul || 1);
+      if (score > bestScore) { bestScore = score; best = { type, obj, dist, x, z }; }
+    };
+    // Doors
+    for (const d of WORLD.doors.values()) {
+      if (d.state === 'open') continue;
+      consider('door', d.cx, d.cz, d);
+    }
+    // Exit
+    const e = WORLD.exitDoor;
+    if (e && e.state !== 'open') consider('exit', e.x, e.z, e);
+    // Containers
+    for (const c of WORLD.containers) {
+      if (c.opened) continue;
+      consider('container', c.x, c.z, c);
+    }
+    // Pickups
+    for (const p of WORLD.pickups) {
+      if (p.taken) continue;
+      if (p.kind === 'coin') continue;
+      consider('pickup', p.x, p.z, p);
+    }
+    // Movables (throwables)
+    for (const m of WORLD.movables) {
+      if (!m.throwable || m.held || m.flying || m.destroyed) continue;
+      consider('movable', m.x, m.z, m);
+    }
+    // Special (painting, gramophone, radio)
+    if (WORLD.painting) consider('painting', WORLD.painting.x, WORLD.painting.z, WORLD.painting);
+    return best;
+  },
+  doInteract() {
+    const P = RT.player; if (!P || P.dead) return;
+    const it = this.findInteract();
+    if (!it) {
+      // Drop held
+      if (P.holding) {
+        const m = P.holding;
+        m.held = false; P.holding = null;
+        m.flying = true;
+        m.vx = Math.sin(P.yaw) * RT.diff.throw;
+        m.vz = Math.cos(P.yaw) * RT.diff.throw;
+        m.vy = 2;
+        m.y = 1.35;
+        AU.play('throw', { vol: .7 });
+        AU.play('item_fly', { vol: .5 });
+        RT.noise(P.x, P.z, C.HEAR.throw);
+      }
       return;
     }
-    guard(() => document.exitPointerLock(), 'unlock');
-    RT.setSlow(true); AU.echoPause(); AU.setPaused(true);
-    HUD.el.mcard.innerHTML =
-      '<h2>Пауза</h2><p class="g1-sub">Особняк замедлен. Эхо ещё звучит...</p>' +
-      '<div class="g1-stats"><span>Время<b>' + fmtTime(RT.time) + '</b></span><span>Двери<b>' + RT.stats.doors + '/15</b></span><span>HP<b>' + Math.round(PLAYER.health.hp) + '</b></span></div>' +
-      '<div class="g1-mbtns"><button class="g1-mb primary" id="g1-resume">Продолжить</button><button class="g1-mb ghost" id="g1-exit">В меню</button></div>';
-    m.classList.add('on');
-    $id('g1-resume').onclick = () => this.togglePause();
-    $id('g1-exit').onclick = () => this.exitToMenu();
-    SAVE.flush(this.snapshot());
-  },
-  async exitToMenu() {
-    SAVE.flush(this.snapshot());
-    const mp = import('./menu.js').catch(() => null);
-    await this.leave();
-    const mod = await mp;
-    if (mod && mod.Menu) await mod.Menu.start('title');
-  },
-  async leave() {
-    SAVE.flush(this.snapshot());
-    RT.running = false; RT.over = true;
-    AU.stopAll();
-    guard(() => document.exitPointerLock(), 'unlock');
-    for (const id of RT.timers) clearTimeout(id);
-    RT.timers = [];
-    for (const l of RT.listeners) guard(() => l[0].removeEventListener(l[1], l[2], l[3]), 'off');
-    RT.listeners = [];
-    guard(() => { if (HUD.tunnel) HUD.tunnel.stop(); }, 'tunnel');
-    guard(() => { if (HUD.tunnelCv) HUD.tunnelCv.remove(); }, 'tunnelCv');
-    guard(() => { WORLD.dust && WORLD.dust.dispose(); WORLD.pipeline && WORLD.pipeline.dispose(); WORLD.glow && WORLD.glow.dispose(); WORLD.shadow && WORLD.shadow.dispose(); RT.scene && RT.scene.dispose(); RT.eng && RT.eng.stopRenderLoop(); RT.eng && RT.eng.dispose(); }, 'dispose');
-    RT.eng = null; RT.scene = null; RT.cam = null;
-    MAT.cache = {}; MAT.W = null;
-    WORLD.doors.clear();
-    WORLD.pickups = []; WORLD.movables = []; WORLD.containers = []; WORLD.rooms = [];
-    WORLD.projectiles = []; WORLD.shards = []; WORLD.scorches = []; WORLD.coinStreams = [];
-    WORLD.windows = []; WORLD.candles = [];
-    WORLD.exitDoor = null; WORLD.painting = null; WORLD.flash = null; WORLD.flashModel = null;
-    WORLD.cone = null; WORLD.dust = null; WORLD.pipeline = null; WORLD.glow = null; WORLD.shadow = null;
-    NAV.segs = []; NAV.solids = [];
-    AU.handles.clear(); AU.loops.clear(); AU.frozen = []; AU.mus = null; AU.musId = null; AU._fail.clear(); AU._loading.clear();
-    HUD.gb = { mode: 'boot', menuIdx: 0, t: 0, msg: '', msgT: 0 };
-    HUD.tunnel = null; HUD.tunnelCv = null;
-    RT.paused = false; RT.gbhOpen = false; RT.timeScale = 1; RT.targetScale = 1; RT.shake = 0;
-    if (RT.container) { RT.container.innerHTML = ''; RT.container.style.filter = ''; }
-    L('leave', 'game1 выгружен, сейв сохранён', ['Game1.leave()']);
+    if (it.type === 'door') QUEST.openDoor(it.obj);
+    else if (it.type === 'exit') QUEST.interactExit(it.obj);
+    else if (it.type === 'container') WORLD.openContainer(it.obj);
+    else if (it.type === 'pickup') WORLD.takePickup(it.obj);
+    else if (it.type === 'movable') {
+      if (P.holding) {
+        // Drop
+        const m = P.holding;
+        m.held = false; P.holding = null;
+        m.flying = true;
+        m.vx = Math.sin(P.yaw) * RT.diff.throw;
+        m.vz = Math.cos(P.yaw) * RT.diff.throw;
+        m.vy = 2;
+        m.y = 1.35;
+        AU.play('throw', { vol: .7 });
+        RT.noise(P.x, P.z, C.HEAR.throw);
+      } else {
+        // Pick up
+        const m = it.obj;
+        m.held = true; P.holding = m;
+        AU.play('item_fly', { vol: .5 });
+      }
+    } else if (it.type === 'gramophone') {
+      AU.play('gramophone', { pos: { x: it.x, z: it.z }, vol: .7 });
+    } else if (it.type === 'radio') {
+      AU.play('radio_' + rndI(1, 3), { pos: { x: it.x, z: it.z }, vol: .7 });
+    }
+    if (RT.isMobile) HAP.action();
   }
 };
-window.Game1 = Game1;
-export { Game1 };
-export default Game1;
+
+// WORLD.openContainer — добавляем метод
+WORLD.openContainer = function(c) {
+  if (c.opened) return;
+  c.opened = true;
+  c.anim = true; c.animT = 0;
+  const soundKind = c.kind === 'chest' ? 'door_open_1' : c.kind === 'wardrobe' ? 'door_open_1' : c.kind === 'drawer' ? 'door_close_1' : c.kind === 'vase' ? 'break_1' : 'fall';
+  AU.play(soundKind, { pos: { x: c.x, z: c.z }, vol: .7 });
+  RT.noise(c.x, c.z, C.HEAR.loot);
+  if (RT.isMobile) HAP.tap();
+  const roll = c.roll;
+  const scx = c.x, scz = c.z, sy = c.y + 0.9;
+  if (roll.kind === 'coin') {
+    for (let i = 0; i < Math.min(5, Math.ceil(roll.n / 20)); i++) {
+      WORLD.spawnPickup('coin', Math.max(1, Math.floor(roll.n / 5)), scx, sy, scz, true);
+    }
+    AU.play('money', { pos: { x: scx, z: scz }, vol: .5 });
+  } else if (roll.kind === 'heart') {
+    WORLD.spawnPickup('heart', roll.n, scx, sy, scz, true);
+    AU.play('heart_appear', { pos: { x: scx, z: scz }, vol: .6 });
+  } else if (roll.kind === 'key') {
+    WORLD.spawnPickup('key', 1, scx, sy, scz, true);
+    AU.play('key_appear', { pos: { x: scx, z: scz }, vol: .6 });
+  } else if (roll.kind === 'exitkey') {
+    WORLD.spawnPickup('exitkey', 1, scx, sy, scz, true);
+    AU.play('key_appear', { pos: { x: scx, z: scz }, vol: .8 });
+  } else {
+    HUD.toast('Пусто...');
+  }
+};
+
+// ================= GAME =================
+const GAME = {
+  start(diffId, scen) {
+    RT.diffId = diffId || 'normal';
+    RT.diff = DIFF[RT.diffId] || DIFF.normal;
+    RT.seed = scen.seed;
+    RT.scen = scen;
+    RT.mode = 'play';
+    RT.paused = false;
+    RT.over = false;
+    RT.running = true;
+    RT.time = 0;
+    RT.timeScale = 1; RT.targetScale = 1;
+    RT.stats = { time: 0, coins: 0, hearts: 0, scared: 0, doors: 0 };
+    NAV.init();
+    // Собираем стены/мебель (NAV.segs/solids уже заполнены при build)
+    PLAYER.init();
+    VOLAND.init();
+    QUEST.init();
+    HUD.init();
+    INPUT.init();
+    AU.music('start_theme', .7, 1.2);
+    RT.later(() => { if (RT.mode === 'play') AU.music('danger', .22, 1.5); }, 4000);
+    HUD.toast('Найди 15 ключей и открой все двери');
+    GAME.loop();
+  },
+  die() {
+    if (RT.over) return;
+    RT.over = true;
+    RT.mode = 'dead';
+    RT.player.dead = true;
+    AU.stopMusic(.4);
+    AU.play('lose_theme', { vol: .8 });
+    AU.play('scare_' + rndI(2, 11), { vol: .9 });
+    if (RT.isMobile) HAP.death();
+    RT.setSlow(true);
+    RT.later(() => GAME.showResult(false), 2600);
+  },
+  win() {
+    if (RT.over) return;
+    RT.over = true;
+    RT.mode = 'win';
+    AU.stopMusic(.5);
+    AU.play('win_theme', { vol: .8 });
+    if (RT.isMobile) HAP.win();
+    RT.later(() => GAME.showResult(true), 2000);
+  },
+  showResult(win) {
+    RT.running = false;
+    RT.stats.time = C.START_TIMER - (RT.quest ? RT.quest.timeLeft : 0);
+    RT.stats.coins = RT.player ? RT.player.coins : 0;
+    RT.stats.doors = RT.quest ? RT.quest.doorsOpened : 0;
+    if (win) {
+      AU.play('win_results', { vol: .7 });
+      SAVE.clear();
+      SAVE.bankAdd(RT.stats.coins);
+    } else {
+      AU.play('lose_results', { vol: .7 });
+    }
+    // Показываем оверлей
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:#000d;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:200;color:#ddd;font-family:monospace;text-align:center;padding:20px;';
+    ov.innerHTML = `
+      <h1 style="font-size:34px;color:${win ? '#c9c' : '#c33'};margin-bottom:20px;">${win ? 'ПОБЕДА' : 'ТЫ УМЕР'}</h1>
+      <div style="font-size:16px;line-height:2;">
+        Время: ${fmtTime(RT.stats.time)}<br>
+        Монеты: ${RT.stats.coins}<br>
+        Двери: ${RT.stats.doors} / 15
+      </div>
+      <div style="margin-top:30px;display:flex;gap:14px;">
+        <button id="wm_restart" style="padding:12px 28px;font-size:15px;background:#222;color:#eee;border:1px solid #555;cursor:pointer;font-family:monospace;">ЗАНОВО</button>
+        <button id="wm_menu" style="padding:12px 28px;font-size:15px;background:#222;color:#eee;border:1px solid #555;cursor:pointer;font-family:monospace;">В МЕНЮ</button>
+      </div>
+    `;
+    document.body.appendChild(ov);
+    ov.querySelector('#wm_restart').onclick = () => { ov.remove(); GAME.restart(); };
+    ov.querySelector('#wm_menu').onclick = () => { ov.remove(); location.reload(); };
+  },
+  restart() {
+    // Перезагрузка страницы — простой и надёжный путь
+    location.reload();
+  },
+  togglePause() {
+    if (RT.mode !== 'play') return;
+    RT.paused = !RT.paused;
+    if (RT.paused) {
+      document.exitPointerLock?.();
+      AU.setPaused(true);
+      this.showPauseOverlay();
+    } else {
+      AU.setPaused(false);
+      this.hidePauseOverlay();
+    }
+  },
+  showPauseOverlay() {
+    if (this._pauseEl) return;
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:#000a;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:150;color:#ddd;font-family:monospace;';
+    ov.innerHTML = `
+      <h2 style="margin-bottom:24px;color:#aa8;">ПАУЗА</h2>
+      <button id="wm_resume" style="padding:10px 30px;font-size:16px;background:#222;color:#eee;border:1px solid #555;cursor:pointer;font-family:monospace;margin-bottom:10px;">ПРОДОЛЖИТЬ</button>
+      <button id="wm_restart2" style="padding:10px 30px;font-size:16px;background:#222;color:#eee;border:1px solid #555;cursor:pointer;font-family:monospace;margin-bottom:10px;">ЗАНОВО</button>
+      <button id="wm_menu2" style="padding:10px 30px;font-size:16px;background:#222;color:#eee;border:1px solid #555;cursor:pointer;font-family:monospace;">В МЕНЮ</button>
+    `;
+    document.body.appendChild(ov);
+    this._pauseEl = ov;
+    ov.querySelector('#wm_resume').onclick = () => GAME.togglePause();
+    ov.querySelector('#wm_restart2').onclick = () => location.reload();
+    ov.querySelector('#wm_menu2').onclick = () => location.reload();
+  },
+  hidePauseOverlay() {
+    if (this._pauseEl) { this._pauseEl.remove(); this._pauseEl = null; }
+  },
+  save() {
+    if (!RT.player || !RT.quest) return;
+    const P = RT.player;
+    SAVE.write({
+      v: 7, seed: RT.seed, diff: RT.diffId,
+      px: P.x, pz: P.z, yaw: P.yaw,
+      hp: P.health, st: P.stamina, coins: P.coins, fear: P.fear,
+      hearts: P.hearts, keys: P.keys, hasExitKey: P.hasExitKey, flashOn: P.flashOn,
+      doorsOpened: RT.quest.doorsOpened,
+      timeLeft: RT.quest.timeLeft,
+      doors: [...WORLD.doors.values()].filter(d => d.state === 'open').map(d => d.id),
+      bossDefeated: RT.quest.bossDefeated,
+      exitKeySpawned: RT.quest.exitKeySpawned,
+      opened: WORLD.containers.filter(c => c.opened).map(c => c.cid),
+      taken: WORLD.pickups.filter(p => p.taken).map(p => p.id),
+    });
+  },
+  loop() {
+    let last = performance.now();
+    const tick = () => {
+      if (!RT.running) return;
+      const now = performance.now();
+      const dt = Math.min((now - last) / 1000, 0.1);
+      last = now;
+      RT.time += dt;
+      if (!RT.paused && RT.mode === 'play') {
+        RT.timeScale = lerp(RT.timeScale, RT.targetScale, dt * 6);
+        const sdt = dt * RT.timeScale;
+        guard(() => PLAYER.update(sdt), 'player');
+        guard(() => VOLAND.update(sdt), 'voland');
+        guard(() => WORLD.updateFlash(sdt), 'flash');
+        guard(() => WORLD.updateLights(sdt), 'lights');
+        guard(() => WORLD.updateMovables(sdt), 'movables');
+        guard(() => WORLD.updatePickups(sdt), 'pickups');
+        guard(() => WORLD.updateProjectiles(sdt), 'projectiles');
+        guard(() => WORLD.updateShards(sdt), 'shards');
+        guard(() => WORLD.updateContainerAnim(sdt), 'contAnim');
+        guard(() => {
+          // Двери — анимация
+          for (const d of WORLD.doors.values()) {
+            d.angle = lerp(d.angle, d.target, sdt * 4);
+            d.pivot.rotation.y = d.baseRot + d.angle * d.sign;
+            if (d.rattle > 0) { d.rattle -= sdt; d.pivot.rotation.z = Math.sin(RT.time * 40) * .04 * d.rattle; }
+            else d.pivot.rotation.z = 0;
+          }
+          // Выход
+          const e = WORLD.exitDoor;
+          if (e && e.target !== undefined) {
+            e.angle = lerp(e.angle, e.target, sdt * 3);
+            e.pivot.rotation.y = e.angle;
+          }
+        }, 'doors');
+        guard(() => QUEST.update(sdt), 'quest');
+        guard(() => { INPUT.currentInteract = INPUT.findInteract(); }, 'interact');
+        guard(() => HUD.update(sdt), 'hud');
+      }
+      guard(() => RT.scene.render(), 'render');
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+};
+
+// ================= BOOT =================
+const BOOT = {
+  async run() {
+    // Найти canvas
+    let canvas = $id('game') || $id('gameCanvas') || $id('renderCanvas') || document.querySelector('canvas');
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.id = 'gameCanvas';
+      canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;background:#000;';
+      document.body.appendChild(canvas);
+    }
+    RT.canvas = canvas;
+    canvas.style.display = 'block';
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    RT.container = canvas.parentElement || document.body;
+
+    // Babylon
+    B = window.BABYLON;
+    if (!B) { console.error('BABYLON не загружен'); return; }
+
+    // Loading screen
+    const loadEl = document.createElement('div');
+    loadEl.id = 'wm_loading';
+    loadEl.style.cssText = 'position:fixed;inset:0;background:#0a0a0c;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:300;color:#ddd;font-family:monospace;';
+    loadEl.innerHTML = `
+      <h1 style="font-size:28px;letter-spacing:6px;color:#a88;margin-bottom:30px;">WOLAND'S MANSION</h1>
+      <div id="wm_loadbar_wrap" style="width:320px;height:6px;background:#222;border:1px solid #444;margin-bottom:14px;"><div id="wm_loadbar" style="height:100%;width:0%;background:#a55;transition:width .2s;"></div></div>
+      <div id="wm_loadtxt" style="font-size:13px;color:#888;">Загрузка...</div>
+    `;
+    document.body.appendChild(loadEl);
+    const setLoad = (txt, pct) => {
+      const t = loadEl.querySelector('#wm_loadtxt'), b = loadEl.querySelector('#wm_loadbar');
+      if (t) t.textContent = txt;
+      if (b) b.style.width = Math.round(clamp(pct, 0, 1) * 100) + '%';
+    };
+
+    // Engine
+    RT.eng = new B.Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true, antialias: true });
+    RT.scene = new B.Scene(RT.eng);
+    RT.scene.clearColor = new B.Color4(0, 0, 0, 1);
+    RT.scene.ambientColor = new B.Color3(.05, .05, .06);
+
+    // Camera
+    RT.cam = new B.UniversalCamera('cam', new B.Vector3(0, EYE, 0), RT.scene);
+    RT.cam.inputs.clear();
+    RT.cam.minZ = 0.08;
+    RT.cam.maxZ = 140;
+    RT.cam.fov = 0.92;
+    RT.scene.activeCamera = RT.cam;
+
+    // Quality
+    RT.quality = window.Settings?.current?.quality || 'high';
+    if (RT.isMobile) RT.quality = 'medium';
+
+    // Audio
+    AU.init();
+    setLoad('Звуки...', .08);
+    await AU.loadCritical((d, t) => setLoad('Звуки ' + d + '/' + t, .08 + .3 * (d / t)));
+
+    // Scenario
+    setLoad('Генерация особняка...', .4);
+    const seedStart = Date.now();
+    const scen = VERIFY.make(seedStart);
+    RT.seed = scen.seed;
+    RT.scen = scen;
+
+    // Materials
+    setLoad('Материалы...', .45);
+    await nextFrame();
+    MAT.build();
+
+    // World
+    setLoad('Постройка...', .5);
+    NAV.init();
+    await WORLD.build((txt, pct) => setLoad(txt, pct));
+
+    // Hide loader
+    loadEl.style.opacity = '0';
+    loadEl.style.transition = 'opacity .6s';
+    setTimeout(() => loadEl.remove(), 700);
+
+    // Start game
+    GAME.start('normal', scen);
+
+    // Resize
+    window.addEventListener('resize', () => { RT.eng.resize(); });
+  }
+};
+
+// Авто-старт
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => BOOT.run());
+} else {
+  BOOT.run();
+}
+
+// Экспорт для отладки
+window.WM = { RT, WORLD, NAV, PLAYER, VOLAND, QUEST, HUD, INPUT, GAME, AU, MAP, ADJ, MAT, SAVE };

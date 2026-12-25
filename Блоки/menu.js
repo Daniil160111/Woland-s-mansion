@@ -1,10 +1,9 @@
-// Блоки/menu.js · v23 «Smooth Chalk»
+// Блоки/menu.js · v24 «Compact Chalk + AutoFit»
 // ============================================================================
-// Меню: ГЛАВНОЕ / ИГРАТЬ (сложности горизонтально, ??? — особая) / НАСТРОЙКИ.
-// Шрифт: атлас Текстуры/Меню/Шрифт.jpg (авто-разбирение; латиница → похожие).
-// Фон: слайдшоу Фон1..20 (рандом без повторов ≥10 c, 1.5–2.5 c, разная скорость),
-// плёночное зерно + фликер + скан + виньетка. Музыка: цикл, затухание 2 c.
-// Анимации: плавные transition (без keyframes-дёрганий).
+// Меню: ГЛАВНОЕ / ИГРАТЬ / НАСТРОЙКИ. Шрифт: атлас Шрифт.jpg (авто-разбирение).
+// Футер + версия: системный шрифт телефона. Фон: слайдшоу Фон1..20 (рандом,
+// 1.5–2.5 c, без повторов ≥10 c), зерно/фликер/скан/виньетка.
+// Музыка: одна, цикл, затухание 2 c. Авто-подгон масштаба: ничего не налезает.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -27,7 +26,6 @@ const DIFFS = [
 ];
 const SHADOWS_RU = { off: 'ВЫКЛ', simple: 'МИНИМУМ', low: 'НИЗКИЕ', medium: 'СРЕДНИЕ', high: 'ВЫСОКИЕ', ultra: 'УЛЬТРА' };
 const DIST_RU = { close: 'БЛИЗКО', near: 'СРЕДНЕ', far: 'ДАЛЕКО', no_simplification: 'МАКСИМУМ' };
-/* ★ настройки: без разрешения/герцовки/типа звука; + мин. яркость 5–25 ★ */
 const SET_ROWS = [
   { key: 'masterVolume',  label: 'Громкость музыки',   type: 'range', min: 0, max: 150, step: 5, fmt: v => v + '%' },
   { key: 'effectsVolume', label: 'Громкость эффектов', type: 'range', min: 0, max: 150, step: 5, fmt: v => v + '%' },
@@ -40,16 +38,16 @@ const SET_ROWS = [
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-/* адаптивные размеры мела: ×2 к прежним, но гарантированно без налезаний */
 const ih = () => window.innerHeight || 720;
+/* ★ размеры: главные кнопки −15%, остальные крупнее прежнего ★ */
 const SZ = {
-  main:  () => clamp(Math.round(ih() * 0.115), 30, 46),
+  main:  () => clamp(Math.round(ih() * 0.098), 26, 39),
   accent:() => clamp(Math.round(ih() * 0.115), 30, 46),
   back:  () => ih() < 520 ? 18 : 21,
-  diff:  () => ih() < 520 ? 15 : 19,
-  title: () => ih() < 520 ? 16 : 20,
-  lab:   () => ih() < 520 ? 13 : 15,
-  val:   () => ih() < 520 ? 14 : 16
+  diff:  () => ih() < 520 ? 17 : 22,
+  title: () => ih() < 520 ? 18 : 24,
+  lab:   () => ih() < 520 ? 15 : 18,
+  val:   () => ih() < 520 ? 16 : 19
 };
 const L = (a, m, c, e, lv) => {
   try {
@@ -64,11 +62,9 @@ const L = (a, m, c, e, lv) => {
 const CHALK = {
   ready: false, img: null, map: new Map(), cache: new Map(), medH: 40, brightBg: false,
   ROWS: ['АБВГДЕЁЖЗИЙК', 'ЛМНОПРСТУФХЦ', 'ЧШЩЪЫЬЭЮЯ', '0123456789', '.!?:;-_()"\u2019/+=*%№'],
-  LAT: { A:'А', B:'В', C:'С', D:'Д', E:'Е', F:'Ф', G:'Г', H:'Н', I:'И', J:'Х', K:'К', L:'Л', M:'М', N:'Н', O:'О', P:'Р', Q:'Ф', R:'Р', S:'С', T:'Т', U:'У', V:'В', W:'Ш', X:'Х', Y:'У', Z:'З' },
   norm(s) {
     return String(s).toUpperCase()
-      .replace(/,/g, '.').replace(/[–—]/g, '-').replace(/[«»]/g, '"').replace(/\u2018/g, '\u2019')
-      .replace(/[A-Z]/g, ch => this.LAT[ch] || '');
+      .replace(/,/g, '.').replace(/[–—]/g, '-').replace(/[«»]/g, '"').replace(/\u2018/g, '\u2019');
   },
   async init() {
     if (this.ready) return true;
@@ -193,11 +189,11 @@ function setChalk(el, str, opt) {
   if (cv) el.appendChild(cv); else { el.textContent = str; el.classList.add('wm-fallback'); }
   return el;
 }
-function chalkArrow(dir, size = 15, color = '#bdbdbd') {
+function chalkArrow(dir, size = 15, color = '#cfcfcf') {
   const c = document.createElement('canvas');
   c.width = Math.ceil(size * 1.5); c.height = Math.ceil(size * 1.2);
   const x = c.getContext('2d');
-  x.strokeStyle = color; x.lineWidth = Math.max(1.6, size * 0.16); x.lineCap = 'round'; x.lineJoin = 'round';
+  x.strokeStyle = color; x.lineWidth = Math.max(1.8, size * 0.18); x.lineCap = 'round'; x.lineJoin = 'round';
   x.translate(c.width / 2, c.height / 2); x.scale(dir > 0 ? 1 : -1, 1);
   x.beginPath();
   x.moveTo(-size * 0.3, -size * 0.44);
@@ -210,27 +206,27 @@ function chalkArrow(dir, size = 15, color = '#bdbdbd') {
 
 /* ================= рисованные текстуры скроллбара / зерно ================= */
 function roughLineURL() {
-  const c = document.createElement('canvas'); c.width = 10; c.height = 240;
+  const c = document.createElement('canvas'); c.width = 12; c.height = 240;
   const x = c.getContext('2d');
-  x.strokeStyle = 'rgba(255,255,255,.45)'; x.lineWidth = 2.2; x.lineCap = 'round';
-  let px = 5;
+  x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineWidth = 2.6; x.lineCap = 'round';
+  let px = 6;
   for (let y = 4; y < 232; y += 8) {
-    const nx = 5 + Math.sin(y * 0.33) * 1.1 + (Math.random() * 1.6 - 0.8);
+    const nx = 6 + Math.sin(y * 0.33) * 1.1 + (Math.random() * 1.6 - 0.8);
     x.beginPath(); x.moveTo(px, y); x.lineTo(nx, y + 8); x.stroke(); px = nx;
   }
   return c.toDataURL();
 }
 function roughThumbURL() {
-  const c = document.createElement('canvas'); c.width = 22; c.height = 96;
+  const c = document.createElement('canvas'); c.width = 24; c.height = 96;
   const x = c.getContext('2d');
-  const j = () => (Math.random() * 2.4 - 1.2);
-  x.fillStyle = 'rgba(255,255,255,.15)';
-  x.strokeStyle = 'rgba(255,255,255,.8)'; x.lineWidth = 2.6; x.lineCap = 'round'; x.lineJoin = 'round';
+  const j = () => (Math.random() * 2.2 - 1.1);
+  x.fillStyle = 'rgba(255,255,255,.24)';
+  x.strokeStyle = 'rgba(255,255,255,.9)'; x.lineWidth = 2.8; x.lineCap = 'round'; x.lineJoin = 'round';
   x.beginPath();
-  x.moveTo(4 + j(), 5 + j()); x.lineTo(18 + j(), 4 + j()); x.lineTo(17 + j(), 91 + j()); x.lineTo(5 + j(), 92 + j());
+  x.moveTo(4 + j(), 5 + j()); x.lineTo(20 + j(), 4 + j()); x.lineTo(19 + j(), 91 + j()); x.lineTo(5 + j(), 92 + j());
   x.closePath(); x.fill(); x.stroke();
-  x.strokeStyle = 'rgba(255,255,255,.25)'; x.lineWidth = 1.4;
-  for (let y = 14; y < 88; y += 9) { x.beginPath(); x.moveTo(6 + j(), y + j()); x.lineTo(16 + j(), y + 2 + j()); x.stroke(); }
+  x.strokeStyle = 'rgba(255,255,255,.3)'; x.lineWidth = 1.5;
+  for (let y = 14; y < 88; y += 9) { x.beginPath(); x.moveTo(7 + j(), y + j()); x.lineTo(17 + j(), y + 2 + j()); x.stroke(); }
   return c.toDataURL();
 }
 function noiseURL() {
@@ -358,15 +354,15 @@ export const Menu = {
         </div></div>
         <div class="wm-screen-wrap"><div class="wm-content" id="wm-content"></div></div>
       </div>
-      <div class="wm-footer" id="wm-footer"><span id="wm-foot-line"></span></div>
+      <div class="wm-footer" id="wm-footer">
+        <span id="wm-foot-line">HTML Gaming 2026</span>
+      </div>
       <div class="wm-veil" id="wm-veil" style="background:${opts.veil === 'white' ? '#fff' : '#000'}"></div>
       <style>${CSS_TEXT}</style>`;
     host.appendChild(root);
     this.root = root;
 
-    /* футер: меловая строка + версия системным шрифтом */
-    this._paintFooter();
-    this._later(() => this._paintFooter(true), 600);   // страховка: перерисовать мелом
+    /* версия: первая строка /version.txt, системным шрифтом; нет файла — нет строки */
     fetch('./version.txt?t=' + Date.now(), { cache: 'no-store' })
       .then(r => (r.ok ? r.text() : ''))
       .then(t => {
@@ -393,21 +389,16 @@ export const Menu = {
     startMenuMusic();
     this._later(() => this.renderScreen('main', true), 900);
 
-    /* поворот/ресайз: пересобрать экран без анимации, чтобы ничего не налезало */
     window.addEventListener('resize', this._onRz = () => {
       clearTimeout(this._rzT);
-      this._rzT = setTimeout(() => { if (this.isMounted && !this._leaving) this.renderScreen(this.screen, false); }, 320);
+      this._rzT = setTimeout(() => {
+        if (!this.isMounted) return;
+        if (!this._leaving) this.renderScreen(this.screen, false);
+        this._fit();
+      }, 320);
     }, { passive: true });
 
-    L('menu-start', 'меню v23 смонтировано', ['Menu.start()']);
-  },
-
-  _paintFooter(force) {
-    if (!this.isMounted || !this.root) return;
-    const span = this.root.querySelector('#wm-foot-line');
-    if (!span) return;
-    if (!force && !span.classList.contains('wm-fallback') && span.firstChild) return;
-    setChalk(span, 'HTML Gaming 2026', { size: 13, color: '#8a8a8a', tracking: 0.2 });
+    L('menu-start', 'меню v24 смонтировано', ['Menu.start()']);
   },
 
   /* ================= ФОН ================= */
@@ -462,7 +453,24 @@ export const Menu = {
     }, 110);
   },
 
-  /* ================= ЭКРАНЫ (плавные transition-анимации) ================= */
+  /* ★ авто-подгон: если контент выше доступной области — плавно масштабируем ★ */
+  _fit() {
+    if (!this.isMounted || !this.root) return;
+    const wrap = this.root.querySelector('.wm-screen-wrap');
+    const box = this.root.querySelector('#wm-content');
+    if (!wrap || !box) return;
+    box.style.transform = '';
+    const avail = wrap.clientHeight;
+    const need = box.scrollHeight;
+    if (avail > 40 && need > avail) {
+      const s = clamp(avail / need, 0.55, 1);
+      box.style.transformOrigin = 'top center';
+      box.style.transform = 'scale(' + s.toFixed(3) + ')';
+      L('menu-fit', 'контент уменьшен до ' + s.toFixed(2) + ' (нужно ' + need + ' из ' + avail + ')', ['_fit()'], null, 'debug');
+    }
+  },
+
+  /* ================= ЭКРАНЫ ================= */
   renderScreen(name, animateIn = true) {
     if (!this.isMounted) return;
     const root = this.root, box = root.querySelector('#wm-content');
@@ -474,7 +482,7 @@ export const Menu = {
       box.className = 'wm-content wm-layout-' + name;
       if (name === 'play') {
         const title = document.createElement('div'); title.className = 'wm-title wm-item';
-        setChalk(title, 'ВЫБОР СЛОЖНОСТИ', { size: SZ.title(), color: '#e6e6e6', tracking: 0.3, glow: 6 });
+        setChalk(title, 'ВЫБОР СЛОЖНОСТИ', { size: SZ.title(), color: '#e6e6e6', tracking: 0.28, glow: 6 });
         box.appendChild(title);
         const row = document.createElement('div'); row.className = 'wm-diffrow wm-item';
         DIFFS.forEach(d => row.appendChild(this._diffBtn(d)));
@@ -487,16 +495,20 @@ export const Menu = {
         box.appendChild(corner);
       } else if (name === 'settings') {
         const title = document.createElement('div'); title.className = 'wm-title wm-item';
-        setChalk(title, 'НАСТРОЙКИ', { size: SZ.title(), color: '#e6e6e6', tracking: 0.3, glow: 6 });
+        setChalk(title, 'НАСТРОЙКИ', { size: SZ.title(), color: '#e6e6e6', tracking: 0.28, glow: 6 });
         box.appendChild(title);
-        const sc = document.createElement('div'); sc.className = 'wm-scroll wm-item';
+        /* ★ скролл-обёртка: трек ВНЕ скроллящегося слоя — полоса не уезжает ★ */
+        const wrapEl = document.createElement('div'); wrapEl.className = 'wm-scrollwrap wm-item';
+        const sc = document.createElement('div'); sc.className = 'wm-scroll';
         const inner = document.createElement('div'); inner.className = 'wm-scroll-inner';
         SET_ROWS.forEach(r => inner.appendChild(this._setRow(r)));
         sc.appendChild(inner);
+        wrapEl.appendChild(sc);
         const track = document.createElement('div'); track.className = 'wm-sb-track';
         const thumb = document.createElement('div'); thumb.className = 'wm-sb-thumb';
-        track.appendChild(thumb); sc.appendChild(track);
-        box.appendChild(sc);
+        track.appendChild(thumb);
+        wrapEl.appendChild(track);
+        box.appendChild(wrapEl);
         this._bindScroll(sc, track, thumb);
         const corner = document.createElement('div'); corner.className = 'wm-corner wm-item';
         corner.appendChild(this._btn('НАЗАД', 'back-main', { small: true, size: SZ.back() }));
@@ -512,13 +524,13 @@ export const Menu = {
       const items = [...box.querySelectorAll('.wm-item')];
       if (animateIn) {
         items.forEach((el, i) => { el.style.transitionDelay = (i * 60) + 'ms'; el.classList.add('pre'); });
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          items.forEach(el => el.classList.remove('pre'));
-        }));
+        requestAnimationFrame(() => requestAnimationFrame(() => items.forEach(el => el.classList.remove('pre'))));
         this._later(() => items.forEach(el => { el.style.transitionDelay = '0ms'; }), items.length * 60 + 560);
         this._animLock = performance.now() + items.length * 60 + 520;
       }
       this.screen = name;
+      requestAnimationFrame(() => this._fit());
+      this._later(() => this._fit(), 420);
       L('menu-screen', 'экран: ' + name, ['renderScreen()'], null, 'debug');
     };
     if (old.length && animateIn) {
@@ -539,7 +551,6 @@ export const Menu = {
   _diffBtn(d) {
     const b = document.createElement('button');
     b.type = 'button';
-    /* ★ ??? — особая сложность: доступна сразу, без разблокировки ★ */
     b.className = 'wm-btn diff' + (this.diffSel === d.id ? ' sel' : '') + (d.secret ? ' secret' : '');
     b.dataset.diff = d.id;
     setChalk(b, d.label, { size: SZ.diff(), color: this.diffSel === d.id ? '#ffffff' : d.secret ? '#a9a9b8' : '#c9c9c9', glow: this.diffSel === d.id ? 9 : 3 });
@@ -554,19 +565,20 @@ export const Menu = {
         const dd = DIFFS.find(q => q.id === x.dataset.diff);
         setChalk(x, dd.label, { size: SZ.diff(), color: on ? '#ffffff' : dd.secret ? '#a9a9b8' : '#c9c9c9', glow: on ? 9 : 3 });
       });
+      this._fit();
     };
     return b;
   },
   _setRow(r) {
     const wrap = document.createElement('div'); wrap.className = 'wm-setrow';
     const lab = document.createElement('span'); lab.className = 'wm-setlab';
-    setChalk(lab, r.label, { size: SZ.lab(), color: '#c9c9c9' });
+    setChalk(lab, r.label, { size: SZ.lab(), color: '#d2d2d2' });
     const ctl = document.createElement('span'); ctl.className = 'wm-setctl';
-    const left = document.createElement('button'); left.type = 'button'; left.className = 'wm-arrow'; left.appendChild(chalkArrow(-1, SZ.lab() + 1));
+    const left = document.createElement('button'); left.type = 'button'; left.className = 'wm-arrow'; left.appendChild(chalkArrow(-1, SZ.lab() + 2));
     const val = document.createElement('span'); val.className = 'wm-setval';
-    const right = document.createElement('button'); right.type = 'button'; right.className = 'wm-arrow'; right.appendChild(chalkArrow(1, SZ.lab() + 1));
+    const right = document.createElement('button'); right.type = 'button'; right.className = 'wm-arrow'; right.appendChild(chalkArrow(1, SZ.lab() + 2));
     const cur = () => { const v = Settings.current[r.key]; return v == null ? (r.opts ? r.opts[0] : r.min) : v; };
-    const paint = () => { setChalk(val, r.fmt(cur()), { size: SZ.val(), color: '#f0f0f0', glow: 5 }); };
+    const paint = () => { setChalk(val, r.fmt(cur()), { size: SZ.val(), color: '#f2f2f2', glow: 5 }); };
     const bump = dir => {
       if (performance.now() < this._animLock) return;
       this._vibrate(5); sfx('btn_click');
@@ -589,7 +601,7 @@ export const Menu = {
       const vh = sc.clientHeight, ch = inner.scrollHeight, th_h = track.clientHeight;
       if (ch <= vh + 4 || th_h < 10) { track.style.opacity = '0'; return; }
       track.style.opacity = '1';
-      const th = Math.max(34, (vh / ch) * th_h);
+      const th = Math.max(36, (vh / ch) * th_h);
       const max = th_h - th;
       const top = (sc.scrollTop / (ch - vh)) * max;
       thumb.style.height = th + 'px';
@@ -606,7 +618,7 @@ export const Menu = {
     thumb.addEventListener('pointermove', e => {
       if (!drag) return;
       const vh = sc.clientHeight, ch = inner.scrollHeight, th_h = track.clientHeight;
-      const th = Math.max(34, (vh / ch) * th_h);
+      const th = Math.max(36, (vh / ch) * th_h);
       const max = th_h - th;
       const nt = clamp(drag.top + (e.clientY - drag.y), 0, max);
       sc.scrollTop = (nt / max) * (ch - vh);
@@ -619,7 +631,7 @@ export const Menu = {
   _setKey(key, value) {
     try {
       Settings.current[key] = value;
-      if (key === 'minBrightness') Settings.current.minB = value;   // алиас менеджера
+      if (key === 'minBrightness') Settings.current.minB = value;
       if (Settings.save) Settings.save();
       if (Settings.apply) Settings.apply();
       const eng = window.SoundsEngine;
@@ -704,23 +716,22 @@ const CSS_TEXT = `
 .wm-dim{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .6s ease;pointer-events:none;z-index:2;}
 #wm-root.dim .wm-dim{opacity:.3;}
 
-/* ★ колонка: логотип ×2.5 в потоке (не вылезет), контент строго под ним ★ */
 .wm-stage{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top) + 2.5vh) 0 0;}
 .wm-logo-slot{flex:0 0 auto;width:min(92vw,975px);display:flex;justify-content:center;min-height:0;}
 .wm-logo-unroll{width:100%;transform:scaleY(0);transform-origin:bottom center;opacity:0;transition:transform 1.4s cubic-bezier(0,.5,.3,1),opacity .5s ease;}
 .wm-logo-unroll.in{transform:scaleY(1);opacity:1;}
-.wm-logo-img{display:block;width:100%;height:auto;max-height:46vh;object-fit:contain;filter:drop-shadow(0 0 6px rgba(255,255,255,.35)) drop-shadow(0 0 18px rgba(180,200,255,.22));}
-.wm-screen-wrap{flex:1 1 auto;min-height:0;width:100%;position:relative;display:flex;justify-content:center;align-items:flex-start;padding-top:clamp(10px,2.6vh,24px);overflow:hidden;}
-.wm-content{display:flex;flex-direction:column;align-items:center;gap:clamp(4px,1.2vh,10px);width:min(94vw,680px);position:relative;height:100%;}
+.wm-logo-img{display:block;width:100%;height:auto;max-height:44vh;object-fit:contain;filter:drop-shadow(0 0 6px rgba(255,255,255,.35)) drop-shadow(0 0 18px rgba(180,200,255,.22));}
+.wm-screen-wrap{flex:1 1 auto;min-height:0;width:100%;position:relative;display:flex;justify-content:center;align-items:flex-start;padding-top:clamp(8px,2.2vh,20px);overflow:hidden;}
+/* ★ компактная колонка: всё ближе друг к другу, не расползается по экрану ★ */
+.wm-content{display:flex;flex-direction:column;align-items:center;gap:clamp(2px,0.9vh,8px);width:min(94vw,560px);position:relative;height:100%;}
 .wm-title{margin-bottom:.4vh;animation:wm-flick 4s infinite;}
 @keyframes wm-flick{0%,100%{opacity:1;}92%{opacity:1;}93%{opacity:.55;}94%{opacity:1;}97%{opacity:.7;}98%{opacity:1;}}
 
-/* ★ плавные появления/исчезновения (transition, без дёрганий) ★ */
 .wm-item{opacity:1;transform:none;transition:opacity .5s cubic-bezier(.22,.61,.36,1),transform .5s cubic-bezier(.22,.61,.36,1);}
 .wm-item.pre{opacity:0;transform:translateY(12px) scale(.985);}
-.wm-item.out{opacity:0;transform:translateY(10px) scale(.99);transition-duration:.34s, .34s;}
+.wm-item.out{opacity:0;transform:translateY(10px) scale(.99);transition-duration:.34s,.34s;}
 
-.wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:4px 12px;transition:transform .22s cubic-bezier(.22,.61,.36,1),filter .22s ease;transform:rotate(-1deg);}
+.wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:2px 10px;transition:transform .22s cubic-bezier(.22,.61,.36,1),filter .22s ease;transform:rotate(-1deg);}
 .wm-btn:nth-child(even){transform:rotate(.9deg);}
 .wm-btn:hover{transform:rotate(0deg) scale(1.06);filter:brightness(1.6) drop-shadow(0 0 10px rgba(255,255,255,.45));}
 .wm-btn:active{transform:scale(.97);}
@@ -730,30 +741,30 @@ const CSS_TEXT = `
 .wm-btn.diff.secret{animation:wm-secret 2.6s ease-in-out infinite;}
 @keyframes wm-secret{0%,100%{opacity:1;}48%{opacity:1;}50%{opacity:.55;}52%{opacity:1;}70%{opacity:.75;}72%{opacity:1;}}
 
-/* ИГРАТЬ: сложности горизонтально, ИГРАТЬ снизу по центру, НАЗАД в левом углу */
-.wm-layout-play{justify-content:center;gap:clamp(12px,3vh,26px);padding-bottom:16vh;padding-top:1vh;}
-.wm-diffrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;column-gap:clamp(8px,2.4vw,24px);row-gap:clamp(6px,1.6vh,14px);}
+.wm-layout-play{justify-content:center;gap:clamp(10px,2.6vh,22px);padding-bottom:15vh;padding-top:1vh;}
+.wm-diffrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;column-gap:clamp(10px,2.2vw,22px);row-gap:clamp(6px,1.4vh,12px);max-width:100%;}
 .wm-playbar{position:absolute;bottom:calc(3.4vh + env(safe-area-inset-bottom));left:0;width:100%;display:flex;justify-content:center;}
 .wm-corner{position:absolute;bottom:calc(3vh + env(safe-area-inset-bottom));left:2vw;}
 
-/* НАСТРОЙКИ */
-.wm-layout-settings{justify-content:flex-start;gap:clamp(8px,1.8vh,14px);padding-bottom:12vh;}
-.wm-scroll{position:relative;width:100%;flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:4px 26px 4px 8px;scrollbar-width:none;-ms-overflow-style:none;}
+/* НАСТРОЙКИ: компактно, крупно; скролл-обёртка держит полосу на месте */
+.wm-layout-settings{justify-content:flex-start;gap:clamp(8px,1.6vh,14px);padding-bottom:12vh;}
+.wm-scrollwrap{position:relative;width:100%;flex:1 1 auto;min-height:0;}
+.wm-scroll{position:absolute;top:0;bottom:0;left:0;right:20px;overflow-y:auto;overflow-x:hidden;padding:4px 6px 4px 8px;scrollbar-width:none;-ms-overflow-style:none;}
 .wm-scroll::-webkit-scrollbar{display:none;}
-.wm-scroll-inner{display:flex;flex-direction:column;gap:clamp(9px,2vh,16px);padding:6px 0 10px;}
-.wm-sb-track{position:absolute;top:2px;bottom:2px;right:5px;width:12px;opacity:0;transition:opacity .3s;background-repeat:no-repeat;background-position:center;background-size:100% 100%;}
-.wm-sb-thumb{position:absolute;right:1px;width:11px;top:0;height:40px;background-repeat:no-repeat;background-size:100% 100%;transition:top .06s linear;cursor:grab;}
+.wm-scroll-inner{display:flex;flex-direction:column;gap:clamp(10px,2.2vh,18px);padding:6px 0 10px;}
+.wm-sb-track{position:absolute;top:2px;bottom:2px;right:0;width:14px;opacity:0;transition:opacity .3s;background-repeat:no-repeat;background-position:center;background-size:100% 100%;}
+.wm-sb-thumb{position:absolute;right:0;width:14px;top:0;height:40px;background-repeat:no-repeat;background-size:100% 100%;transition:top .06s linear;cursor:grab;}
 .wm-sb-thumb:active{cursor:grabbing;}
-.wm-setrow{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;transform:rotate(-.4deg);}
+.wm-setrow{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;transform:rotate(-.4deg);}
 .wm-setrow:nth-child(even){transform:rotate(.4deg);}
-.wm-setctl{display:flex;align-items:center;gap:12px;}
+.wm-setctl{display:flex;align-items:center;gap:10px;}
 .wm-arrow{background:none;border:0;cursor:pointer;padding:6px;transition:transform .18s cubic-bezier(.22,.61,.36,1),filter .18s;}
 .wm-arrow:hover{transform:scale(1.25);filter:brightness(1.7) drop-shadow(0 0 6px rgba(255,255,255,.5));}
-.wm-setval{min-width:8ch;display:flex;justify-content:center;}
+.wm-setval{min-width:7ch;display:flex;justify-content:center;}
 
-/* футер: мел + версия системным шрифтом телефона */
-.wm-footer{position:absolute;bottom:calc(6px + env(safe-area-inset-bottom));left:0;width:100%;display:flex;flex-direction:column;align-items:center;gap:3px;z-index:6;pointer-events:none;}
-#wm-foot-line{display:flex;justify-content:center;}
+/* ★ футер: ОБЕ строки системным шрифтом телефона ★ */
+.wm-footer{position:absolute;bottom:calc(6px + env(safe-area-inset-bottom));left:0;width:100%;display:flex;flex-direction:column;align-items:center;gap:2px;z-index:6;pointer-events:none;}
+#wm-foot-line{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:12px;font-weight:600;color:#8f8f8f;letter-spacing:.06em;text-shadow:0 1px 3px rgba(0,0,0,.8);}
 .wm-ver{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:11px;line-height:1.2;color:#9a9a9a;letter-spacing:.02em;text-shadow:0 1px 3px rgba(0,0,0,.8);}
 .wm-toast{position:absolute;left:50%;bottom:13vh;transform:translateX(-50%) translateY(10px);z-index:9;background:rgba(20,8,14,.9);border:1px solid #5a2020;padding:10px 18px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .3s,transform .3s;}
 .wm-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}

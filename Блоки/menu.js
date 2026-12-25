@@ -1,10 +1,10 @@
-// Блоки/menu.js · v21 «Chalk Atlas»
+// Блоки/menu.js · v22 «Chalk Atlas + Film Grain»
 // ============================================================================
-// Меню: ГЛАВНОЕ / ИГРАТЬ (сложности горизонтально) / НАСТРОЙКИ (скроллбар).
-// Шрифт: битмап-атлас Текстуры/Меню/Шрифт.jpg — авторазбирение на символы
-// (строки + колонки проекциями; последняя строка с неравными зазорами учтена).
-// Фон: слайдшоу Фон1..20 — рандом без повторов ≥10 c, смена 1.5–2.5 c,
-// скорость привоза/езды каждый раз разная. Музыка: одна, цикл, фейд 1.5 c.
+// Меню: ГЛАВНОЕ / ИГРАТЬ (сложности горизонтально) / НАСТРОЙКИ (рисованный скролл).
+// Шрифт: атлас Текстуры/Меню/Шрифт.jpg (авто-разбирение; латиница → похожие символы).
+// Фон: слайдшоу Фон1..20 (рандом без повторов ≥10 c, смена 1.5–2.5 c, разная скорость),
+// плёночное зерно (canvas-шум), фликер, скан, виньетка. Без артефактов в центре.
+// Музыка: одна, цикл, затухание 2 c до конца круга.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -13,10 +13,10 @@ const FONT_URL = './Текстуры/Меню/Шрифт.jpg';
 const BG_COUNT = 20;
 const bgUrl = i => './Текстуры/Меню/Фон' + (i + 1) + '.jpg';
 
-const T_FADE = 550;          // кроссфейд
-const SLIDE_MIN = 1500;      // смена фона 1.5–2.5 c
+const T_FADE = 550;
+const SLIDE_MIN = 1500;
 const SLIDE_MAX = 2500;
-const NO_REPEAT = 6;         // минимум 6 последних кадров не повторяются (~≥10 c)
+const NO_REPEAT = 6;
 
 const DIFFS = [
   { id: 'easy',     label: 'ЛЁГКИЙ' },
@@ -48,18 +48,16 @@ const L = (a, m, c, e, lv) => {
 };
 
 /* ============================================================================
-   ★ МЕЛОВОЙ ШРИФТ: авторазбирение атласа на символы ★
-   Строки находятся проекцией по Y, символы — проекцией по X внутри строки.
-   Неравные зазоры последней строки (.!?:;-_()"'/+=*%№) обрабатываются корректно:
-   мелкие внутренние зазоры склеиваются, лишние боксы объединяются по минимуму.
+   ★ МЕЛОВОЙ ШРИФТ из атласа (авто-разбирение + латиница через похожие символы)
 ============================================================================ */
 const CHALK = {
   ready: false, img: null, map: new Map(), cache: new Map(), medH: 40, brightBg: false,
   ROWS: ['АБВГДЕЁЖЗИЙК', 'ЛМНОПРСТУФХЦ', 'ЧШЩЪЫЬЭЮЯ', '0123456789', '.!?:;-_()"\u2019/+=*%№'],
+  LAT: { A:'А', B:'В', C:'С', D:'Д', E:'Е', F:'Ф', G:'Г', H:'Н', I:'И', J:'Х', K:'К', L:'Л', M:'М', N:'Н', O:'О', P:'Р', Q:'Ф', R:'Р', S:'С', T:'Т', U:'У', V:'В', W:'Ш', X:'Х', Y:'У', Z:'З' },
   norm(s) {
     return String(s).toUpperCase()
-      .replace(/,/g, '.').replace(/[–—]/g, '-').replace(/[«»]/g, '"')
-      .replace(/\u2018/g, '\u2019').replace(/ /g, ' ');
+      .replace(/,/g, '.').replace(/[–—]/g, '-').replace(/[«»]/g, '"').replace(/\u2018/g, '\u2019')
+      .replace(/[A-Z]/g, ch => this.LAT[ch] || '');
   },
   async init() {
     if (this.ready) return true;
@@ -77,7 +75,6 @@ const CHALK = {
     this.brightBg = corner > 128;
     const ink = (x, y) => { const l = lumAt(x, y); return this.brightBg ? l < 150 : l > 110; };
 
-    /* строки */
     const rowInk = new Array(h).fill(0);
     for (let y = 0; y < h; y++) { let c = 0; for (let x = 0; x < w; x += 2) if (ink(x, y)) c++; rowInk[y] = c; }
     const bands = []; let s = -1;
@@ -95,7 +92,6 @@ const CHALK = {
       merged[gi - 1][1] = merged[gi][1]; merged.splice(gi, 1);
     }
 
-    /* символы внутри строки */
     const gapMerge = Math.max(6, Math.round(w * 0.012));
     merged.forEach((band, ri) => {
       const chars = this.ROWS[ri] || '';
@@ -122,10 +118,9 @@ const CHALK = {
     });
     const A = this.map.get('А'); this.medH = A ? A.h : 40;
     this.img = img; this.ready = this.map.size > 10;
-    L('chalk-ready', 'атлас разбит: символов ' + this.map.size + ', строк ' + merged.length + ', фон ' + (this.brightBg ? 'светлый' : 'тёмный'), ['CHALK.init()']);
+    L('chalk-ready', 'атлас разбит: символов ' + this.map.size, ['CHALK.init()']);
     return this.ready;
   },
-  /* тонированный символ (альфа из чернил атласа) */
   charCanvas(ch, color) {
     const key = ch + '|' + color;
     if (this.cache.has(key)) return this.cache.get(key);
@@ -201,9 +196,48 @@ function chalkArrow(dir, size = 15, color = '#bdbdbd') {
   return c;
 }
 
-/* ================= МУЗЫКА МЕНЮ: одна, цикл, фейд 1.5 c ================= */
+/* ================= рисованные текстуры скроллбара ================= */
+function roughLineURL() {
+  const c = document.createElement('canvas'); c.width = 10; c.height = 240;
+  const x = c.getContext('2d');
+  x.strokeStyle = 'rgba(255,255,255,.45)'; x.lineWidth = 2.2; x.lineCap = 'round';
+  let px = 5;
+  for (let y = 4; y < 232; y += 8) {
+    const nx = 5 + Math.sin(y * 0.33) * 1.1 + (Math.random() * 1.6 - 0.8);
+    x.beginPath(); x.moveTo(px, y); x.lineTo(nx, y + 8); x.stroke(); px = nx;
+  }
+  return c.toDataURL();
+}
+function roughThumbURL() {
+  const c = document.createElement('canvas'); c.width = 22; c.height = 96;
+  const x = c.getContext('2d');
+  const j = () => (Math.random() * 2.4 - 1.2);
+  x.fillStyle = 'rgba(255,255,255,.15)';
+  x.strokeStyle = 'rgba(255,255,255,.8)'; x.lineWidth = 2.6; x.lineCap = 'round'; x.lineJoin = 'round';
+  x.beginPath();
+  x.moveTo(4 + j(), 5 + j()); x.lineTo(18 + j(), 4 + j()); x.lineTo(17 + j(), 91 + j()); x.lineTo(5 + j(), 92 + j());
+  x.closePath(); x.fill(); x.stroke();
+  x.strokeStyle = 'rgba(255,255,255,.25)'; x.lineWidth = 1.4;
+  for (let y = 14; y < 88; y += 9) { x.beginPath(); x.moveTo(6 + j(), y + j()); x.lineTo(16 + j(), y + 2 + j()); x.stroke(); }
+  return c.toDataURL();
+}
+/* плёночное зерно: canvas-шум вместо conic (убирает «спицу» в центре) */
+function noiseURL() {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const x = c.getContext('2d');
+  const id = x.createImageData(128, 128); const p = id.data;
+  for (let i = 0; i < p.length; i += 4) {
+    const v = 110 + Math.random() * 145;
+    p[i] = p[i + 1] = p[i + 2] = v;
+    p[i + 3] = Math.random() < 0.55 ? 0 : 26 + Math.random() * 30;
+  }
+  x.putImageData(id, 0, 0);
+  return c.toDataURL();
+}
+
+/* ================= МУЗЫКА: одна, цикл, затухание 2 c ================= */
 const MM = { running: false, src: null, gain: null, buf: null };
-const MM_FADE = 1.5;
+const MM_FADE = 2.0;
 function _mmVol() {
   try {
     const S = Settings.current || {};
@@ -249,7 +283,7 @@ async function startMenuMusic() {
   };
   playOnce();
 }
-function stopMenuMusic(fade = 0.8) {
+function stopMenuMusic(fade = 1.0) {
   if (!MM.running) return;
   MM.running = false;
   const eng = window.SoundsEngine;
@@ -279,10 +313,10 @@ function sfx(id) {
 
 export const Menu = {
   isMounted: false, screen: 'main', diffSel: 'normal',
-  _timers: [], _bgT: null, _animLock: 0, _leaving: false, _hist: [],
+  _timers: [], _bgT: null, _fxT: null, _animLock: 0, _leaving: false, _hist: [],
 
   _later(fn, ms) { const t = setTimeout(() => { try { fn(); } catch (e) {} }, ms); this._timers.push(t); return t; },
-  _clearTimers() { this._timers.forEach(t => clearTimeout(t)); this._timers = []; if (this._bgT) { clearTimeout(this._bgT); this._bgT = null; } },
+  _clearTimers() { this._timers.forEach(t => clearTimeout(t)); this._timers = []; if (this._bgT) { clearTimeout(this._bgT); this._bgT = null; } if (this._fxT) { clearInterval(this._fxT); this._fxT = null; } },
   _vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {} },
 
   /* ================= СТАРТ ================= */
@@ -290,7 +324,7 @@ export const Menu = {
     this._clearTimers();
     this.isMounted = true; this._leaving = false; this.screen = 'main'; this._hist = [];
     try { this.diffSel = localStorage.getItem('wm_diff') || 'normal'; } catch (e) {}
-    CHALK.init().catch(() => {});
+    try { await Promise.race([CHALK.init(), sleep(2500)]); } catch (e) {}
 
     const host = document.getElementById('game-container') || document.body;
     host.classList.add('active');
@@ -302,20 +336,38 @@ export const Menu = {
         <div class="wm-bg-stage" id="wm-bg-stage"></div>
         <div class="wm-bg-tint"></div>
         <div class="wm-bg-scan"></div>
+        <div class="wm-bg-grain" id="wm-bg-grain"></div>
+        <div class="wm-bg-flick" id="wm-bg-flick"></div>
         <div class="wm-bg-vign"></div>
-        <div class="wm-bg-grain"></div>
       </div>
       <div class="wm-dim" id="wm-dim"></div>
-      <div class="wm-logo-slot"><div class="wm-logo-unroll" id="wm-logo-unroll">
-        <img class="wm-logo-img" src="${LOGO}" alt="Woland's Mansion" draggable="false">
-      </div></div>
-      <div class="wm-screen-wrap"><div class="wm-content" id="wm-content"></div></div>
+      <div class="wm-stage">
+        <div class="wm-logo-slot"><div class="wm-logo-unroll" id="wm-logo-unroll">
+          <img class="wm-logo-img" src="${LOGO}" alt="Woland's Mansion" draggable="false">
+        </div></div>
+        <div class="wm-screen-wrap"><div class="wm-content" id="wm-content"></div></div>
+      </div>
       <div class="wm-footer" id="wm-footer"></div>
       <div class="wm-veil" id="wm-veil" style="background:${opts.veil === 'white' ? '#fff' : '#000'}"></div>
       <style>${CSS_TEXT}</style>`;
     host.appendChild(root);
     this.root = root;
-    setChalk(root.querySelector('#wm-footer'), 'HTML Gaming 2026', { size: 11, color: '#6a6a6a', tracking: 0.22 });
+
+    /* футер: меловой HTML Gaming + строка версии системным шрифтом */
+    setChalk(root.querySelector('#wm-footer'), 'HTML Gaming 2026', { size: 12, color: '#8a8a8a', tracking: 0.2 });
+    fetch('./version.txt?t=' + Date.now(), { cache: 'no-store' })
+      .then(r => (r.ok ? r.text() : ''))
+      .then(t => {
+        const line = (t || '').split(/\r?\n/)[0];
+        const txt = line ? line.trim() : '';
+        if (txt && this.isMounted) {
+          const v = document.createElement('div');
+          v.className = 'wm-ver'; v.textContent = txt;
+          root.querySelector('#wm-footer').appendChild(v);
+          L('menu-version', 'версия: ' + txt, ['fetch(version.txt)'], null, 'debug');
+        }
+      })
+      .catch(() => {});
 
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const v = root.querySelector('#wm-veil');
@@ -324,13 +376,14 @@ export const Menu = {
     this._later(() => { const v = root.querySelector('#wm-veil'); if (v) v.remove(); }, 1700);
 
     this._startBg(root.querySelector('#wm-bg-stage'));
-    this._later(() => { const u = root.querySelector('#wm-logo-unroll'); if (u) u.classList.add('in'); }, 500);
+    this._startFx(root);
+    this._later(() => { const u = root.querySelector('#wm-logo-unroll'); if (u) u.classList.add('in'); }, 400);
     startMenuMusic();
     this._later(() => this.renderScreen('main', true), 900);
-    L('menu-start', 'меню v21 смонтировано', ['Menu.start()']);
+    L('menu-start', 'меню v22 смонтировано', ['Menu.start()']);
   },
 
-  /* ================= ФОН: рандом без повторов, разная скорость ================= */
+  /* ================= ФОН ================= */
   _pickIdx() {
     const cand = [];
     for (let i = 0; i < BG_COUNT; i++) if (!this._hist.includes(i)) cand.push(i);
@@ -347,25 +400,42 @@ export const Menu = {
     const show = () => {
       if (!this.isMounted) return;
       const idx = this._pickIdx();
-      const dur = rnd(SLIDE_MIN, SLIDE_MAX);                 // 1.5–2.5 c
-      const zoomEnd = rnd(1.14, 1.5);                        // иногда медленно, иногда резко
-      const pan = rnd(3, 10);                                // разная скорость езды
+      const dur = rnd(SLIDE_MIN, SLIDE_MAX);
+      const zoomEnd = rnd(1.14, 1.5);
+      const pan = rnd(3, 10);
+      const rot = rnd(-0.5, 0.5);
       const dx = (rnd(-1, 1) * pan).toFixed(2), dy = (rnd(-1, 1) * pan).toFixed(2);
       cur.style.backgroundImage = 'url("' + bgUrl(idx) + '")';
       cur.style.transition = 'none';
-      cur.style.transform = 'scale(1.06) translate(0%,0%)';
+      cur.style.transform = 'scale(1.05) translate(0%,0%) rotate(0deg)';
       cur.style.opacity = '0';
       void cur.offsetWidth;
-      cur.style.transition = 'opacity ' + T_FADE + 'ms ease, transform ' + (dur + T_FADE) + 'ms linear';
+      cur.style.transition = 'opacity ' + T_FADE + 'ms ease, transform ' + (dur + T_FADE) + 'ms cubic-bezier(.35,.08,.65,.95)';
       cur.style.opacity = '1';
-      cur.style.transform = 'scale(' + zoomEnd + ') translate(' + dx + '%,' + dy + '%)';
+      cur.style.transform = 'scale(' + zoomEnd.toFixed(3) + ') translate(' + dx + '%,' + dy + '%) rotate(' + rot.toFixed(2) + 'deg)';
       other.style.opacity = '0';
       const t = cur; cur = other; other = t;
       stage.classList.add('glitch');
       setTimeout(() => stage.classList.remove('glitch'), 110);
-      this._bgT = setTimeout(show, dur);                     // следующий через 1.5–2.5 c
+      this._bgT = setTimeout(show, dur);
     };
     show();
+  },
+  /* зерно + фликер: живая плёнка */
+  _startFx(root) {
+    const grain = root.querySelector('#wm-bg-grain');
+    const flick = root.querySelector('#wm-bg-flick');
+    if (grain) grain.style.backgroundImage = 'url(' + noiseURL() + ')';
+    let tick = 0;
+    this._fxT = setInterval(() => {
+      if (!this.isMounted) return;
+      tick++;
+      if (grain) grain.style.backgroundPosition = ((Math.random() * 128) | 0) + 'px ' + ((Math.random() * 128) | 0) + 'px';
+      if (flick) {
+        const spike = Math.random() < 0.06 ? 0.14 : 0;
+        flick.style.opacity = String(Math.min(0.16, Math.random() * 0.06 + spike));
+      }
+    }, 110);
   },
 
   /* ================= ЭКРАНЫ ================= */
@@ -373,14 +443,14 @@ export const Menu = {
     if (!this.isMounted) return;
     const root = this.root, box = root.querySelector('#wm-content');
     if (!box) return;
-    root.classList.toggle('dim', name === 'play' || name === 'settings');   // −30% фона
+    root.classList.toggle('dim', name === 'play' || name === 'settings');
     const old = [...box.querySelectorAll('.wm-item')];
     const build = () => {
       box.innerHTML = '';
       box.className = 'wm-content wm-layout-' + name;
       if (name === 'play') {
         const title = document.createElement('div'); title.className = 'wm-title wm-item';
-        setChalk(title, 'ВЫБОР СЛОЖНОСТИ', { size: 19, color: '#e6e6e6', tracking: 0.3, glow: 6 });
+        setChalk(title, 'ВЫБОР СЛОЖНОСТИ', { size: 18, color: '#e6e6e6', tracking: 0.3, glow: 6 });
         box.appendChild(title);
         const row = document.createElement('div'); row.className = 'wm-diffrow wm-item';
         DIFFS.forEach(d => row.appendChild(this._diffBtn(d)));
@@ -389,11 +459,11 @@ export const Menu = {
         bar.appendChild(this._btn('ИГРАТЬ', 'start', { accent: true, size: 24 }));
         box.appendChild(bar);
         const corner = document.createElement('div'); corner.className = 'wm-corner wm-item';
-        corner.appendChild(this._btn('НАЗАД', 'back-main', { small: true, size: 14 }));
+        corner.appendChild(this._btn('НАЗАД', 'back-main', { small: true, size: 21 }));
         box.appendChild(corner);
       } else if (name === 'settings') {
         const title = document.createElement('div'); title.className = 'wm-title wm-item';
-        setChalk(title, 'НАСТРОЙКИ', { size: 19, color: '#e6e6e6', tracking: 0.3, glow: 6 });
+        setChalk(title, 'НАСТРОЙКИ', { size: 18, color: '#e6e6e6', tracking: 0.3, glow: 6 });
         box.appendChild(title);
         const sc = document.createElement('div'); sc.className = 'wm-scroll wm-item';
         const inner = document.createElement('div'); inner.className = 'wm-scroll-inner';
@@ -405,11 +475,11 @@ export const Menu = {
         box.appendChild(sc);
         this._bindScroll(sc, track, thumb);
         const corner = document.createElement('div'); corner.className = 'wm-corner wm-item';
-        corner.appendChild(this._btn('НАЗАД', 'back-main', { small: true, size: 14 }));
+        corner.appendChild(this._btn('НАЗАД', 'back-main', { small: true, size: 21 }));
         box.appendChild(corner);
       } else {
         ['play:ИГРАТЬ', 'settings:НАСТРОЙКИ', 'about:ОБ ИГРЕ'].forEach(pair => {
-          const [act, text] = [pair.split(':')[0], pair.slice(pair.indexOf(':') + 1)];
+          const act = pair.split(':')[0], text = pair.slice(pair.indexOf(':') + 1);
           const wrap = document.createElement('div'); wrap.className = 'wm-item';
           wrap.appendChild(this._btn(text, act, { size: 22 }));
           box.appendChild(wrap);
@@ -434,7 +504,7 @@ export const Menu = {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'wm-btn' + (opt.accent ? ' accent' : '') + (opt.small ? ' small' : '');
-    setChalk(b, text, { size: opt.size || 20, color: opt.accent ? '#ffd9d9' : opt.small ? '#9a9a9a' : '#d6d6d6', glow: opt.accent ? 8 : 4 });
+    setChalk(b, text, { size: opt.size || 20, color: opt.accent ? '#ffd9d9' : opt.small ? '#b9b9b9' : '#d6d6d6', glow: opt.accent ? 8 : 4 });
     b.onclick = () => { if (performance.now() < this._animLock || this._leaving) return; this._vibrate(8); sfx('btn_click'); this._action(act); };
     return b;
   },
@@ -489,22 +559,42 @@ export const Menu = {
     return wrap;
   },
 
-  /* ★ рисованный скроллбар ★ */
+  /* ★ рисованный скроллбар: честный расчёт + перетаскивание ★ */
   _bindScroll(sc, track, thumb) {
     const inner = sc.querySelector('.wm-scroll-inner');
-    const rough = () => {
-      const vh = sc.clientHeight, ch = inner.scrollHeight;
-      if (ch <= vh + 4) { track.style.opacity = '0'; return; }
+    track.style.backgroundImage = 'url(' + (this._lineURL || (this._lineURL = roughLineURL())) + ')';
+    thumb.style.backgroundImage = 'url(' + (this._thumbURL || (this._thumbURL = roughThumbURL())) + ')';
+    const update = () => {
+      const vh = sc.clientHeight, ch = inner.scrollHeight, th_h = track.clientHeight;
+      if (ch <= vh + 4 || th_h < 10) { track.style.opacity = '0'; return; }
       track.style.opacity = '1';
-      const th = Math.max(34, vh * vh / ch);
-      const max = vh - th - 8;
-      const pos = 4 + (sc.scrollTop / (ch - vh)) * max;
+      const th = Math.max(34, (vh / ch) * th_h);
+      const max = th_h - th;
+      const top = (sc.scrollTop / (ch - vh)) * max;
       thumb.style.height = th + 'px';
-      thumb.style.transform = 'translateY(' + pos + 'px) rotate(-.6deg)';
+      thumb.style.top = top + 'px';
     };
-    sc.addEventListener('scroll', () => requestAnimationFrame(rough), { passive: true });
-    this._later(rough, 60); this._later(rough, 400);
-    /* колесо мыши / тач работают нативно внутри .wm-scroll */
+    sc.addEventListener('scroll', () => requestAnimationFrame(update), { passive: true });
+    window.addEventListener('resize', update, { passive: true });
+    [80, 300, 650, 1100].forEach(ms => this._later(update, ms));
+    /* перетаскивание бегунка */
+    let drag = null;
+    thumb.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      drag = { y: e.clientY, top: parseFloat(thumb.style.top) || 0 };
+      try { thumb.setPointerCapture(e.pointerId); } catch (x) {}
+    });
+    thumb.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const vh = sc.clientHeight, ch = inner.scrollHeight, th_h = track.clientHeight;
+      const th = Math.max(34, (vh / ch) * th_h);
+      const max = th_h - th;
+      const nt = clamp(drag.top + (e.clientY - drag.y), 0, max);
+      sc.scrollTop = (nt / max) * (ch - vh);
+    });
+    const end = () => { drag = null; };
+    thumb.addEventListener('pointerup', end);
+    thumb.addEventListener('pointercancel', end);
   },
 
   _setKey(key, value) {
@@ -579,28 +669,30 @@ export const Menu = {
 /* ================= СТИЛИ ================= */
 const CSS_TEXT = `
 #wm-root{position:fixed;inset:0;overflow:hidden;background:#000;font-family:inherit;}
-.wm-chalk{display:block;image-rendering:auto;pointer-events:none;}
+.wm-chalk{display:block;pointer-events:none;}
 .wm-fallback{font-family:inherit;letter-spacing:.12em;font-weight:bold;}
+
 .wm-bg,.wm-bg-stage{position:absolute;inset:0;}
 .wm-bg-slide{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;will-change:transform,opacity;}
-.wm-bg-stage.glitch{filter:contrast(1.25) saturate(1.3) brightness(1.15);}
-.wm-bg-tint{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(64,0,44,.34),rgba(10,0,8,.62) 75%);mix-blend-mode:screen;pointer-events:none;}
-.wm-bg-scan{position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.05) 0 1px,transparent 1px 3px);opacity:.5;pointer-events:none;animation:wm-scan 6s linear infinite;}
+.wm-bg-stage.glitch{filter:contrast(1.22) saturate(1.25) brightness(1.12);}
+.wm-bg-tint{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(64,0,44,.30),rgba(10,0,8,.60) 78%);mix-blend-mode:screen;pointer-events:none;}
+.wm-bg-scan{position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.04) 0 1px,transparent 1px 3px);opacity:.35;pointer-events:none;animation:wm-scan 7s linear infinite;}
 @keyframes wm-scan{0%{transform:translateY(0);}100%{transform:translateY(3px);}}
-.wm-bg-vign{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 38%,rgba(0,0,0,.78) 100%);pointer-events:none;}
-.wm-bg-grain{position:absolute;inset:0;pointer-events:none;opacity:.07;background:repeating-conic-gradient(#fff 0% .0001%,transparent .0002% .0004%);animation:wm-grain .35s steps(3) infinite;}
-@keyframes wm-grain{0%{transform:translate(0,0);}33%{transform:translate(-2%,1%);}66%{transform:translate(1%,-2%);}100%{transform:translate(0,0);}}
+.wm-bg-grain{position:absolute;inset:-64px;background-repeat:repeat;opacity:.09;pointer-events:none;mix-blend-mode:overlay;}
+.wm-bg-flick{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;}
+.wm-bg-vign{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 40%,rgba(0,0,0,.74) 100%);pointer-events:none;}
 .wm-dim{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .6s ease;pointer-events:none;z-index:2;}
 #wm-root.dim .wm-dim{opacity:.3;}
 
-.wm-logo-slot{position:absolute;top:4vh;left:0;width:100%;display:flex;justify-content:center;z-index:5;pointer-events:none;}
-.wm-logo-unroll{width:min(74vw,400px);transform:scaleY(0);transform-origin:bottom center;opacity:0;transition:transform 1.4s cubic-bezier(0,.5,.3,1),opacity .5s ease;}
+/* ★ колонка: логотип в потоке (высоко, но не вылезет), контент строго под ним ★ */
+.wm-stage{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top) + 1.6vh) 0 0;}
+.wm-logo-slot{flex:0 0 auto;width:min(72vw,390px);display:flex;justify-content:center;}
+.wm-logo-unroll{width:100%;transform:scaleY(0);transform-origin:bottom center;opacity:0;transition:transform 1.4s cubic-bezier(0,.5,.3,1),opacity .5s ease;}
 .wm-logo-unroll.in{transform:scaleY(1);opacity:1;}
-.wm-logo-img{display:block;width:100%;height:auto;object-fit:contain;filter:drop-shadow(0 0 6px rgba(255,255,255,.35)) drop-shadow(0 0 18px rgba(180,200,255,.22));}
-
-.wm-screen-wrap{position:absolute;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;padding-top:14vh;padding-bottom:6vh;}
+.wm-logo-img{display:block;width:100%;height:auto;max-height:24vh;object-fit:contain;filter:drop-shadow(0 0 6px rgba(255,255,255,.35)) drop-shadow(0 0 18px rgba(180,200,255,.22));}
+.wm-screen-wrap{flex:1 1 auto;width:100%;position:relative;display:flex;justify-content:center;align-items:flex-start;padding-top:clamp(14px,4vh,36px);overflow:hidden;}
 .wm-content{display:flex;flex-direction:column;align-items:center;gap:clamp(10px,2.2vh,18px);width:min(94vw,640px);position:relative;}
-.wm-title{margin-bottom:1vh;animation:wm-flick 4s infinite;}
+.wm-title{margin-bottom:.6vh;animation:wm-flick 4s infinite;}
 @keyframes wm-flick{0%,100%{opacity:1;}92%{opacity:1;}93%{opacity:.55;}94%{opacity:1;}97%{opacity:.7;}98%{opacity:1;}}
 
 .wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:6px 14px;transition:transform .18s,filter .18s;transform:rotate(-1deg);}
@@ -608,29 +700,25 @@ const CSS_TEXT = `
 .wm-btn:hover{transform:rotate(0deg) scale(1.07);filter:brightness(1.6) drop-shadow(0 0 10px rgba(255,255,255,.45));}
 .wm-btn:active{transform:scale(.96);}
 .wm-btn.accent:hover{filter:brightness(1.4) drop-shadow(0 0 12px rgba(255,60,60,.6));}
-.wm-btn.small{opacity:.85;}
 .wm-btn.diff.sel{filter:brightness(1.5) drop-shadow(0 0 9px rgba(255,70,70,.55));}
 .wm-btn.diff.sel::before{content:'»';position:absolute;left:-1.1em;top:50%;transform:translateY(-50%);color:#ff5555;font-weight:bold;text-shadow:0 0 8px rgba(255,0,0,.8);}
 .wm-btn.diff.deny{animation:wm-deny .45s;}
 @keyframes wm-deny{0%,100%{transform:translateX(0);}20%{transform:translateX(-7px);}40%{transform:translateX(6px);}60%{transform:translateX(-4px);}80%{transform:translateX(3px);}}
 
-/* ИГРАТЬ: сложности горизонтально, ИГРАТЬ снизу по центру, НАЗАД в левом углу */
-.wm-diffrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:clamp(8px,2.6vw,26px);margin:1vh 0 3vh;}
-.wm-playbar{position:absolute;bottom:-2vh;left:0;width:100%;display:flex;justify-content:center;}
-.wm-corner{position:absolute;bottom:-2vh;left:-4vw;}
-.wm-layout-play{min-height:52vh;justify-content:flex-start;}
-.wm-layout-settings{min-height:56vh;justify-content:flex-start;}
+/* ИГРАТЬ: сложности горизонтально по центру, ИГРАТЬ снизу по центру, НАЗАД в левом углу */
+.wm-layout-play{height:100%;justify-content:center;gap:clamp(14px,3.4vh,30px);padding-bottom:13vh;}
+.wm-diffrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:clamp(8px,2.6vw,26px);}
+.wm-playbar{position:absolute;bottom:calc(3.4vh + env(safe-area-inset-bottom));left:0;width:100%;display:flex;justify-content:center;}
+.wm-corner{position:absolute;bottom:calc(3vh + env(safe-area-inset-bottom));left:2vw;}
 
-/* НАСТРОЙКИ: скролл + рисованный скроллбар */
-.wm-scroll{position:relative;width:100%;max-height:52vh;overflow-y:auto;overflow-x:hidden;padding:4px 26px 4px 8px;scrollbar-width:none;-ms-overflow-style:none;}
+/* НАСТРОЙКИ */
+.wm-layout-settings{height:100%;justify-content:flex-start;gap:clamp(8px,1.8vh,14px);padding-bottom:11vh;}
+.wm-scroll{position:relative;width:100%;flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:4px 26px 4px 8px;scrollbar-width:none;-ms-overflow-style:none;}
 .wm-scroll::-webkit-scrollbar{display:none;}
-.wm-scroll-inner{display:flex;flex-direction:column;gap:clamp(8px,1.8vh,14px);padding:6px 0 10px;}
-.wm-sb-track{position:absolute;top:2px;bottom:2px;right:6px;width:12px;opacity:0;transition:opacity .3s;
-  background:repeating-linear-gradient(180deg,rgba(255,255,255,.34) 0 9px,transparent 9px 15px);border-radius:6px;}
-.wm-sb-thumb{position:absolute;left:1px;right:1px;top:0;height:40px;border-radius:7px 9px 8px 10px;
-  background:rgba(255,255,255,.16);
-  border:2px solid rgba(255,255,255,.65);
-  box-shadow:0 0 8px rgba(255,255,255,.25), inset 0 0 6px rgba(255,255,255,.2);}
+.wm-scroll-inner{display:flex;flex-direction:column;gap:clamp(9px,2vh,16px);padding:6px 0 10px;}
+.wm-sb-track{position:absolute;top:2px;bottom:2px;right:5px;width:12px;opacity:0;transition:opacity .3s;background-repeat:no-repeat;background-position:center;background-size:100% 100%;}
+.wm-sb-thumb{position:absolute;right:1px;width:11px;top:0;height:40px;background-repeat:no-repeat;background-size:100% 100%;transition:top .06s linear;cursor:grab;}
+.wm-sb-thumb:active{cursor:grabbing;}
 .wm-setrow{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;transform:rotate(-.4deg);}
 .wm-setrow:nth-child(even){transform:rotate(.4deg);}
 .wm-setctl{display:flex;align-items:center;gap:12px;}
@@ -638,14 +726,16 @@ const CSS_TEXT = `
 .wm-arrow:hover{transform:scale(1.3);filter:brightness(1.7) drop-shadow(0 0 6px rgba(255,255,255,.5));}
 .wm-setval{min-width:8ch;display:flex;justify-content:center;}
 
-.wm-footer{position:absolute;bottom:8px;width:100%;display:flex;justify-content:center;z-index:4;opacity:.8;}
-.wm-toast{position:absolute;left:50%;bottom:12vh;transform:translateX(-50%) translateY(10px);z-index:9;background:rgba(20,8,14,.9);border:1px solid #5a2020;padding:10px 18px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .3s,transform .3s;}
+/* футер: мел + строка версии системным шрифтом */
+.wm-footer{position:absolute;bottom:calc(6px + env(safe-area-inset-bottom));left:0;width:100%;display:flex;flex-direction:column;align-items:center;gap:3px;z-index:6;pointer-events:none;}
+.wm-ver{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:11px;line-height:1.2;color:#9a9a9a;letter-spacing:.02em;text-shadow:0 1px 3px rgba(0,0,0,.8);}
+.wm-toast{position:absolute;left:50%;bottom:13vh;transform:translateX(-50%) translateY(10px);z-index:9;background:rgba(20,8,14,.9);border:1px solid #5a2020;padding:10px 18px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .3s,transform .3s;}
 .wm-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 .wm-veil{position:absolute;inset:0;z-index:50;pointer-events:none;opacity:1;}
 
 @keyframes wm-drop{0%{opacity:0;transform:translateY(20px) scale(.95);}60%{opacity:1;transform:translateY(-2px) scale(1.02);}100%{opacity:1;transform:translateY(0) scale(1);}}
 @keyframes wm-fall{0%{opacity:1;transform:translateY(0);}100%{opacity:0;transform:translateY(26px) scale(.94);}}
-@media (prefers-reduced-motion:reduce){.wm-bg-slide,.wm-logo-unroll,.wm-btn,.wm-bg-grain,.wm-bg-scan{transition-duration:.001s!important;animation:none!important;}}
+@media (prefers-reduced-motion:reduce){.wm-bg-slide,.wm-logo-unroll,.wm-btn,.wm-bg-grain,.wm-bg-scan,.wm-bg-flick{transition-duration:.001s!important;animation:none!important;}}
 `;
 
 window.Menu = Menu;

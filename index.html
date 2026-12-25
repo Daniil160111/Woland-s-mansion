@@ -21,25 +21,14 @@
 html,body{width:100%;height:100%;overflow:hidden;background:#050407;color:#fff;touch-action:none;}
 img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
-#toast{
-  position:fixed;left:50%;bottom:calc(52px + env(safe-area-inset-bottom));
-  transform:translateX(-50%) translateY(16px);
-  z-index:9999;max-width:min(86vw,480px);
-  background:rgba(42,42,46,.94);color:#f2f2f4;
-  padding:13px 24px;border-radius:26px;
-  font-size:14px;line-height:1.35;text-align:center;
-  box-shadow:0 6px 24px rgba(0,0,0,.5);
-  opacity:0;visibility:hidden;pointer-events:none;
-  transition:opacity .25s cubic-bezier(.4,0,.2,1),transform .25s cubic-bezier(.4,0,.2,1),visibility .25s;
-}
+#toast{position:fixed;left:50%;bottom:calc(52px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(16px);z-index:9999;max-width:min(86vw,480px);background:rgba(42,42,46,.94);color:#f2f2f4;padding:13px 24px;border-radius:26px;font-size:14px;line-height:1.35;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.5);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s cubic-bezier(.4,0,.2,1),transform .25s cubic-bezier(.4,0,.2,1),visibility .25s;}
 #toast.show{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0);}
 
 .screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .3s ease,visibility .3s ease;padding:20px;text-align:center;}
 .screen.active{opacity:1;visibility:visible;pointer-events:auto;}
 #screen-l1{background:#000;padding:0;z-index:200;transition:none;}
-#screen-l1.active{transition:none;}
 .l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:1;transition:none;}
-.l-image.visible{opacity:1;transition:none;}
+.l-image.visible{opacity:1;}
 
 #install-screen{background:radial-gradient(ellipse at center,#201020,#050407 75%);overflow-y:auto;justify-content:flex-start;padding-top:5vh;z-index:110;}
 .install-content{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;max-width:600px;margin:auto 0;gap:15px;}
@@ -53,62 +42,53 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .btn{padding:12px 30px;font-size:16px;background:linear-gradient(135deg,#800000,#400000);color:#fff;border:2px solid #f00;border-radius:10px;cursor:pointer;box-shadow:0 0 15px rgba(255,0,0,.4);width:100%;max-width:300px;}
 .btn.ghost{background:transparent;color:#bbb;border:1.5px solid #555;box-shadow:none;margin-top:6px;}
 #footer-credit{position:absolute;bottom:15px;width:100%;text-align:center;font-size:12px;color:#555;}
-#install-btn{display:none;}
-#install-skip{display:none;}
+#install-btn,#install-skip{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
 
-/* ★ ДИСКЛЕЙМЕР: БЕЗ дрожи, только бегущие полосы + виньетка ★ */
+/* ДИСКЛЕЙМЕР */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease,transform .3s ease;}
 #disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
-@keyframes disc-in{
-  0%{opacity:0;transform:scale(1.06);filter:blur(14px) brightness(2.0);}
-  10%{opacity:.6;}16%{opacity:1;}
-  60%{transform:scale(1.01);filter:blur(0) brightness(1.05);}
-  100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1);}
-}
+@keyframes disc-in{0%{opacity:0;transform:scale(1.06);filter:blur(14px) brightness(2.0);}10%{opacity:.6;}16%{opacity:1;}60%{transform:scale(1.01);filter:blur(0) brightness(1.05);}100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1);}}
 #disclaimer-screen.glitch-on #disclaimer-img{filter:contrast(1.08) saturate(1.15);}
-#disclaimer-screen.glitch-on::before{
-  content:'';position:absolute;inset:0;z-index:2;pointer-events:none;
-  background:repeating-linear-gradient(0deg, rgba(255,255,255,.09) 0 1px, transparent 1px 3px);
-  opacity:.55;animation: disc-scanlines 0.18s steps(2) infinite;mix-blend-mode: overlay;
-}
-@keyframes disc-scanlines { 0% { transform: translateY(0); } 100% { transform: translateY(3px); } }
-#disclaimer-screen.glitch-on::after{
-  content:'';position:absolute;inset:0;z-index:3;pointer-events:none;
-  background:radial-gradient(ellipse at center, transparent 32%, rgba(0,0,0,.55) 100%);
-  animation: disc-vignette 2.4s ease both;
-}
-@keyframes disc-vignette { 0% { opacity: 0; } 25% { opacity: .85; } 100% { opacity: .6; } }
+#disclaimer-screen.glitch-on::before{content:'';position:absolute;inset:0;z-index:2;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.09) 0 1px,transparent 1px 3px);opacity:.55;animation:disc-scanlines .18s steps(2) infinite;mix-blend-mode:overlay;}
+@keyframes disc-scanlines{0%{transform:translateY(0);}100%{transform:translateY(3px);}}
+#disclaimer-screen.glitch-on::after{content:'';position:absolute;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at center,transparent 32%,rgba(0,0,0,.55) 100%);animation:disc-vignette 2.4s ease both;}
+@keyframes disc-vignette{0%{opacity:0;}25%{opacity:.85;}100%{opacity:.6;}}
 .disc-scan{position:absolute;inset:0;pointer-events:none;opacity:.16;z-index:3;background:repeating-linear-gradient(0deg,rgba(255,255,255,.14) 0 1px,transparent 1px 3px);}
 #disclaimer-screen.active .disc-scan{animation:disc-scan 2.4s linear both;}
 @keyframes disc-scan{0%{transform:translateY(-3%);opacity:.3;}100%{transform:translateY(3%);opacity:.12;}}
-#disclaimer-screen.out #disclaimer-img{transition:filter .3s ease,transform .3s ease;filter:blur(6px) brightness(1.5);transform:scale(1.04);}
+#disclaimer-screen.out #disclaimer-img{filter:blur(6px) brightness(1.5);transform:scale(1.04);}
 #disclaimer-screen.out .disc-scan{opacity:0!important;transition:opacity .2s ease;}
 
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;}
 
-#loading-screen{background:#000;z-index:90;padding:0;overflow:hidden;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
+/* ★ ЗАГРУЗКА: пентаграмма справа вверху, под ней статус / счётчики / МБ ★ */
+#loading-screen{background:#000;z-index:90;padding:0;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
 #loading-screen.active{opacity:1;}
-#load-gl{position:absolute;inset:0;width:100%;height:100%;z-index:0;display:block;}
-#load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,.5) 0%,rgba(75,0,0,.72) 60%,rgba(28,0,0,.9) 100%);transition:opacity 1.5s cubic-bezier(.4,0,.2,1);}
+#load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,.45) 0%,rgba(28,0,0,.9) 100%);transition:opacity 1.2s ease;}
 #loading-screen.err #load-redveil{opacity:1;}
-#load-status{position:absolute;bottom:22px;right:22px;z-index:3;text-align:right;font-size:13px;line-height:1.7;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.95);max-width:min(62vw,360px);}
-#load-line1,#load-line2{display:block;font-weight:bold;}
-#load-line3{display:none;color:#ff5555;font-weight:bold;}
-#load-line4{display:none;color:#88ccff;font-size:11px;margin-top:4px;}
-#load-line4.on{display:block;}
-#load-eta{display:none;color:#aaa;font-size:10px;margin-top:2px;font-style:italic;}
-#load-eta.on{display:block;}
-#load-retry-wrap{display:none;margin-top:10px;}
-#load-retry{background:rgba(120,0,0,.8);border:2px solid #ff3333;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:13px;font-weight:bold;letter-spacing:1px;transition:background .2s,transform .1s;pointer-events:auto;}
-#load-retry:hover{background:rgba(180,0,0,.9);}
-#load-retry:active{transform:scale(.96);}
-#loading-screen.err #load-line1,#loading-screen.err #load-line2{color:#ff6b6b;}
-#loading-screen.err #load-line3{display:block;}
+#load-panel{position:absolute;top:calc(14px + env(safe-area-inset-top));right:16px;z-index:3;display:flex;flex-direction:column;align-items:flex-end;gap:7px;text-align:right;max-width:min(72vw,340px);}
+#pent-wrap{width:76px;height:76px;filter:drop-shadow(0 0 9px rgba(160,0,0,.55));}
+#pent-svg{width:100%;height:100%;transform-origin:50% 50%;animation:pent-spin .56s steps(10) infinite;}
+@keyframes pent-spin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}
+#pent-wrap.idle #pent-svg{animation:none;transform:rotate(0deg);}
+#pent-wrap.err #pent-svg{animation:pent-jit .12s steps(2) infinite;}
+@keyframes pent-jit{0%{transform:rotate(0deg) scale(1);}50%{transform:rotate(5deg) scale(1.07);}100%{transform:rotate(-4deg) scale(.97);}}
+#load-line1{font-size:14px;font-weight:bold;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.95);}
+#load-line2{font-size:12px;color:#cbb6dd;text-shadow:0 2px 6px rgba(0,0,0,.95);}
+#load-line3{display:none;font-size:12px;color:#88ccff;font-weight:bold;text-shadow:0 2px 6px rgba(0,0,0,.95);}
+#load-line3.on{display:block;}
+#load-line4{display:none;font-size:12px;color:#ff5555;font-weight:bold;}
+#loading-screen.err #load-line4{display:block;}
+#loading-screen.err #load-line1{color:#ff6b6b;}
+#load-retry-wrap{display:none;margin-top:4px;}
 #loading-screen.err #load-retry-wrap{display:block;}
+#load-retry{background:rgba(120,0,0,.8);border:2px solid #ff3333;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:13px;font-weight:bold;letter-spacing:1px;pointer-events:auto;}
+#load-retry:active{transform:scale(.96);}
 
+/* ВОССТАНОВЛЕНИЕ */
 #recovery-screen{background:rgba(5,4,7,.985);z-index:9500;justify-content:flex-start;padding:0;overflow:hidden;}
 .rec-head{width:100%;padding:calc(16px + env(safe-area-inset-top)) 20px 12px;background:linear-gradient(180deg,rgba(60,0,0,.6),transparent);border-bottom:1px solid #4a1515;flex-shrink:0;}
 .rec-title{font-size:19px;color:#ff7777;letter-spacing:3px;text-shadow:0 0 14px rgba(255,0,0,.6);}
@@ -157,8 +137,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
 @media (prefers-reduced-motion:reduce){
   #disclaimer-screen.active #disclaimer-img,.disc-scan{animation:none!important;}
-  #disclaimer-screen.active #disclaimer-img{opacity:1;transform:none;filter:none;}
-  #disclaimer-screen.glitch-on::before,#disclaimer-screen.glitch-on::after{animation:none !important;opacity:0;}
+  #pent-svg{animation-duration:2.4s;}
 }
 </style>
 </head>
@@ -166,11 +145,11 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
 <div id="toast" role="status"></div>
 
-<section id="screen-l1" class="screen"><img id="img-l1" class="l-image" src="./Текстуры/Меню/L1-1.jpg" alt="L1" onerror="this.style.display='none';"></section>
+<section id="screen-l1" class="screen"><img id="img-l1" class="l-image" src="./Текстуры/Логотип/L1-1.jpg" alt="L1" onerror="this.style.display='none';"></section>
 
 <section id="install-screen" class="screen">
   <div class="install-content">
-    <img src="./Текстуры/Меню/Название.jpg" alt="Woland's Mansion" onerror="this.hidden=true">
+    <img src="./Текстуры/Меню/Название.png" alt="Woland's Mansion" onerror="this.hidden=true">
     <p data-i18n="install_hint">Для комфортной игры на телефоне установите приложение.</p>
     <div class="install-card"><strong>iPhone / iPad (Safari)</strong><span data-i18n="ios_text">Поделиться → На экран "Домой"</span></div>
     <div class="install-card"><strong>Android (Chrome / Samsung)</strong><span data-i18n="android_text">Меню (⋮) → Установить приложение</span></div>
@@ -184,19 +163,31 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 </section>
 
 <section id="disclaimer-screen" class="screen">
-  <img id="disclaimer-img" src="./Текстуры/Меню/Дисклеймер.jpg" alt="Disclaimer" onerror="this.style.display='none';">
+  <img id="disclaimer-img" src="./Текстуры/Логотип/Дисклеймер.jpg" alt="Disclaimer" onerror="this.style.display='none';">
   <div class="disc-scan"></div>
 </section>
 
 <section id="loading-screen" class="screen">
-  <canvas id="load-gl"></canvas>
   <div id="load-redveil"></div>
-  <div id="load-status">
+  <div id="load-panel">
+    <div id="pent-wrap">
+      <svg id="pent-svg" viewBox="0 0 100 100" aria-hidden="true">
+        <defs>
+          <filter id="grunge" x="-20%" y="-20%" width="140%" height="140%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" result="n"/>
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="2.4"/>
+          </filter>
+        </defs>
+        <g filter="url(#grunge)" stroke="#a40000" fill="none" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="50" cy="50" r="42"/>
+          <path d="M50 8 L20.6 91 L96 39.5 L4 39.5 L79.4 91 Z"/>
+        </g>
+      </svg>
+    </div>
     <span id="load-line1">Проверка...</span>
     <span id="load-line2"></span>
     <span id="load-line3"></span>
     <span id="load-line4"></span>
-    <span id="load-eta"></span>
     <span id="load-retry-wrap"><button id="load-retry" type="button">Повторить</button></span>
   </div>
 </section>
@@ -210,12 +201,10 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
     <button class="rec-btn" data-rec="restart-boot">🔄 Перезагрузиться на экран запуска</button>
     <button class="rec-btn" data-rec="restart-recovery">🛠 Перезагрузиться в «Восстановительный режим»</button>
     <button class="rec-btn" data-rec="check-media">🔍 Проверить медиа-данные</button>
-
     <div class="rec-btn section">📥 Логи</div>
     <button class="rec-btn" data-rec="save-logs-all">📥 Сохранить всю историю логов</button>
     <button class="rec-btn" data-rec="save-logs-session">📄 Сохранить логи текущей сессии</button>
     <button class="rec-btn" data-rec="save-logs-range">🕒 Сохранить логи с выбором времени</button>
-
     <div class="rec-btn section">🧹 Очистка</div>
     <button class="rec-btn danger" data-rec="wipe-all">☢ Очистить все данные (кэш, временные данные, настройки, прогресс, логи)</button>
     <button class="rec-btn warn" data-rec="wipe-temp">🗂 Очистить временные данные (обновление блоков, медиа и логи сохранятся)</button>
@@ -233,14 +222,8 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
     <div class="rec-panel-body">
       <div class="log-form">
         <div class="log-info" id="lg-all-count">Записей: —</div>
-        <div class="log-actions">
-          <button id="lg-all-download">Всё (.txt)</button>
-          <button id="lg-all-download-json">Всё (.json)</button>
-        </div>
-        <div class="log-actions">
-          <button id="lg-all-errors-download">Только ошибки (.txt)</button>
-          <button id="lg-all-errors-download-json">Только ошибки (.json)</button>
-        </div>
+        <div class="log-actions"><button id="lg-all-download">Всё (.txt)</button><button id="lg-all-download-json">Всё (.json)</button></div>
+        <div class="log-actions"><button id="lg-all-errors-download">Только ошибки (.txt)</button><button id="lg-all-errors-download-json">Только ошибки (.json)</button></div>
       </div>
     </div>
   </div>
@@ -250,14 +233,8 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
     <div class="rec-panel-body">
       <div class="log-form">
         <div class="log-info" id="lg-session-count">Записей: —</div>
-        <div class="log-actions">
-          <button id="lg-session-download">Всё (.txt)</button>
-          <button id="lg-session-download-json">Всё (.json)</button>
-        </div>
-        <div class="log-actions">
-          <button id="lg-session-errors-download">Только ошибки (.txt)</button>
-          <button id="lg-session-errors-download-json">Только ошибки (.json)</button>
-        </div>
+        <div class="log-actions"><button id="lg-session-download">Всё (.txt)</button><button id="lg-session-download-json">Всё (.json)</button></div>
+        <div class="log-actions"><button id="lg-session-errors-download">Только ошибки (.txt)</button><button id="lg-session-errors-download-json">Только ошибки (.json)</button></div>
       </div>
     </div>
   </div>
@@ -275,14 +252,8 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
           <div class="log-field"><label>До (время)</label><input type="time" id="lg-range-to-time" value="23:59"></div>
         </div>
         <div class="log-info" id="lg-range-count">Записей: —</div>
-        <div class="log-actions">
-          <button id="lg-range-download">Всё (.txt)</button>
-          <button id="lg-range-download-json">Всё (.json)</button>
-        </div>
-        <div class="log-actions">
-          <button id="lg-range-errors-download">Только ошибки (.txt)</button>
-          <button id="lg-range-errors-download-json">Только ошибки (.json)</button>
-        </div>
+        <div class="log-actions"><button id="lg-range-download">Всё (.txt)</button><button id="lg-range-download-json">Всё (.json)</button></div>
+        <div class="log-actions"><button id="lg-range-errors-download">Только ошибки (.txt)</button><button id="lg-range-errors-download-json">Только ошибки (.json)</button></div>
       </div>
     </div>
   </div>
@@ -295,1589 +266,408 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 <script type="module">
 'use strict';
 
-const L = (a, m, c, e, lv) => {
-  try { if (!window.WLogs) return;
-    (lv === 'error' ? WLogs.error : lv === 'warn' ? WLogs.warn : lv === 'debug' ? WLogs.debug : WLogs.info)('index', a, m, c, e);
-  } catch (x) {}
-};
-L('boot', 'запуск приложения', ["'use strict'"]);
+/* ================= утилиты ================= */
+const L=(a,m,c,e,lv)=>{try{if(!window.WLogs)return;(lv==='error'?WLogs.error:lv==='warn'?WLogs.warn:lv==='debug'?WLogs.debug:WLogs.info)('index',a,m,c,e);}catch(x){}};
+L('boot','запуск приложения',["'use strict'"]);
+const $=id=>document.getElementById(id);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+let toastTimer=null;
+function showToast(t,ms=1600){const e=$('toast');if(!e)return;e.textContent=t;e.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>e.classList.remove('show'),ms);L('toast',t,['showToast'],null,'debug');}
+document.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('dragstart',e=>e.preventDefault());
+document.addEventListener('selectstart',e=>e.preventDefault());
+if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(e=>L('sw-register','SW не зарегистрирован',["register('./sw.js')"],e,'warn'));}
 
-const $ = id => document.getElementById(id);
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+/* ================= i18n / установка ================= */
+const translations={
+ ru:{install_hint:"Для комфортной игры на телефоне установите приложение.",ios_text:"Поделиться → На экран 'Домой'",android_text:"Меню (⋮) → Установить приложение",install_btn:"Установить приложение"},
+ en:{install_hint:"For the best experience on mobile, install the app.",ios_text:"Share → Add to Home Screen",android_text:"Menu (⋮) → Install app",install_btn:"Install App"},
+ fr:{install_hint:"Pour une meilleure expérience, installez l'application.",ios_text:"Partager → Sur l'écran d'accueil",android_text:"Menu (⋮) → Installer l'application",install_btn:"Installer l'App"},
+ es:{install_hint:"Para una mejor experiencia, instala la aplicación.",ios_text:"Compartir → Añadir a pantalla de inicio",android_text:"Menú (⋮) → Instalar la aplicación",install_btn:"Instalar App"},
+ it:{install_hint:"Per un'esperienza migliore, installa l'app.",ios_text:"Condividi → Aggiungi alla schermata Home",android_text:"Menu (⋮) → Installa app",install_btn:"Installa App"}};
+let currentLang='ru';
+async function setLanguage(lang,force=false){if(currentLang===lang&&!force)return;currentLang=lang;document.querySelectorAll('.lang-btn').forEach(b=>b.classList.toggle('active',b.dataset.lang===lang));const els=document.querySelectorAll('[data-i18n]');els.forEach(el=>el.style.opacity='0');await sleep(250);els.forEach(el=>{const k=el.dataset.i18n;if(translations[lang][k])el.textContent=translations[lang][k];el.style.opacity='1';});L('set-language','язык: '+lang,['setLanguage']);}
+document.querySelectorAll('.lang-btn').forEach(b=>b.addEventListener('click',()=>setLanguage(b.dataset.lang)));
+function isPWA(){return matchMedia('(display-mode: standalone)').matches||matchMedia('(display-mode: fullscreen)').matches||navigator.standalone===true;}
+function isMobile(){return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||((navigator.maxTouchPoints||0)>0&&matchMedia('(pointer: coarse)').matches);}
+let deferredPrompt=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('install-btn').style.display='inline-block';$('install-skip').style.display='inline-block';L('install-prompt','доступна установка PWA');});
+$('install-btn').addEventListener('click',async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('install-btn').style.display='none';L('install-click','установка запущена');}continueAfterInstall();});
+$('install-skip').addEventListener('click',()=>{L('install-skip','установка пропущена');sessionStorage.setItem('wm_skip_install','1');continueAfterInstall();});
+let installPromptTimer=null;
+function continueAfterInstall(){if(installPromptTimer){clearTimeout(installPromptTimer);installPromptTimer=null;}activateScreen(null);runAfterInstall();}
+const activateScreen=id=>{document.querySelectorAll('.screen').forEach(el=>el.classList.remove('active'));if(id)$(id).classList.add('active');L('activate-screen','экран: '+(id||'none'),['activateScreen(id)']);};
 
-let toastTimer = null;
-function showToast(text, ms = 1600) {
-  const t = $('toast');
-  t.textContent = text;
-  t.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
-  L('toast', text, ['showToast(text, ms)'], null, 'debug');
+/* ================= заморозка + 7 тапов ================= */
+const DEV_TAPS=7;let devTapCount=0,devTapTimer=null,FROZEN=false,recoveryReturnScreen='screen-l1';
+function freezeApp(){FROZEN=true;L('freeze','приложение заморожено');}
+function unfreezeApp(){FROZEN=false;L('unfreeze','приложение разморожено');}
+function openRecovery(){freezeApp();const cur=document.querySelector('.screen.active');recoveryReturnScreen=cur?cur.id:'screen-l1';activateScreen('recovery-screen');closeAllPanels();showToast('Меню восстановления открыто!',2000);L('recovery-open','открыто (7 тапов)');}
+function registerDevTap(){devTapCount++;clearTimeout(devTapTimer);devTapTimer=setTimeout(()=>{devTapCount=0;},1000);const left=DEV_TAPS-devTapCount;if(devTapCount>=3&&left>0)showToast('Осталось нажатий: '+left,1100);L('dev-tap','тап: '+devTapCount+'/'+DEV_TAPS);if(devTapCount>=DEV_TAPS){devTapCount=0;clearTimeout(devTapTimer);openRecovery();}}
+
+/* ================= настройки + звук ================= */
+let SettingsModule=null;
+try{const mod=await import('./Фон/settings-manager.js');SettingsModule=mod.Settings;SettingsModule.init();L('settings-init','менеджер настроек инициализирован');}
+catch(e){L('settings-init','менеджер не загружен',[],e,'error');if(window.WError)WError.blockLoad('settings-manager.js',e);}
+await import('./Фон/sounds.js').catch(e=>L('sounds-import','звуковой движок не загружен',[],e,'error'));
+async function safeInitAudio(){
+ const eng=window.SoundsEngine;if(!eng)return false;
+ try{if(eng.unlock)eng.unlock();}catch(e){}
+ try{if(typeof eng.init==='function')await eng.init();if(eng.ctx&&eng.ctx.state==='suspended'){try{await eng.ctx.resume();}catch(e){}}return !!eng.ctx;}
+ catch(e){
+  L('sounds-safe-init','SoundsEngine.init() упал, базовый AudioContext',[],e,'warn');
+  try{const Ctx=window.AudioContext||window.webkitAudioContext;if(Ctx&&!eng.ctx)eng.ctx=new Ctx();if(eng.ctx&&eng.ctx.state==='suspended')await eng.ctx.resume().catch(()=>{});if(!eng.loadedBuffers)eng.loadedBuffers={};if(!eng.normGain)eng.normGain={};return !!eng.ctx;}
+  catch(e2){return false;}}
 }
 
-document.addEventListener('contextmenu', e => e.preventDefault());
-document.addEventListener('dragstart', e => e.preventDefault());
-document.addEventListener('selectstart', e => e.preventDefault());
+/* ================= IndexedDB v2 (файлы + WAV) ================= */
+const DB_NAME='woland_assets',DB_VER=2,STORE='files';let db=null;
+function initDB(){return new Promise((resolve,reject)=>{if(db)return resolve();let rq;try{rq=indexedDB.open(DB_NAME,DB_VER);}catch(e){return reject(e);}
+ rq.onupgradeneeded=e=>{const d=e.target.result;if(d.objectStoreNames.contains(STORE))d.deleteObjectStore(STORE);d.createObjectStore(STORE,{keyPath:'id'});};
+ rq.onsuccess=()=>{db=rq.result;db.onversionchange=()=>{try{db.close();}catch(e){}db=null;};resolve();};
+ rq.onerror=()=>reject(rq.error||new Error('IDB open'));rq.onblocked=()=>reject(new Error('IDB blocked'));});}
+function getAsset(id){return new Promise(res=>{if(!db)return res(null);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).get(id);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null);}catch(e){res(null);}});}
+function putAsset(rec){return new Promise((res,rej)=>{if(!db)return rej(new Error('no db'));try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(rec);tx.oncomplete=()=>res(true);tx.onerror=()=>rej(tx.error||new Error('IDB write'));tx.onabort=()=>rej(tx.error||new Error('IDB abort'));}catch(e){rej(e);}});}
+function deleteAsset(id){return new Promise(res=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(id);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);}catch(e){res(false);}});}
+function allRecords(){return new Promise(res=>{if(!db)return res([]);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>res([]);}catch(e){res([]);}});}
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(e => L('sw-register', 'SW не зарегистрирован', ["register('./sw.js')"], e, 'warn'));
+/* ================= манифест ================= */
+let MANIFEST=null;
+async function fetchManifest(){if(MANIFEST)return MANIFEST;const r=await fetch('./load.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);MANIFEST=await r.json();return MANIFEST;}
+async function buildQueue(){const m=await fetchManifest();return [
+ ...Object.entries(m.sounds||{}).map(([id,d])=>({id,url:d.url,size:d.size||0,type:'Звуки',kind:'audio'})),
+ ...Object.entries(m.textures||{}).map(([id,d])=>({id,url:d.url,size:d.size||0,type:'Текстуры',kind:'image'}))];}
+
+/* ================= форматы / WAV ================= */
+async function sniff(blob){try{const u=new Uint8Array(await blob.slice(0,12).arrayBuffer());const s4=String.fromCharCode(u[0],u[1],u[2],u[3]);
+ if(s4==='RIFF'&&String.fromCharCode(u[8],u[9],u[10],u[11])==='WAVE')return 'wav';
+ if(s4==='OggS')return 'ogg';
+ if((u[0]===0xFF&&(u[1]&0xE0)===0xE0)||s4.slice(0,3)==='ID3')return 'mp3';
+ if(u[0]===0x1A&&u[1]===0x45)return 'opus';
+ if(u[0]===0x89&&u[1]===0x50)return 'png';
+ if(u[0]===0xFF&&u[1]===0xD8)return 'jpg';
+ return 'other';}catch(e){return 'other';}}
+const sizeOk=(a,b)=>b<=0?true:Math.abs(a-b)<=Math.max(4096,b*0.02);
+const isWavUrl=u=>/\.wav$/i.test(u);
+function encodeWAV(buf){
+ const nCh=buf.numberOfChannels,sr=buf.sampleRate,len=buf.length;
+ const bytes=44+len*nCh*2,ab=new ArrayBuffer(bytes),v=new DataView(ab);
+ const ws=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+ ws(0,'RIFF');v.setUint32(4,bytes-8,true);ws(8,'WAVE');ws(12,'fmt ');v.setUint32(16,16,true);
+ v.setUint16(20,1,true);v.setUint16(22,nCh,true);v.setUint32(24,sr,true);v.setUint32(28,sr*nCh*2,true);
+ v.setUint16(32,nCh*2,true);v.setUint16(34,16,true);ws(36,'data');v.setUint32(40,len*nCh*2,true);
+ let off=44;const chans=[];for(let c=0;c<nCh;c++)chans.push(buf.getChannelData(c));
+ for(let i=0;i<len;i++)for(let c=0;c<nCh;c++){const s=clamp(chans[c][i],-1,1);v.setInt16(off,s<0?s*0x8000:s*0x7FFF,true);off+=2;}
+ return new Blob([ab],{type:'audio/wav'});}
+
+/* ================= fetch с повторами ================= */
+const MAX_RETRY=3;
+async function fetchWithRetry(url,onBytes){
+ let lastErr=null;
+ for(let a=0;a<MAX_RETRY;a++){
+  try{
+   const res=await fetch(url,{cache:'no-store'});
+   if(!res.ok){if(res.status===404){const e=new Error('404');e.missing=true;throw e;}lastErr=new Error('HTTP '+res.status);await sleep(400*(a+1));continue;}
+   if(!res.body){const b=await res.blob();if(onBytes)onBytes(b.size);return b;}
+   const rd=res.body.getReader(),chunks=[];let got=0;
+   for(;;){const{done,value}=await rd.read();if(done)break;chunks.push(value);got+=value.length;if(onBytes)onBytes(value.length);}
+   return new Blob(chunks);
+  }catch(e){lastErr=e;if(e.missing)throw e;await sleep(400*(a+1));}
+ }
+ throw lastErr||new Error('fetch fail');
 }
+function classifyError(e){if(!e)return 'unknown';if(e.missing||/404/.test(e.message||''))return 'missing';if(!navigator.onLine||/network|Failed to fetch|Load failed/i.test(e.message||''))return 'offline';return 'storage';}
 
-// ==================== i18n ====================
-const translations = {
-  ru: { install_hint: "Для комфортной игры на телефоне установите приложение.", ios_text: "Поделиться → На экран 'Домой'", android_text: "Меню (⋮) → Установить приложение", install_btn: "Установить приложение" },
-  en: { install_hint: "For the best experience on mobile, install the app.", ios_text: "Share → Add to Home Screen", android_text: "Menu (⋮) → Install app", install_btn: "Install App" },
-  fr: { install_hint: "Pour une meilleure expérience, installez l'application.", ios_text: "Partager → Sur l'écran d'accueil", android_text: "Menu (⋮) → Installer l'application", install_btn: "Installer l'App" },
-  es: { install_hint: "Para una mejor experiencia, instala la aplicación.", ios_text: "Compartir → Añadir a pantalla de inicio", android_text: "Menú (⋮) → Instalar aplicación", install_btn: "Instalar App" },
-  it: { install_hint: "Per un'esperienza migliore, installa l'app.", ios_text: "Condividi → Aggiungi alla schermata Home", android_text: "Menu (⋮) → Installa app", install_btn: "Installa App" }
-};
-let currentLang = 'ru';
-async function setLanguage(lang, force = false) {
-  if (currentLang === lang && !force) return;
-  currentLang = lang;
-  document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
-  const els = document.querySelectorAll('[data-i18n]');
-  els.forEach(el => el.style.opacity = '0');
-  await new Promise(r => setTimeout(r, 250));
-  els.forEach(el => { const k = el.dataset.i18n; if (translations[lang][k]) el.textContent = translations[lang][k]; el.style.opacity = '1'; });
-  L('set-language', 'язык: ' + lang, ['setLanguage(lang)']);
+/* ================= UI загрузки ================= */
+let LOAD_FAILED=false,LOAD_PAUSED=false;
+const pentWrap=()=>$('pent-wrap');
+function setStatus(t){const e=$('load-line1');if(e)e.textContent=t;}
+function setCounts(s,sT,t,tT){const e=$('load-line2');if(e)e.textContent='Звуки '+s+'/'+sT+' · Текстуры '+t+'/'+tT;}
+function setMB(cur,tot){const e=$('load-line3');if(!e)return;if(tot<=0){e.classList.remove('on');e.textContent='';return;}e.classList.add('on');e.textContent='Скачано '+(cur/1048576).toFixed(1)+' МБ / '+(tot/1048576).toFixed(1)+' МБ';}
+function showLoadError(kind,url){
+ LOAD_FAILED=true;LOAD_PAUSED=true;
+ const ls=$('loading-screen');if(ls)ls.classList.add('err');
+ const p=pentWrap();if(p)p.classList.add('err');
+ const msgs={offline:'Нет соединения с сетью',storage:'Хранилище недоступно или переполнено',missing:'Файл не найден на сервере',unknown:'Ошибка загрузки'};
+ setStatus(msgs[kind]||msgs.unknown);
+ const l4=$('load-line4');if(l4)l4.textContent=(url?('Файл: '+url):'')+(kind==='missing'?'':' · Проверьте интернет и повторите');
+ L('load-error',kind+' | '+(url||''),['showLoadError'],null,'error');
 }
-document.querySelectorAll('.lang-btn').forEach(b => b.addEventListener('click', () => setLanguage(b.dataset.lang)));
+$('load-retry').addEventListener('click',()=>{L('load-retry','повтор',["location.reload()"]);location.reload();});
+window.addEventListener('offline',()=>{L('net-offline','сеть потеряна',[],null,'warn');if($('loading-screen').classList.contains('active')&&!LOAD_FAILED){LOAD_PAUSED=true;setStatus('Нет соединения...');}});
+window.addEventListener('online',()=>{L('net-online','сеть восстановлена');if($('loading-screen').classList.contains('active')&&LOAD_PAUSED&&!LOAD_FAILED){LOAD_PAUSED=false;setStatus('Продолжаем...');}});
 
-function isPWA() { return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true; }
-function isMobile() { return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches); }
+/* музыка загрузки */
+let loadMusicSrc=null;
+async function startLoadMusic(){const eng=window.SoundsEngine;if(!eng)return;try{await safeInitAudio();loadMusicSrc=eng.play('load_theme',{loop:true,type:'music',volume:.8});L('load-music','музыка загрузки запущена');}catch(e){L('load-music-fail','музыка загрузки не запущена',[],e,'warn');}}
+function stopLoadMusic(){const eng=window.SoundsEngine;if(loadMusicSrc&&eng){try{eng.stop(loadMusicSrc);}catch(e){}}loadMusicSrc=null;}
 
-let deferredPrompt = null;
-window.addEventListener('beforeinstallprompt', e => {
-  e.preventDefault(); deferredPrompt = e; $('install-btn').style.display = 'inline-block';
-  $('install-skip').style.display = 'inline-block';
-  L('install-prompt', 'доступна установка PWA', ["addEventListener('beforeinstallprompt')"]);
-});
-$('install-btn').addEventListener('click', async () => {
-  if (deferredPrompt) {
-    deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null;
-    $('install-btn').style.display = 'none';
-    L('install-click', 'установка запущена', ['deferredPrompt.prompt()']);
+/* ================= ★ 5 ФАЗ ЗАГРУЗКИ ★ ================= */
+async function runLoader(){
+ await initDB();
+ const queue=await buildQueue();
+ const sndTot=queue.filter(i=>i.kind==='audio').length,texTot=queue.length-sndTot;
+ let sndDone=0,texDone=0;
+ const bump=it=>{if(it.kind==='audio')sndDone++;else texDone++;setCounts(sndDone,sndTot,texDone,texTot);};
+
+ /* ---- ФАЗА 1: ПРОВЕРКА (скачано / целостно / формат / размер) ---- */
+ setStatus('Проверка...');setCounts(0,sndTot,0,texTot);setMB(0,0);
+ const needDownload=[];
+ for(const it of queue){
+  if(LOAD_FAILED)return;
+  const rec=await getAsset(it.id);
+  if(!rec||!rec.blob||rec.blob.size<16){needDownload.push(it);continue;}
+  const fmt=await sniff(rec.blob);
+  if(it.kind==='audio'){
+   if(fmt==='other'){await deleteAsset(it.id);needDownload.push(it);continue;}
+   if(rec.blobIsWav&&fmt==='wav'&&sizeOk(rec.srcSize||rec.blob.size,it.size)){bump(it);continue;}
+   if(!rec.blobIsWav&&(fmt==='mp3'||fmt==='ogg'||fmt==='opus'))continue; // скачано, ждёт декодирования
+   await deleteAsset(it.id);needDownload.push(it);
+  }else{
+   if((fmt==='jpg'||fmt==='png')&&sizeOk(rec.blob.size,it.size)){bump(it);continue;}
+   await deleteAsset(it.id);needDownload.push(it);
   }
-  continueAfterInstall();
-});
-$('install-skip').addEventListener('click', () => {
-  L('install-skip', 'пользователь пропустил установку', ['install-skip.click']);
-  sessionStorage.setItem('wm_skip_install', '1');
-  continueAfterInstall();
-});
-let installPromptTimer = null;
+ }
+ L('phase-check','из кэша: '+(sndDone+texDone)+', докачать: '+needDownload.length,['runLoader']);
 
-function continueAfterInstall() {
-  if (installPromptTimer) { clearTimeout(installPromptTimer); installPromptTimer = null; }
-  activateScreen(null);
-  runAfterInstall();
-}
-
-const activateScreen = id => {
-  document.querySelectorAll('.screen').forEach(el => el.classList.remove('active'));
-  if (id) $(id).classList.add('active');
-  L('activate-screen', 'экран: ' + (id || 'none'), ['activateScreen(id)']);
-};
-
-// ==================== ЗАМОРОЗКА + 7 ТАПОВ ====================
-const DEV_TAPS = 7;
-let devTapCount = 0, devTapTimer = null, FROZEN = false, recoveryReturnScreen = 'screen-l1';
-
-function freezeApp() { FROZEN = true; L('freeze', 'приложение заморожено', ['FROZEN = true']); }
-function unfreezeApp() { FROZEN = false; L('unfreeze', 'приложение разморожено', ['FROZEN = false']); }
-function pause(ms) {
-  return new Promise(resolve => {
-    let left = ms, last = performance.now();
-    const step = () => {
-      const now = performance.now();
-      if (!FROZEN) left -= (now - last);
-      last = now;
-      if (left <= 0) resolve();
-      else setTimeout(step, 25);
-    };
-    setTimeout(step, 25);
-  });
-}
-function openRecovery() {
-  freezeApp();
-  const cur = document.querySelector('.screen.active');
-  recoveryReturnScreen = cur ? cur.id : 'screen-l1';
-  activateScreen('recovery-screen');
-  closeAllPanels();
-  showToast('Меню восстановления открыто!', 2000);
-  L('recovery-open', 'меню восстановления открыто (7 тапов)', ['openRecovery()']);
-}
-function registerDevTap() {
-  devTapCount++;
-  clearTimeout(devTapTimer);
-  devTapTimer = setTimeout(() => { devTapCount = 0; }, 1000);
-  const left = DEV_TAPS - devTapCount;
-  if (devTapCount >= 3 && left > 0) showToast('Осталось нажатий: ' + left, 1100);
-  L('dev-tap', 'тап по L1: ' + devTapCount + '/' + DEV_TAPS, ['imgL1 pointerdown', 'devTapCount++']);
-  if (devTapCount >= DEV_TAPS) { devTapCount = 0; clearTimeout(devTapTimer); openRecovery(); }
-}
-
-// ==================== SETTINGS / SOUNDS ====================
-let SettingsModule = null;
-try {
-  const mod = await import('./Фон/settings-manager.js');
-  SettingsModule = mod.Settings;
-  SettingsModule.init();
-  L('settings-init', 'менеджер настроек инициализирован', ["import('./Фон/settings-manager.js')", 'SettingsModule.init()']);
-} catch (e) {
-  L('settings-init', 'менеджер не загружен', ["import('./Фон/settings-manager.js')"], e, 'error');
-  if (window.WError) WError.blockLoad('settings-manager.js', e);
-}
-await import('./Фон/sounds.js').catch(e => L('sounds-import', 'звуковой движок не загружен', ["import('./Фон/sounds.js')"], e, 'error'));
-
-async function safeInitAudio() {
-  const eng = window.SoundsEngine;
-  if (!eng) return false;
-  try { if (eng.unlock) eng.unlock(); } catch (e) {}
-  try {
-    if (typeof eng.init === 'function') await eng.init();
-    if (eng.ctx && eng.ctx.state === 'suspended') {
-      try { await eng.ctx.resume(); } catch (e) {}
-    }
-    return !!eng.ctx;
-  } catch (e) {
-    L('sounds-safe-init', 'SoundsEngine.init() упал, пробуем базовый AudioContext', ['eng.init()'], e, 'warn');
-    try {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (Ctx && !eng.ctx) eng.ctx = new Ctx();
-      if (eng.ctx && eng.ctx.state === 'suspended') await eng.ctx.resume().catch(() => {});
-      if (!eng.loadedBuffers) eng.loadedBuffers = {};
-      if (!eng.normGain) eng.normGain = {};
-      return !!eng.ctx;
-    } catch (e2) { return false; }
+ /* ---- ФАЗА 2: СКАЧИВАНИЕ ---- */
+ if(needDownload.length){
+  const sessionTotal=needDownload.reduce((s,i)=>s+(i.size||0),0);
+  let sessionBytes=0;
+  for(let i=0;i<needDownload.length;i++){
+   if(LOAD_FAILED)return;
+   while(LOAD_PAUSED&&!LOAD_FAILED)await sleep(300);
+   if(LOAD_FAILED)return;
+   const it=needDownload[i];
+   setStatus('Скачивание ['+(i+1)+'/'+needDownload.length+'] '+it.type);
+   let blob=null;
+   try{blob=await fetchWithRetry(it.url,n=>{sessionBytes+=n;setMB(sessionBytes,sessionTotal);});}
+   catch(e){const k=classifyError(e);if(k==='missing'){L('file-404','нет файла: '+it.url,[],e,'warn');continue;}showLoadError(k,it.url);return;}
+   const fmt=await sniff(blob);
+   if(it.kind==='audio'&&fmt==='other'){L('bad-format','странный формат: '+it.id,['sniff'],null,'warn');}
+   if(it.kind==='image'&&fmt!=='jpg'&&fmt!=='png'){L('bad-format','странный формат: '+it.id,['sniff'],null,'warn');}
+   try{await putAsset({id:it.id,url:it.url,kind:it.kind,srcSize:blob.size,blob,blobIsWav:it.kind==='audio'?isWavUrl(it.url):true,t:Date.now()});}
+   catch(e){showLoadError('storage',it.url);return;}
+   bump(it);setMB(sessionBytes,sessionTotal);
   }
-}
+  setMB(0,0);
+ }
 
-// ============================================================================
-// ★ IndexedDB: кэш исходных байт (БЕЗ конвертации в WAV) ★
-// ============================================================================
-const DB_NAME = 'woland_assets';
-const DB_VER = 1;
-const STORE_NAME = 'files';
-let db = null;
-
-function initDB() {
-  return new Promise((resolve, reject) => {
-    if (db) { resolve(); return; }
-    let rq;
-    try { rq = indexedDB.open(DB_NAME, DB_VER); }
-    catch (e) { reject(e); return; }
-    rq.onupgradeneeded = e => {
-      const d = e.target.result;
-      if (!d.objectStoreNames.contains(STORE_NAME)) {
-        d.createObjectStore(STORE_NAME, { keyPath: 'id' });
-      }
-    };
-    rq.onsuccess = () => {
-      db = rq.result;
-      db.onversionchange = () => { try { db.close(); } catch (e) {} db = null; };
-      resolve();
-    };
-    rq.onerror = () => reject(rq.error || new Error('IDB open'));
-    rq.onblocked = () => reject(new Error('IDB blocked'));
-  });
-}
-function getAsset(id) {
-  return new Promise(res => {
-    if (!db) return res(null);
-    try {
-      const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(id);
-      q.onsuccess = () => res(q.result || null);
-      q.onerror = () => res(null);
-    } catch (e) { res(null); }
-  });
-}
-function putAsset(rec) {
-  return new Promise((res, rej) => {
-    if (!db) return rej(new Error('no db'));
-    try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(rec);
-      tx.oncomplete = () => res(true);
-      tx.onerror = () => rej(tx.error || new Error('IDB write'));
-      tx.onabort = () => rej(tx.error || new Error('IDB abort'));
-    } catch (e) { rej(e); }
-  });
-}
-function deleteAsset(id) {
-  return new Promise(res => {
-    if (!db) return res(false);
-    try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(id);
-      tx.oncomplete = () => res(true);
-      tx.onerror = () => res(false);
-    } catch (e) { res(false); }
-  });
-}
-function allKeys() {
-  return new Promise(res => {
-    if (!db) return res([]);
-    try {
-      const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys();
-      q.onsuccess = () => res(q.result || []);
-      q.onerror = () => res([]);
-    } catch (e) { res([]); }
-  });
-}
-function allRecords() {
-  return new Promise(res => {
-    if (!db) return res([]);
-    try {
-      const q = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll();
-      q.onsuccess = () => res(q.result || []);
-      q.onerror = () => res([]);
-    } catch (e) { res([]); }
-  });
-}
-
-// ============================================================================
-// ★ buildQueue читает load.json из корня ★
-// ============================================================================
-const LOAD_MUSIC_ID = 'menu_loading';
-let MANIFEST = null;
-
-async function fetchManifest() {
-  if (MANIFEST) return MANIFEST;
-  const resp = await fetch('./load.json?t=' + Date.now(), { cache: 'no-store' });
-  if (!resp.ok) throw new Error('HTTP ' + resp.status);
-  MANIFEST = await resp.json();
-  return MANIFEST;
-}
-
-async function buildQueue() {
-  const m = await fetchManifest();
-  const list = [
-    ...Object.entries(m.sounds || {}).map(([id, d]) => ({
-      id, url: d.url, size: d.size || 0, type: 'Звуки', kind: 'audio'
-    })),
-    ...Object.entries(m.textures || {}).map(([id, d]) => ({
-      id, url: d.url, size: d.size || 0, type: 'Текстуры',
-      kind: /\.mp4$/i.test(d.url) ? 'video' : 'image'
-    }))
-  ];
-  return list;
-}
-
-// ============================================================================
-// ★ fetch с повторами и прогрессом ★
-// ============================================================================
-const MAX_RETRY = 3;
-const MAX_FAILED = 10;
-
-async function fetchWithRetry(url, onBytes) {
-  let last = null;
-  for (let a = 0; a < MAX_RETRY; a++) {
-    if (LOAD_FAILED) return null;
-    while (LOAD_PAUSED && !LOAD_FAILED) { await new Promise(r => setTimeout(r, 300)); }
-    if (LOAD_FAILED) return null;
-    if (navigator.onLine === false) { last = new Error('offline'); break; }
-    try {
-      currentAbort = new AbortController();
-      const ctrl = currentAbort;
-      const to = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 25000);
-      const res = await fetch(url, { signal: ctrl.signal });
-      clearTimeout(to);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      let blob;
-      if (res.body && res.body.getReader) {
-        const reader = res.body.getReader();
-        const chunks = []; let received = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          chunks.push(value); received += value.length;
-          onBytes && onBytes(value.length);
-        }
-        blob = new Blob(chunks, { type: res.headers.get('content-type') || 'application/octet-stream' });
-      } else {
-        blob = await res.blob();
-        onBytes && onBytes(blob.size);
-      }
-      currentAbort = null;
-      return blob;
-    } catch (e) {
-      currentAbort = null; last = e;
-      const kind = classifyError(e);
-      if (kind === 'offline' || kind === 'net') {
-        LOAD_PAUSED = true;
-        uiSet('line1', 'Восстанавливаем соединение...');
-        break;
-      }
-      if (kind === 'missing' || kind === 'quota' || kind === 'memory') break;
-      if (a < MAX_RETRY - 1) await new Promise(r => setTimeout(r, 700 * Math.pow(2, a)));
-    }
+ /* ---- ФАЗА 3: ДЕКОДИРОВАНИЕ (mp3/ogg/opus → WAV, .wav пропускаются) ---- */
+ if(!window.SoundsEngine||!window.SoundsEngine.ctx)await safeInitAudio();
+ const eng=window.SoundsEngine;
+ const toDecode=[];
+ for(const it of queue){
+  if(it.kind!=='audio'||isWavUrl(it.url))continue;
+  const rec=await getAsset(it.id);
+  if(rec&&!rec.blobIsWav)toDecode.push(it);
+ }
+ if(toDecode.length&&eng&&eng.ctx){
+  for(let i=0;i<toDecode.length;i++){
+   if(LOAD_FAILED)return;
+   const it=toDecode[i];
+   setStatus('Декодирование ['+(i+1)+'/'+toDecode.length+'] WAV');
+   const rec=await getAsset(it.id);
+   if(!rec)continue;
+   try{
+    const ab=await rec.blob.arrayBuffer();
+    const buf=await eng.ctx.decodeAudioData(ab);
+    rec.blob=encodeWAV(buf);rec.blobIsWav=true;rec.wavSize=rec.blob.size;rec.t=Date.now();
+    await putAsset(rec);
+   }catch(e){L('decode-fail','не декодировано: '+it.id,['decodeAudioData'],e,'warn');}
+   await sleep(0);
   }
-  throw last || new Error('fetch failed');
-}
+ }
 
-// ============================================================================
-// ★ PRECHECK ★
-// ============================================================================
-async function runPrecheck() {
-  try {
-    await initDB();
-    const queue = await buildQueue();
-    const keys = new Set(await allKeys());
-    const cached = [], missing = [];
-    for (const it of queue) {
-      (keys.has(it.id) ? cached : missing).push(it);
-    }
-    const keep = new Set(queue.map(q => q.id));
-    let purged = 0;
-    for (const k of keys) if (!keep.has(k)) { await deleteAsset(k); purged++; }
+ /* ---- ФАЗА 4: СОХРАНЕНИЕ (навсегда, оффлайн) ---- */
+ setStatus('Сохранение...');
+ try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist();}catch(e){}
+ try{
+  const map={};
+  for(const it of queue){const r=await getAsset(it.id);if(r)map[it.id]={src:r.srcSize||0,wav:r.wavSize||0,fmt:r.blobIsWav?'wav':'orig'};}
+  await putAsset({id:'__sizes__',map,t:Date.now(),blob:new Blob([JSON.stringify(map)],{type:'application/json'})});
+  L('phase-save','карта размеров сохранена ('+Object.keys(map).length+')',['putAsset(__sizes__)']);
+ }catch(e){L('save-sizes','карта размеров не сохранена',[],e,'warn');}
 
-    L('precheck', 'кэш: всего ' + queue.length + ', готово ' + cached.length + ', нет ' + missing.length + (purged ? ', удалено старых ' + purged : ''),
-      ['await initDB()', 'await buildQueue()', 'keys.has(id)']);
-    return { queue, cached, missing };
-  } catch (e) {
-    L('precheck', 'кэш недоступен', ['await initDB()', 'buildQueue()'], e, 'error');
-    try { const q = await buildQueue(); return { queue: q, cached: [], missing: q }; }
-    catch (e2) { return { queue: [], cached: [], missing: [], fatal: e2 }; }
+ /* ---- ФАЗА 5: ПРОВЕРКА (итоговая) ---- */
+ setStatus('Проверка...');
+ let sndOk=0,texOk=0;
+ for(const it of queue){
+  if(LOAD_FAILED)return;
+  const rec=await getAsset(it.id);
+  if(!rec||!rec.blob||rec.blob.size<16){showLoadError('storage',it.url);return;}
+  if(it.kind==='audio'){if(!rec.blobIsWav){showLoadError('storage',it.url);return;}sndOk++;}
+  else texOk++;
+ }
+ setCounts(sndOk,sndTot,texOk,texTot);
+
+ /* ---- прогрев: GameAssets + буферы движка из WAV ---- */
+ setStatus('Подготовка...');
+ window.GameAssets=window.GameAssets||{};
+ for(const it of queue){
+  const rec=await getAsset(it.id);
+  if(!rec)continue;
+  if(it.kind==='image'){window.GameAssets[it.id]=URL.createObjectURL(rec.blob);}
+  else if(eng&&eng.ctx){
+   try{
+    eng.loadedBuffers=eng.loadedBuffers||{};eng.normGain=eng.normGain||{};
+    if(!eng.loadedBuffers[it.id]){eng.loadedBuffers[it.id]=await eng.ctx.decodeAudioData(await rec.blob.arrayBuffer());eng.normGain[it.id]=1;}
+   }catch(e){L('warm-fail','буфер не создан: '+it.id,[],e,'warn');}
   }
+  await sleep(0);
+ }
+ setStatus('Готово!');
+ L('load-done','кэш готов: звуков '+sndOk+'/'+sndTot+', текстур '+texOk+'/'+texTot+' — оффлайн включён',['runLoader']);
 }
 
-let precheckPromise = runPrecheck();
+/* ================= ВОССТАНОВЛЕНИЕ ================= */
+function closeAllPanels(){document.querySelectorAll('.rec-panel').forEach(p=>p.classList.remove('show'));}
+document.querySelectorAll('.rec-back').forEach(b=>b.addEventListener('click',()=>{closeAllPanels();L('rec-panel-back','возврат в меню восстановления');}));
+async function clearCaches(){try{if(window.caches){const k=await caches.keys();await Promise.all(k.map(x=>caches.delete(x)));}}catch(e){}}
+async function clearTempData(){await clearCaches();try{if('serviceWorker'in navigator){const regs=await navigator.serviceWorker.getRegistrations();await Promise.all(regs.map(r=>r.unregister().catch(()=>false)));}}catch(e){}try{localStorage.removeItem('woland_version');Object.keys(localStorage).forEach(k=>{if(/temp|cache|block|ver|etag|route/i.test(k))localStorage.removeItem(k);});}catch(e){}try{sessionStorage.clear();}catch(e){}L('wipe-temp-done','временные данные очищены');}
+function deleteDB(name){return new Promise(res=>{try{const rq=indexedDB.deleteDatabase(name);rq.onsuccess=()=>res(true);rq.onerror=()=>res(false);rq.onblocked=()=>res(false);setTimeout(()=>res(false),2500);}catch(e){res(false);}});}
+async function recAction(act){
+ L('rec-action','действие: '+act,['recAction(act)']);
+ if(act==='restart-boot'){sessionStorage.removeItem('wm_boot_recovery');location.reload();}
+ else if(act==='restart-recovery'){sessionStorage.setItem('wm_boot_recovery','1');location.reload();}
+ else if(act==='check-media'){$('panel-media').classList.add('show');await renderMediaList();}
+ else if(act==='wipe-all'){if(!confirm('Очистить ВСЕ данные: кэш, настройки, прогресс и ЛОГИ? Приложение перезапустится.'))return;await clearTempData();await deleteDB('woland_db');await deleteDB('woland_logs');await deleteDB('woland_assets');try{localStorage.clear();sessionStorage.clear();}catch(e){}location.reload();}
+ else if(act==='wipe-temp'){if(!confirm('Очистить временные данные? Медиа и логи сохранятся.'))return;await clearTempData();location.reload();}
+ else if(act==='wipe-media'){if(!confirm('Очистить кэш медиа? Логи сохранятся.'))return;await clearCaches();await deleteDB('woland_assets');location.reload();}
+ else if(act==='wipe-saves'){if(!confirm('Очистить настройки и прогресс?'))return;try{Object.keys(localStorage).forEach(k=>{if(k!=='woland_version')localStorage.removeItem(k);});sessionStorage.clear();}catch(e){}location.reload();}
+ else if(act==='save-logs-all')openLogsPanelAll();
+ else if(act==='save-logs-session')openLogsPanelSession();
+ else if(act==='save-logs-range')openLogsPanelRange();
+}
+document.querySelectorAll('.rec-btn').forEach(b=>{if(b.dataset.rec)b.addEventListener('click',()=>recAction(b.dataset.rec));});
 
-// ==================== IOS FIX ====================
-function forceLandscape() {
-  if (screen.orientation && screen.orientation.lock) {
-    screen.orientation.lock('landscape').catch(e => L('orient-lock', 'lock failed', [], e, 'warn'));
+async function renderMediaList(){
+ const host=$('media-list');host.innerHTML='<div class="media-summary">Чтение load.json и кэша...</div>';
+ try{
+  const queue=await buildQueue();const recs=await allRecords();const m=new Map(recs.map(r=>[r.id,r]));
+  let sndReady=0,sndTotal=0,texReady=0,texTotal=0,bytes=0;const folders={};
+  for(const it of queue){
+   const rec=m.get(it.id);const has=!!rec&&!!rec.blob&&rec.blob.size>16;
+   if(has)bytes+=rec.blob.size;
+   if(it.kind==='audio'){sndTotal++;if(has)sndReady++;}else{texTotal++;if(has)texReady++;}
+   const parts=it.url.replace(/^\.\//,'').split('/');const f=parts.slice(0,-1).join('/')||'корень';
+   (folders[f]=folders[f]||[]).push({name:parts[parts.length-1],size:it.size,has,wav:!!(rec&&rec.blobIsWav),cached:rec?rec.blob.size:0});
   }
-}
-function enterImmersive() {
-  try { if (window.SoundsEngine && window.SoundsEngine.unlock) window.SoundsEngine.unlock(); } catch (e) {}
-  if (!isMobile() && !isPWA()) return;
-  forceLandscape();
-  try {
-    const el = document.documentElement;
-    const req = el.requestFullscreen || el.webkitRequestFullscreen;
-    if (req && !document.fullscreenElement) req.call(el, { navigationUI: 'hide' }).catch(() => {});
-  } catch (e) {}
-  L('enter-immersive', 'fullscreen + landscape + unlock()', ['requestFullscreen()', 'orientation.lock(landscape)']);
-}
-
-// ============================================================================
-// ★ 3D ТУННЕЛЬ ( WebGL )
-// ============================================================================
-const TUNNEL_VS = `attribute vec2 a_pos;varying vec2 v_uv;
-void main(){v_uv=a_pos*0.5+0.5;gl_Position=vec4(a_pos,0.0,1.0);}`;
-
-const TUNNEL_FS = `
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-varying vec2 v_uv;
-uniform float u_time;
-uniform vec2  u_res;
-uniform float u_err;
-uniform float u_speed;
-
-float h11(float p){return fract(sin(p*127.1)*43758.5453);}
-
-vec3 bloodify(vec3 c,float e){
-  float lum=dot(c,vec3(0.299,0.587,0.114));
-  vec3 red=vec3(min(1.0,lum*1.7+0.03),lum*0.05,lum*0.03);
-  return mix(c,red,e);
-}
-
-vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}
-
-vec3 drawCube3D(vec2 uv, vec2 ctr, float size, vec3 rot, vec3 base, float fade){
-  vec2 d0 = uv - ctr;
-  float bound = size * 1.95;
-  if (abs(d0.x) > bound || abs(d0.y) > bound) return vec3(0.0);
-  vec2 p = d0 / size;
-
-  float cx = cos(rot.x), sx = sin(rot.x);
-  float cy = cos(rot.y), sy = sin(rot.y);
-  float cz = cos(rot.z), sz = sin(rot.z);
-  mat3 Rx = mat3(1.0, 0.0, 0.0,  0.0, cx, -sx,  0.0, sx, cx);
-  mat3 Ry = mat3(cy, 0.0, sy,   0.0, 1.0, 0.0,  -sy, 0.0, cy);
-  mat3 Rz = mat3(cz, -sz, 0.0,  sz, cz, 0.0,    0.0, 0.0, 1.0);
-  mat3 R = Rz * Ry * Rx;
-
-  float bestZ = -10.0;
-  vec3 bestCol = vec3(0.0);
-  float found = 0.0;
-
-  for (int i = 0; i < 6; i++) {
-    vec3 n; vec3 v0, v1, v2, v3;
-    if (i == 0) { n=vec3( 1.0,0.0,0.0); v0=vec3( 1,-1,-1); v1=vec3( 1, 1,-1); v2=vec3( 1, 1, 1); v3=vec3( 1,-1, 1); }
-    else if (i==1) { n=vec3(-1.0,0.0,0.0); v0=vec3(-1,-1,-1); v1=vec3(-1,-1, 1); v2=vec3(-1, 1, 1); v3=vec3(-1, 1,-1); }
-    else if (i==2) { n=vec3(0.0, 1.0,0.0); v0=vec3(-1, 1,-1); v1=vec3(-1, 1, 1); v2=vec3( 1, 1, 1); v3=vec3( 1, 1,-1); }
-    else if (i==3) { n=vec3(0.0,-1.0,0.0); v0=vec3(-1,-1,-1); v1=vec3( 1,-1,-1); v2=vec3( 1,-1, 1); v3=vec3(-1,-1, 1); }
-    else if (i==4) { n=vec3(0.0,0.0, 1.0); v0=vec3(-1,-1, 1); v1=vec3( 1,-1, 1); v2=vec3( 1, 1, 1); v3=vec3(-1, 1, 1); }
-    else           { n=vec3(0.0,0.0,-1.0); v0=vec3( 1,-1,-1); v1=vec3(-1,-1,-1); v2=vec3(-1, 1,-1); v3=vec3( 1, 1,-1); }
-
-    vec3 rn = R * n;
-    if (rn.z < -0.05) continue;
-    vec3 rv0 = R * v0, rv1 = R * v1, rv2 = R * v2, rv3 = R * v3;
-
-    vec2 s0 = rv0.xy, s1 = rv1.xy, s2 = rv2.xy, s3 = rv3.xy;
-
-    float d1 = sign((s1.x-s0.x)*(p.y-s0.y) - (s1.y-s0.y)*(p.x-s0.x));
-    float d2 = sign((s2.x-s1.x)*(p.y-s1.y) - (s2.y-s1.y)*(p.x-s1.x));
-    float d3 = sign((s0.x-s2.x)*(p.y-s2.y) - (s0.y-s2.y)*(p.x-s2.x));
-    float inside1 = (d1 == d2 && d2 == d3) ? 1.0 : 0.0;
-
-    float e1 = sign((s2.x-s0.x)*(p.y-s0.y) - (s2.y-s0.y)*(p.x-s0.x));
-    float e2 = sign((s3.x-s2.x)*(p.y-s2.y) - (s3.y-s2.y)*(p.x-s2.x));
-    float e3 = sign((s0.x-s3.x)*(p.y-s3.y) - (s0.y-s3.y)*(p.x-s3.x));
-    float inside2 = (e1 == e2 && e2 == e3) ? 1.0 : 0.0;
-
-    float inside = max(inside1, inside2);
-
-    if (inside > 0.5) {
-      vec3 Ld = normalize(vec3(-0.4, -0.6, 0.7));
-      float lam = max(0.0, dot(rn, Ld)) * 0.7 + 0.3;
-      vec3 c = base * lam;
-      c += vec3(0.15, 0.15, 0.15) * pow(max(0.0, dot(rn, vec3(0.0,0.0,1.0))), 4.0);
-      float zAvg = (rv0.z + rv1.z + rv2.z + rv3.z) * 0.25;
-      if (zAvg > bestZ) { bestZ = zAvg; bestCol = c; }
-      found = 1.0;
-    }
+  let html='<div class="media-summary"><b style="color:#88ccff">🔊 Звуки:</b> '+sndReady+'/'+sndTotal+' · <b style="color:#ffcc88">🖼 Текстуры:</b> '+texReady+'/'+texTotal+'<br><span style="color:#888">Кэш (WAV): '+(bytes/1048576).toFixed(1)+' МБ</span></div>';
+  for(const f of Object.keys(folders).sort()){
+   html+='<div class="media-folder"><div class="media-folder-name">📁 '+f+' ('+folders[f].length+')</div>';
+   for(const mm of folders[f]){
+    const kb=mm.cached/1024;const sz=kb>=1024?(kb/1024).toFixed(2)+' МБ':kb.toFixed(0)+' КБ';
+    html+='<div class="media-row '+(mm.has?'ok':'no')+'"><span class="media-name">'+mm.name+(mm.wav?' [wav]':'')+'</span><span class="media-size">'+(mm.has?sz:'—')+'</span><span class="media-state">'+(mm.has?'✓ есть':'✕ нет')+'</span></div>';
+   }
+   html+='</div>';
   }
-  return bestCol * found * fade;
+  host.innerHTML=html;
+ }catch(e){host.innerHTML='<div class="media-summary" style="color:#ff6b6b">Ошибка: '+(e.message||e)+'</div>';}
 }
 
-float frameBox(vec2 p,vec2 c,float s,float w,float rot){
-  vec2 q=rot2(p-c,-rot);
-  float outer=max(abs(q.x),abs(q.y));
-  return smoothstep(w,w*0.30,abs(outer-s));
+/* ================= логи ================= */
+function openLogsPanelAll(){$('panel-logs-all').classList.add('show');(async()=>{try{const s=await WLogs.stats();$('lg-all-count').textContent='Записей в истории: '+s.db;}catch(e){$('lg-all-count').textContent='Записей: —';}})();}
+function openLogsPanelSession(){$('panel-logs-session').classList.add('show');(async()=>{try{const r=await WLogs.queryAsync({session:WLogs.sessionId});$('lg-session-count').textContent='Записей в сессии: '+r.length;}catch(e){$('lg-session-count').textContent='Записей: —';}})();}
+function openLogsPanelRange(){const t=new Date().toISOString().slice(0,10);$('lg-range-from-date').value=t;$('lg-range-to-date').value=t;$('lg-range-from-time').value='00:00';$('lg-range-to-time').value='23:59';$('panel-logs-range').classList.add('show');updateLogRangeCount();}
+function logRangeOpts(errorsOnly){const o={};const fd=$('lg-range-from-date').value,ft=$('lg-range-from-time').value||'00:00',td=$('lg-range-to-date').value,tt=$('lg-range-to-time').value||'23:59';if(fd)o.from=fd+'T'+ft+':00';if(td)o.to=td+'T'+tt+':59';if(errorsOnly)o.errorsOnly=true;return o;}
+async function updateLogRangeCount(){try{const r=await WLogs.queryAsync(logRangeOpts(false));$('lg-range-count').textContent='Записей в диапазоне: '+r.length;}catch(e){$('lg-range-count').textContent='Записей: —';}}
+['lg-range-from-date','lg-range-from-time','lg-range-to-date','lg-range-to-time'].forEach(id=>{const el=$(id);if(el)el.addEventListener('change',updateLogRangeCount);});
+function withBusy(btn,fn){return async()=>{if(btn)btn.disabled=true;try{await fn();}finally{if(btn)btn.disabled=false;}};}
+async function saveLogs(opts,json,name){if(!window.WLogs)return;if(json&&WLogs.saveJSONAsync)await WLogs.saveJSONAsync(opts,name);else await WLogs.saveAsAsync(opts,name);}
+$('lg-all-download').addEventListener('click',withBusy($('lg-all-download'),()=>saveLogs({},false,'wm.logs.all.txt')));
+$('lg-all-download-json').addEventListener('click',withBusy($('lg-all-download-json'),()=>saveLogs({},true,'wm.logs.all.json')));
+$('lg-all-errors-download').addEventListener('click',withBusy($('lg-all-errors-download'),()=>saveLogs({errorsOnly:true},false,'wm.errors.all.txt')));
+$('lg-all-errors-download-json').addEventListener('click',withBusy($('lg-all-errors-download-json'),()=>saveLogs({errorsOnly:true},true,'wm.errors.all.json')));
+$('lg-session-download').addEventListener('click',withBusy($('lg-session-download'),()=>saveLogs({session:WLogs.sessionId},false,'wm.logs.session.txt')));
+$('lg-session-download-json').addEventListener('click',withBusy($('lg-session-download-json'),()=>saveLogs({session:WLogs.sessionId},true,'wm.logs.session.json')));
+$('lg-session-errors-download').addEventListener('click',withBusy($('lg-session-errors-download'),()=>saveLogs({session:WLogs.sessionId,errorsOnly:true},false,'wm.errors.session.txt')));
+$('lg-session-errors-download-json').addEventListener('click',withBusy($('lg-session-errors-download-json'),()=>saveLogs({session:WLogs.sessionId,errorsOnly:true},true,'wm.errors.session.json')));
+$('lg-range-download').addEventListener('click',withBusy($('lg-range-download'),()=>saveLogs(logRangeOpts(false),false,'wm.logs.range.txt')));
+$('lg-range-download-json').addEventListener('click',withBusy($('lg-range-download-json'),()=>saveLogs(logRangeOpts(false),true,'wm.logs.range.json')));
+$('lg-range-errors-download').addEventListener('click',withBusy($('lg-range-errors-download'),()=>saveLogs(logRangeOpts(true),false,'wm.errors.range.txt')));
+$('lg-range-errors-download-json').addEventListener('click',withBusy($('lg-range-errors-download-json'),()=>saveLogs(logRangeOpts(true),true,'wm.errors.range.json')));
+
+/* ================= БУТ-ПОСЛЕДОВАТЕЛЬНОСТЬ ================= */
+let afterInstallPending=false;
+function runAfterInstall(){if(afterInstallPending)return;afterInstallPending=true;bootSequence();}
+function enterImmersive(){try{if(isMobile()&&isPWA()&&document.documentElement.requestFullscreen&&!document.fullscreenElement){document.documentElement.requestFullscreen().catch(()=>{});}}catch(e){}}
+
+async function bootSequence(){
+ const fade=$('fade-overlay');
+ enterImmersive();safeInitAudio().catch(()=>{});
+
+ if(fade){fade.style.transition='opacity 1.5s ease-in-out';fade.style.opacity='1';}
+ await sleep(1500);if(FROZEN)return;
+
+ activateScreen('disclaimer-screen');
+ if(fade){fade.style.transition='opacity .6s ease';fade.style.opacity='0';}
+ await sleep(300);await sleep(2400);if(FROZEN)return;
+ const dEl=$('disclaimer-screen');if(dEl)dEl.classList.add('glitch-on');
+ await sleep(400);
+
+ await new Promise(res=>{let done=false;const f=()=>{if(done)return;done=true;document.removeEventListener('pointerdown',f);document.removeEventListener('keydown',f);res();};document.addEventListener('pointerdown',f);document.addEventListener('keydown',f);setTimeout(f,4000);});
+ if(FROZEN)return;
+ if(dEl)dEl.classList.remove('glitch-on');
+ if(dEl)dEl.classList.add('out');
+ await sleep(350);
+
+ activateScreen('loading-screen');
+ startLoadMusic();
+ try{await runLoader();}
+ catch(e){L('load-fatal','фатальная ошибка загрузки',['runLoader()'],e,'error');showLoadError(classifyError(e));return;}
+ if(LOAD_FAILED)return;
+
+ await sleep(600);
+ stopLoadMusic();
+ const p=pentWrap();if(p)p.classList.add('idle');
+ const wo=$('white-overlay');
+ wo.style.transition='opacity 1.5s cubic-bezier(.4,0,.2,1)';wo.style.opacity='1';
+ L('finish-white','экран белеет 1.5с',['white-overlay.opacity = 1']);
+ await sleep(1500);
+
+ activateScreen(null);
+ const gc=$('game-container');if(gc)gc.classList.add('active');
+ if(fade)fade.style.display='none';
+ L('boot-complete','загрузка завершена, передаём управление меню');
+
+ try{
+  const mod=await import('./Блоки/menu.js');
+  if(mod&&mod.Menu){await mod.Menu.start('title',{veil:'white'});wo.style.transition='none';wo.style.opacity='0';L('menu-started','меню запущено (от белого)');}
+ }catch(e){
+  wo.style.transition='none';wo.style.opacity='0';
+  L('menu-fail','меню не стартовало',[],e,'error');
+  if(window.WError&&window.WError.blockLoad)WError.blockLoad('menu.js',e);
+ }
 }
 
-void main(){
-  vec2 uv=(v_uv-0.5)*2.0;
-  uv.x*=u_res.x/max(u_res.y,1.0);
-  float t=u_time;
-
-  float r=length(uv);
-  float ang=atan(uv.y,uv.x);
-  float rr=max(r,0.0009);
-  float depth=0.26/rr;
-
-  float star=1.0+0.22*sin((ang+depth*0.55)*6.0);
-  float dmod=depth*star;
-  float phase=fract(dmod*1.15-t*0.75);
-  float band=clamp(1.0-min(1.0,abs(phase-0.5)*2.0/0.62),0.0,1.0);
-  band=pow(band,1.25);
-  float steps=fract(dmod*2.3-t*1.5);
-  float stepEdge=smoothstep(0.0,0.12,steps)*smoothstep(1.0,0.88,steps);
-  band*=0.65+0.35*stepEdge;
-  float nearFade=smoothstep(2.1,0.30,r);
-  float coreHole=smoothstep(0.015,0.16,r);
-  vec3 gDark=vec3(0.012,0.085,0.028);
-  vec3 gMid =vec3(0.06,0.60,0.16);
-  vec3 gHot =vec3(0.50,1.0,0.45);
-  vec3 col=mix(gDark,gMid,band);
-  col=mix(col,gHot,pow(band,3.0)*0.9);
-  col*=nearFade*coreHole;
-  col+=vec3(0.80,1.0,0.99)*exp(-r*8.5)*1.5;
-  col+=vec3(0.28,0.90,0.48)*exp(-r*2.6)*0.42;
-
-  for(int i=0;i<13;i++){
-    float fi=float(i);
-    float sd=fi*7.13+1.7;
-    float sp = (0.1875 + h11(sd)*0.125) * u_speed;
-    float z = fract(t * sp + h11(sd+3.1)) * 28.0 - 27.9;
-    float z_eye = z + 28.0;
-    if (z_eye < 0.1) continue;
-
-    float size = 0.0312 * (1.0 / z_eye);
-    float px_size = size * u_res.y;
-    if (px_size < 1.0) continue;
-
-    float baseR = 0.3 + h11(sd+9.0)*0.2;
-    float ang2 = h11(sd+5.5)*6.2831;
-    vec2 cp = vec2(cos(ang2), sin(ang2)) * baseR * (1.0 / z_eye);
-    if (abs(cp.x) > 3.0 || abs(cp.y) > 3.0) continue;
-
-    float bnd = size * 2.0;
-    if (abs(uv.x-cp.x) > bnd || abs(uv.y-cp.y) > bnd) continue;
-
-    vec3 rot = vec3(
-      t*(0.4+h11(sd+13.0)*0.8)*u_speed + fi*1.7,
-      t*(0.3+h11(sd+19.0)*0.6)*u_speed + fi*2.3,
-      t*(0.2+h11(sd+23.0)*0.5)*u_speed + fi*0.9
-    );
-
-    vec3 cc;
-    float pk=h11(sd+17.0);
-    if(pk<0.16)      cc=vec3(0.86,0.10,0.10);
-    else if(pk<0.32) cc=vec3(0.12,0.32,0.88);
-    else if(pk<0.56) cc=vec3(0.10,0.74,0.22);
-    else if(pk<0.70) cc=vec3(0.86,0.70,0.12);
-    else if(pk<0.84) cc=vec3(0.64,0.64,0.68);
-    else if(pk<0.94) cc=vec3(0.56,0.36,0.18);
-    else             cc=vec3(0.30,0.70,0.86);
-
-    float fade = smoothstep(0.1, 0.2, z_eye);
-    vec3 cube = drawCube3D(uv, cp, size, rot, cc, fade);
-    float lum = max(max(cube.r, cube.g), cube.b);
-    col = mix(col, cube, clamp(lum*3.0, 0.0, 1.0));
-  }
-
-  for(int j=0;j<8;j++){
-    float fj=float(j);
-    float sd=fj*13.77+4.2;
-    float sp = (0.15 + h11(sd)*0.10) * u_speed;
-    float z = fract(t * sp + h11(sd+2.0)) * 28.0 - 27.9;
-    float z_eye = z + 28.0;
-    if (z_eye < 0.1) continue;
-
-    float size = 0.0234 * (1.0 / z_eye);
-    float px_size = size * u_res.y;
-    if (px_size < 1.0) continue;
-
-    float baseR = 0.3 + h11(sd+9.0)*0.2;
-    float ang2 = h11(sd+5.5)*6.2831;
-    vec2 cp = vec2(cos(ang2), sin(ang2)) * baseR * (1.0 / z_eye);
-    if (abs(cp.x) > 3.0 || abs(cp.y) > 3.0) continue;
-
-    float bnd = size * 1.6;
-    if (abs(uv.x-cp.x) > bnd || abs(uv.y-cp.y) > bnd) continue;
-
-    float f=frameBox(uv,cp,size,size*0.22,t*0.3+fj);
-    float fade = smoothstep(0.1, 0.2, z_eye);
-    col+=vec3(0.96,1.0,0.98)*f*fade*0.95;
-  }
-
-  col*=0.92+0.08*sin(t*1.6);
-  col=bloodify(col,u_err);
-  col=mix(col,vec3(0.15,0.0,0.0),u_err*0.32);
-
-  gl_FragColor=vec4(col,1.0);
-}`;
-
-let tunnel = null;
-function createTunnel(canvasId) {
-  const canvas = $(canvasId);
-  if (!canvas) return null;
-  const gl = canvas.getContext('webgl', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false, desynchronized: true })
-          || canvas.getContext('experimental-webgl', { antialias: false, alpha: false });
-  if (!gl) { L('tunnel-gl-fail', 'WebGL недоступен', ['canvas.getContext(webgl)'], null, 'warn'); return null; }
-  function sh(type, src) {
-    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      const i = gl.getShaderInfoLog(s); gl.deleteShader(s);
-      L('tunnel-shader-fail', i, ['gl.compileShader'], new Error(i), 'error');
-      return null;
-    }
-    return s;
-  }
-  const vs = sh(gl.VERTEX_SHADER, TUNNEL_VS), fs = sh(gl.FRAGMENT_SHADER, TUNNEL_FS);
-  if (!vs || !fs) return null;
-  const prog = gl.createProgram();
-  gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
-  gl.deleteShader(vs); gl.deleteShader(fs);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    L('tunnel-link-fail', gl.getProgramInfoLog(prog), ['gl.linkProgram'], null, 'error');
-    return null;
-  }
-  gl.useProgram(prog);
-  const buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
-  const aPos = gl.getAttribLocation(prog, 'a_pos');
-  gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-  const uTime = gl.getUniformLocation(prog, 'u_time');
-  const uRes = gl.getUniformLocation(prog, 'u_res');
-  const uErr = gl.getUniformLocation(prog, 'u_err');
-  const uSpeed = gl.getUniformLocation(prog, 'u_speed');
-  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
-
-  let needResize = true;
-  const onWinResize = () => { needResize = true; };
-  window.addEventListener('resize', onWinResize);
-  window.addEventListener('orientationchange', onWinResize);
-
-  return {
-    running: false, raf: null, t0: performance.now(),
-    errTarget: 0, errCurrent: 0, errStart: 0, errFrom: 0,
-    speedCurrent: 1.0, speedTarget: 1.0, speedStart: 0, speedFrom: 1.0,
-    _boundFrame: null,
-    resize() {
-      if (!needResize) return;
-      needResize = false;
-      const hh = 480;
-      const ratio = innerWidth / Math.max(innerHeight, 1);
-      const ww = Math.max(320, Math.round(hh * ratio / 2) * 2);
-      if (canvas.width !== ww || canvas.height !== hh) {
-        canvas.width = ww; canvas.height = hh;
-        canvas.style.width = '100%'; canvas.style.height = '100%'; canvas.style.imageRendering = 'auto';
-        gl.viewport(0, 0, ww, hh);
-      }
-    },
-    setError(on) {
-      this.errFrom = this.errCurrent; this.errTarget = on ? 1 : 0; this.errStart = performance.now();
-      this.speedFrom = this.speedCurrent; this.speedTarget = on ? 0.6 : 1.0; this.speedStart = performance.now();
-    },
-    boost() {
-      this.speedFrom = this.speedCurrent; this.speedTarget = 3.5; this.speedStart = performance.now();
-      L('tunnel-boost', 'туннель ускорен ×3.5 к финалу', ['tunnel.boost()']);
-    },
-    recover() {
-      this.errFrom = this.errCurrent; this.errTarget = 0; this.errStart = performance.now();
-      this.speedFrom = this.speedCurrent; this.speedTarget = 1.5; this.speedStart = performance.now();
-    },
-    frame(now) {
-      if (!this.running) return;
-      this.raf = requestAnimationFrame(this._boundFrame);
-      this.resize();
-      if (this.errCurrent !== this.errTarget) {
-        const k = Math.min(1, (now - this.errStart) / 1500), e = k * k * (3 - 2 * k);
-        this.errCurrent = this.errFrom + (this.errTarget - this.errFrom) * e;
-        if (k >= 1) this.errCurrent = this.errTarget;
-      }
-      if (this.speedCurrent !== this.speedTarget) {
-        const k = Math.min(1, (now - this.speedStart) / 1200), e = k * k * (3 - 2 * k);
-        this.speedCurrent = this.speedFrom + (this.speedTarget - this.speedFrom) * e;
-        if (k >= 1) this.speedCurrent = this.speedTarget;
-      }
-      gl.uniform1f(uTime, (now - this.t0) / 1000);
-      gl.uniform2f(uRes, canvas.width, canvas.height);
-      gl.uniform1f(uErr, this.errCurrent);
-      gl.uniform1f(uSpeed, this.speedCurrent);
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
-    },
-    start() {
-      if (this.running) return;
-      this.running = true; this.t0 = performance.now();
-      this._boundFrame = this.frame.bind(this);
-      needResize = true; this.resize();
-      this.raf = requestAnimationFrame(this._boundFrame);
-    },
-    stop() {
-      this.running = false;
-      if (this.raf) cancelAnimationFrame(this.raf); this.raf = null;
-      window.removeEventListener('resize', onWinResize);
-      window.removeEventListener('orientationchange', onWinResize);
-    }
-  };
-}
-
-// ==================== МУЗЫКА ЗАГРУЗКИ (ЦИКЛИЧНАЯ) ====================
-let loadMusicTimer = null, loadMusicSrc = null, loadMusicStopped = false, loadMusicToken = 0;
-
-function fadeSrcGain(src, to, sec) {
-  const eng = window.SoundsEngine;
-  if (!src || !eng || !eng.ctx) return;
-  try {
-    if (typeof eng.fadeSrcGain === 'function') {
-      eng.fadeSrcGain(src, Math.max(0.0001, to), sec);
-      return;
-    }
-    const rec = eng._chains?.get?.(src);
-    if (rec && rec.g && rec.g.gain) {
-      const t0 = eng.ctx.currentTime;
-      rec.g.gain.cancelScheduledValues(t0);
-      rec.g.gain.setValueAtTime(Math.max(0.0001, rec.g.gain.value), t0);
-      rec.g.gain.linearRampToValueAtTime(Math.max(0.0001, to), t0 + Math.max(0.01, sec));
-    }
-  } catch (e) {}
-}
-
-function playLoadSegment(offset, startVol, targetVol, xfSec) {
-  const eng = window.SoundsEngine;
-  if (!eng || !eng.loadedBuffers?.[LOAD_MUSIC_ID]) return null;
-  try {
-    if (eng.ctx && eng.ctx.state === 'suspended') eng.ctx.resume().catch(() => {});
-    const src = eng.play(LOAD_MUSIC_ID, {
-      type: 'music',
-      loop: false,
-      volume: Math.max(0.0001, startVol),
-      offset,
-      normalize: false
-    });
-    if (src && xfSec > 0 && targetVol !== startVol) {
-      fadeSrcGain(src, targetVol, xfSec);
-    }
-    return src;
-  } catch (e) { return null; }
-}
-
-async function ensureLoadMusicReady() {
-  const eng = window.SoundsEngine;
-  if (!eng || !eng.ctx) return false;
-  if (eng.loadedBuffers?.[LOAD_MUSIC_ID]) return true;
-
-  try {
-    await initDB().catch(() => {});
-    const rec = await getAsset(LOAD_MUSIC_ID);
-    if (rec && rec.blob && rec.blob.size > 1024) {
-      try {
-        const buf = await eng.ctx.decodeAudioData(await rec.blob.arrayBuffer());
-        eng.loadedBuffers[LOAD_MUSIC_ID] = buf;
-        eng.normGain[LOAD_MUSIC_ID] = 1;
-        L('load-music-cache', 'Загрузка: буфер из кэша', ['getAsset(menu_loading)']);
-        return true;
-      } catch (e) {
-        await deleteAsset(LOAD_MUSIC_ID);
-      }
-    }
-    const m = await fetchManifest();
-    const info = m.sounds?.[LOAD_MUSIC_ID];
-    if (!info) return false;
-    L('load-music-fetch', 'скачиваем музыку загрузки: ' + info.url, ['fetch(loadMusicUrl)']);
-    const blob = await fetchWithRetry(info.url, null);
-    if (!blob) return false;
-    try {
-      const buf = await eng.ctx.decodeAudioData(await blob.arrayBuffer());
-      eng.loadedBuffers[LOAD_MUSIC_ID] = buf;
-      eng.normGain[LOAD_MUSIC_ID] = 1;
-      await putAsset({ id: LOAD_MUSIC_ID, size: blob.size, type: blob.type, t: Date.now(), blob });
-      return true;
-    } catch (e) {
-      L('load-music-fail', 'музыка загрузки не декодирована', ['decodeAudioData'], e, 'warn');
-      return false;
-    }
-  } catch (e) {
-    L('load-music-fail', 'ошибка подготовки музыки загрузки', ['ensureLoadMusicReady'], e, 'error');
-    return false;
-  }
-}
-
-async function startLoadMusic() {
-  const eng = window.SoundsEngine;
-  if (!eng) return;
-  const tok = ++loadMusicToken;
-  loadMusicStopped = false;
-  if (loadMusicTimer) { clearTimeout(loadMusicTimer); loadMusicTimer = null; }
-
-  await safeInitAudio();
-  if (eng.masterMusic && eng.masterMusic.gain) {
-    const mVol = SettingsModule ? SettingsModule.volumeToLinear(SettingsModule.current.masterVolume) * 0.85 : 0.8;
-    const targetBusVol = Math.max(0.3, mVol);
-    if (typeof eng.setMasterVolume === 'function') eng.setMasterVolume('music', targetBusVol);
-    else eng.masterMusic.gain.value = targetBusVol;
-  }
-
-  const ready = await ensureLoadMusicReady();
-  if (!ready || loadMusicStopped || tok !== loadMusicToken || LOAD_FAILED) return;
-
-  const buf = eng.loadedBuffers[LOAD_MUSIC_ID];
-  if (!buf) return;
-
-  if (eng.ctx && eng.ctx.state === 'suspended') {
-    try { await eng.ctx.resume(); } catch (e) {}
-  }
-
-  const dur = Math.max(2.0, buf.duration);
-  const XF = Math.min(1.0, dur * 0.2);
-  const loopFrom = dur > 9.0 ? dur - 8.0 : Math.max(0, dur - XF * 2);
-  const VOL = 0.85;
-
-  loadMusicSrc = playLoadSegment(0, VOL, VOL, 0);
-  L('load-music-start', 'старт музыки загрузки: src=' + !!loadMusicSrc + ', state=' + (eng.ctx?.state || 'none'), ['playLoadSegment(0)']);
-
-  const scheduleNext = (fromOffset, waitSec) => {
-    if (loadMusicStopped || tok !== loadMusicToken || LOAD_FAILED) return;
-    loadMusicTimer = setTimeout(() => {
-      if (loadMusicStopped || tok !== loadMusicToken || LOAD_FAILED) return;
-      const e2 = window.SoundsEngine;
-      if (!e2 || !e2.loadedBuffers?.[LOAD_MUSIC_ID]) return;
-
-      const next = playLoadSegment(fromOffset, 0.0001, VOL, XF);
-      const prev = loadMusicSrc;
-      if (prev) {
-        fadeSrcGain(prev, 0.0001, XF);
-        setTimeout(() => { try { e2.stop(prev); } catch (x) {} }, XF * 1000 + 80);
-      }
-      loadMusicSrc = next;
-
-      const segDur = Math.max(0.4, dur - fromOffset);
-      scheduleNext(loopFrom, Math.max(0.25, segDur - XF));
-    }, Math.max(50, waitSec * 1000));
-  };
-
-  scheduleNext(loopFrom, Math.max(0.25, dur - XF));
-}
-
-function stopLoadMusic(fadeMs = 1000) {
-  loadMusicStopped = true;
-  loadMusicToken++;
-  if (loadMusicTimer) { clearTimeout(loadMusicTimer); loadMusicTimer = null; }
-  const eng = window.SoundsEngine;
-  if (loadMusicSrc && eng) {
-    fadeSrcGain(loadMusicSrc, 0.0001, fadeMs / 1000);
-    const s = loadMusicSrc;
-    setTimeout(() => { try { eng.stop(s); } catch (e) {} }, fadeMs + 80);
-  }
-  loadMusicSrc = null;
-  L('load-music-stop', 'музыка загрузки остановлена', ['stopLoadMusic']);
-}
-
-// ==================== ОШИБКИ ====================
-const ERR_RU = {
-  offline: 'Разорвано соединение', net: 'Разорвано соединение',
-  abort: 'Разорвано соединение', timeout: 'Разорвано соединение',
-  http: 'Сервер недоступен', missing: 'Файл не найден на сервере',
-  memory: 'Ошибка памяти', quota: 'Ошибка памяти', storage: 'Ошибка памяти',
-  decode: 'Ошибка декодирования', unknown: 'Неизвестная ошибка'
-};
-
-function classifyError(e) {
-  if (!e) return 'unknown';
-  if (navigator.onLine === false) return 'offline';
-  const name = (e.name || '').toLowerCase();
-  const msg = (e.message || String(e)).toLowerCase();
-  if (name === 'aborterror') return 'abort';
-  if (name === 'timeouterror' || msg.includes('timeout')) return 'timeout';
-  if (msg.includes('failed to fetch') || msg.includes('networkerror') || msg.includes('load failed') || msg.includes('network request failed')) return 'net';
-  if (name === 'typeerror' && (msg.includes('fetch') || msg.includes('network'))) return 'net';
-  if (name === 'quotaexceedederror' || msg.includes('quota')) return 'quota';
-  if (msg.includes('out of memory') || msg.includes('allocation') || name === 'rangeerror') return 'memory';
-  if (msg.includes('decode') || msg.includes('encodingerror')) return 'decode';
-  const m = msg.match(/^http (\d{3})$/);
-  if (m) { const code = parseInt(m[1], 10); if (code === 404) return 'missing'; if (code >= 500 || code === 403) return 'http'; return 'net'; }
-  if (msg.includes('idb') || msg.includes('indexeddb') || msg.includes('transaction')) return 'storage';
-  return 'unknown';
-}
-
-let LOAD_FAILED = false, currentAbort = null;
-let LOAD_PAUSED = false, LOAD_RECONNECT_TIMER = null;
-
-function showLoadError(kind, detailUrl) {
-  if (LOAD_FAILED) return;
-  LOAD_FAILED = true;
-  const text = ERR_RU[kind] || ERR_RU.unknown;
-  if (currentAbort) { try { currentAbort.abort(); } catch (e) {} currentAbort = null; }
-  if (LOAD_RECONNECT_TIMER) { clearInterval(LOAD_RECONNECT_TIMER); LOAD_RECONNECT_TIMER = null; }
-  stopLoadMusic(800); etaStop();
-  const ls = $('loading-screen'); if (ls) ls.classList.add('err');
-  if (tunnel) tunnel.setError(true);
-  const l3 = $('load-line3'); if (l3) l3.textContent = text;
-  showToast(text, 2500);
-  L('load-error', text + (detailUrl ? ' | файл: ' + detailUrl : ''), ['showLoadError(kind)'], null, 'error', { kind, url: detailUrl });
-}
-
-function restoreLoadSuccess() {
-  LOAD_PAUSED = false;
-  if (LOAD_RECONNECT_TIMER) { clearInterval(LOAD_RECONNECT_TIMER); LOAD_RECONNECT_TIMER = null; }
-  const ls = $('loading-screen'); if (ls) ls.classList.remove('err');
-  const l3 = $('load-line3'); if (l3) l3.textContent = '';
-  if (tunnel) tunnel.recover();
-  L('load-restore-ok', 'соединение восстановлено — продолжаем загрузку', ['restoreLoadSuccess()']);
-}
-
-function tryReconnect(onSuccess, onFail) {
-  let attempts = 0;
-  const maxAttempts = 3;
-  if (LOAD_RECONNECT_TIMER) clearInterval(LOAD_RECONNECT_TIMER);
-  const l1 = $('load-line1'), l3 = $('load-line3');
-  if (l1) l1.textContent = 'Восстанавливаем соединение...';
-  if (l3) l3.textContent = '';
-  const tick = async () => {
-    attempts++;
-    if (l1) l1.textContent = 'Восстанавливаем соединение... (' + attempts + '/' + maxAttempts + ')';
-    let ok = navigator.onLine === true;
-    if (ok) {
-      try { const res = await fetch('./load.json?t=' + Date.now(), { method: 'HEAD', cache: 'no-store' }); ok = res.ok; }
-      catch (e) { ok = false; }
-    }
-    if (ok) {
-      clearInterval(LOAD_RECONNECT_TIMER); LOAD_RECONNECT_TIMER = null;
-      if (l1) l1.textContent = 'Продолжаем загрузку...';
-      onSuccess(); return;
-    }
-    if (attempts >= maxAttempts) {
-      clearInterval(LOAD_RECONNECT_TIMER); LOAD_RECONNECT_TIMER = null;
-      if (l1) l1.textContent = 'Не удалось восстановить соединение';
-      onFail();
-    }
-  };
-  tick();
-  LOAD_RECONNECT_TIMER = setInterval(tick, 1000);
-}
-
-$('load-retry').addEventListener('click', () => {
-  L('load-retry', 'нажата кнопка «Повторить»', ['location.reload()']);
-  location.reload();
-});
-window.addEventListener('offline', () => {
-  L('net-offline', 'соединение потеряно', ['navigator.onLine === false'], null, 'warn');
-  if ($('loading-screen').classList.contains('active') && !LOAD_FAILED) showLoadError('offline');
-});
-window.addEventListener('online', () => {
-  L('net-online', 'соединение восстановлено', ['navigator.onLine === true']);
-  if (LOAD_PAUSED && !LOAD_FAILED) tryReconnect(restoreLoadSuccess, () => showLoadError('offline', null));
-});
-
-// ==================== ETA ====================
-const ETA_SHIFT_DELAY = 5.0;
-const ETA_DEV_TRIGGER = 0.35;
-const ETA_WINDOW = 3.0;
-
-const ETAWin = {
-  samples: [], speed: null, base: null,
-  disp: null, lastTick: null, shiftStart: null,
-  lastShown: '', timer: null, loaded: 0, total: 0, active: false
-};
-
-function etaFeed(bytesNow) {
-  if (!ETAWin.active) return;
-  const t = performance.now() / 1000;
-  ETAWin.loaded = bytesNow;
-  ETAWin.samples.push([t, bytesNow]);
-  while (ETAWin.samples.length > 2 && t - ETAWin.samples[0][0] > ETA_WINDOW) ETAWin.samples.shift();
-  if (ETAWin.samples.length >= 2) {
-    const a = ETAWin.samples[0], b = ETAWin.samples[ETAWin.samples.length - 1];
-    const dt = b[0] - a[0], db = b[1] - a[1];
-    if (dt >= 0.4 && db >= 0) {
-      const inst = db / dt;
-      ETAWin.speed = (ETAWin.speed === null) ? inst : ETAWin.speed * 0.7 + inst * 0.3;
-    }
-  }
-}
-
-function fmtETA(sec) {
-  sec = Math.max(0, Math.round(sec));
-  const m = Math.floor(sec / 60), s = sec % 60, h = Math.floor(m / 60);
-  if (h > 0) return h + ':' + String(m % 60).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-  return m + ':' + String(s).padStart(2, '0');
-}
-
-function etaTick() {
-  const el = $('load-eta');
-  if (!el || !ETAWin.active) return;
-  const t = performance.now() / 1000;
-  const remainingBytes = Math.max(0, ETAWin.total - ETAWin.loaded);
-
-  if (remainingBytes <= 0) {
-    ETAWin.disp = 0;
-    if (ETAWin.lastShown !== 'Осталось: ~0:00') { el.textContent = 'Осталось: ~0:00'; ETAWin.lastShown = 'Осталось: ~0:00'; }
-    return;
-  }
-  if (!ETAWin.speed || ETAWin.speed < 1000) {
-    if (ETAWin.lastShown !== 'Осталось: расчёт...') { el.textContent = 'Осталось: расчёт...'; ETAWin.lastShown = 'Осталось: расчёт...'; }
-    ETAWin.lastTick = t; return;
-  }
-
-  const target = remainingBytes / ETAWin.speed;
-  if (ETAWin.disp === null) {
-    ETAWin.disp = target; ETAWin.base = ETAWin.speed; ETAWin.lastTick = t;
-  } else {
-    const dt = ETAWin.lastTick !== null ? (t - ETAWin.lastTick) : 1;
-    ETAWin.lastTick = t;
-    ETAWin.disp = Math.max(0, ETAWin.disp - dt);
-    const dev = Math.abs(ETAWin.speed - ETAWin.base) / Math.max(ETAWin.base, 1);
-    if (dev > ETA_DEV_TRIGGER) {
-      if (ETAWin.shiftStart === null) ETAWin.shiftStart = t;
-      else if (t - ETAWin.shiftStart >= ETA_SHIFT_DELAY) {
-        ETAWin.disp = ETAWin.disp * 0.3 + target * 0.7;
-        ETAWin.base = ETAWin.speed; ETAWin.shiftStart = null;
-      }
-    } else {
-      ETAWin.shiftStart = null;
-      ETAWin.base = ETAWin.base * 0.9 + ETAWin.speed * 0.1;
-    }
-    ETAWin.disp = Math.min(ETAWin.disp, Math.max(target * 1.6, ETAWin.disp * 0.98));
-  }
-  const txt = 'Осталось: ~' + fmtETA(ETAWin.disp);
-  if (txt !== ETAWin.lastShown) { el.textContent = txt; ETAWin.lastShown = txt; }
-}
-
-function etaStart(totalBytes, alreadyLoaded) {
-  ETAWin.samples = []; ETAWin.speed = null; ETAWin.base = null;
-  ETAWin.disp = null; ETAWin.lastTick = null; ETAWin.shiftStart = null; ETAWin.lastShown = '';
-  ETAWin.total = totalBytes; ETAWin.loaded = alreadyLoaded || 0; ETAWin.active = true;
-  const el = $('load-eta');
-  if (el) { el.classList.add('on'); el.textContent = 'Осталось: расчёт...'; }
-  if (ETAWin.timer) clearInterval(ETAWin.timer);
-  ETAWin.timer = setInterval(etaTick, 1000);
-}
-
-function etaStop() {
-  ETAWin.active = false;
-  if (ETAWin.timer) { clearInterval(ETAWin.timer); ETAWin.timer = null; }
-  const el = $('load-eta'); if (el) { el.classList.remove('on'); el.textContent = ''; }
-}
-
-// ==================== UI-ПЛАНИРОВЩИК ====================
-const UIPending = { line1: null, line2: null, line4: null, raf: null };
-function uiFlush() {
-  UIPending.raf = null;
-  if (UIPending.line1 !== null) { const e = $('load-line1'); if (e && e.textContent !== UIPending.line1) e.textContent = UIPending.line1; UIPending.line1 = null; }
-  if (UIPending.line2 !== null) { const e = $('load-line2'); if (e && e.textContent !== UIPending.line2) e.textContent = UIPending.line2; UIPending.line2 = null; }
-  if (UIPending.line4 !== null) {
-    const e = $('load-line4');
-    if (e) { if (UIPending.line4 === '') { e.classList.remove('on'); e.textContent = ''; } else { e.classList.add('on'); if (e.textContent !== UIPending.line4) e.textContent = UIPending.line4; } }
-    UIPending.line4 = null;
-  }
-}
-function uiSet(key, val) {
-  UIPending[key] = val;
-  if (UIPending.raf === null) UIPending.raf = requestAnimationFrame(uiFlush);
-}
-
-// ==================== ЗАГРУЗКА ====================
-async function applyCached(items) {
-  window.GameAssets = window.GameAssets || {};
-  const eng = window.SoundsEngine;
-  let broken = 0, okSound = 0, okTex = 0;
-  const needFix = [];
-  let bytes = 0;
-
-  for (const it of items) {
-    if (LOAD_FAILED) return { needFix, bytes };
-    const rec = await getAsset(it.id);
-    if (!rec || !rec.blob) { needFix.push(it); continue; }
-    const blob = rec.blob;
-
-    if (it.kind === 'image' || it.kind === 'video') {
-      if (blob.size < 16) { broken++; await deleteAsset(it.id); needFix.push(it); continue; }
-      window.GameAssets[it.id] = URL.createObjectURL(blob);
-      okTex++; bytes += it.size;
-      continue;
-    }
-    if (eng?.loadedBuffers?.[it.id]) { okSound++; bytes += it.size; continue; }
-    try {
-      if (eng?.ctx) {
-        const buf = await eng.ctx.decodeAudioData(await blob.arrayBuffer());
-        eng.loadedBuffers[it.id] = buf;
-        if (!eng.normGain) eng.normGain = {};
-        eng.normGain[it.id] = 1;
-        okSound++; bytes += it.size;
-      }
-    } catch (e) {
-      broken++; await deleteAsset(it.id); needFix.push(it);
-      L('decode-fail', it.id + ' не декодирован из кэша', ['decodeAudioData'], e, 'warn');
-    }
-    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 6)));
-  }
-  L('phase1-done', 'из кэша: звуков ' + okSound + ', текстур ' + okTex + ', битых ' + broken + ', докачать ' + needFix.length, ['applyCached']);
-  return { needFix, bytes };
-}
-
-async function verifyAll(queue) {
-  let ok = 0, bad = 0;
-  const eng = window.SoundsEngine;
-  for (const it of queue) {
-    if (LOAD_FAILED) return { ok, bad };
-    if (it.kind === 'audio') {
-      if (eng?.loadedBuffers?.[it.id]) ok++; else bad++;
-    } else {
-      if (window.GameAssets?.[it.id]) ok++; else bad++;
-    }
-  }
-  return { ok, bad };
-}
-
-// ★ счётчик без перелётов: completedBytes + fileReceived ★
-async function loadAssets(pre) {
-  window.GameAssets = window.GameAssets || {};
-  if (pre.fatal) { showLoadError(classifyError(pre.fatal)); return; }
-
-  uiSet('line1', 'Проверка...');
-  const { needFix, bytes: cachedBytes } = await applyCached(pre.cached);
-  if (LOAD_FAILED) return;
-
-  const totalBytes = pre.queue.reduce((s, i) => s + (i.size || 0), 0);
-  let completedBytes = cachedBytes;
-
-  const mb = (curBytes) => {
-    const shown = Math.min(totalBytes, completedBytes + (curBytes || 0));
-    uiSet('line2', (shown / 1048576).toFixed(1) + ' / ' + (totalBytes / 1048576).toFixed(1) + ' МБ');
-  };
-  mb(0);
-
-  const todo = [...pre.missing, ...needFix];
-
-  if (!todo.length) {
-    uiSet('line1', 'Проверка целостности...');
-    await verifyAll(pre.queue);
-    if (LOAD_FAILED) return;
-    uiSet('line1', 'Готово!');
-    uiSet('line4', ''); etaStop();
-    L('load-assets', 'всё готово из кэша', ['applyCached', 'verifyAll']);
-    return;
-  }
-
-  etaStart(totalBytes, completedBytes);
-  L('eta-start', 'таймер запущен, всего ' + (totalBytes / 1048576).toFixed(1) + ' МБ', ['setInterval(etaTick, 1000)']);
-  uiSet('line1', 'Скачивание...');
-  const totalCount = pre.queue.length;
-  let doneCount = totalCount - todo.length;
-  let failedCount = 0;
-  let decodedAudioCount = 0;
-  const totalNeedDecode = todo.filter(it => it.kind === 'audio').length;
-  const eng = window.SoundsEngine;
-
-  for (let i = 0; i < todo.length; i++) {
-    if (LOAD_FAILED) return;
-    while (LOAD_PAUSED && !LOAD_FAILED) { await new Promise(r => setTimeout(r, 300)); }
-    if (LOAD_FAILED) return;
-
-    const it = todo[i];
-    uiSet('line1', 'Загрузка: ' + it.type + ' [' + (doneCount + 1) + '/' + totalCount + ']');
-
-    let fileReceived = 0;
-    let blob = null;
-    try { blob = await fetchWithRetry(it.url, n => {
-      fileReceived += n;
-      const displayBytes = Math.min(totalBytes, completedBytes + fileReceived);
-      mb(fileReceived);
-      etaFeed(displayBytes);
-    }); }
-    catch (e) {
-      failedCount++;
-      const kind = classifyError(e);
-      if (kind === 'missing') continue;
-      if (failedCount >= MAX_FAILED) { showLoadError(kind, it.url); return; }
-      continue;
-    }
-    if (!blob) { failedCount++; continue; }
-
-    completedBytes += (it.size || blob.size);
-    doneCount++;
-    mb(0);
-    etaFeed(Math.min(totalBytes, completedBytes));
-
-    try { await putAsset({ id: it.id, size: blob.size, type: blob.type, t: Date.now(), blob }); }
-    catch (e) { failedCount++; continue; }
-
-    if (it.kind === 'image' || it.kind === 'video') {
-      window.GameAssets[it.id] = URL.createObjectURL(blob);
-      L('asset-ok', it.id + ' (' + it.kind + ', ' + Math.round(blob.size / 1024) + ' КБ)', ['dbPut({id,blob})'], null, 'debug');
-      await new Promise(r => requestAnimationFrame(() => setTimeout(r, 2)));
-      continue;
-    }
-
-    try {
-      if (eng?.ctx) {
-        const buf = await eng.ctx.decodeAudioData(await blob.arrayBuffer());
-        eng.loadedBuffers[it.id] = buf;
-        if (!eng.normGain) eng.normGain = {};
-        eng.normGain[it.id] = 1;
-        decodedAudioCount++;
-        uiSet('line4', 'Декодировано аудио: ' + decodedAudioCount + '/' + totalNeedDecode);
-        L('asset-cached', it.id + ' → кэш (' + Math.round(blob.size / 1024) + ' КБ, исходник)', ['dbPut({id,blob})'], null, 'debug');
-      }
-    } catch (e) {
-      failedCount++;
-      await deleteAsset(it.id);
-      L('decode-fail', it.id + ' не декодирован при загрузке', ['decodeAudioData'], e, 'warn');
-      continue;
-    }
-    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 2)));
-  }
-
-  if (LOAD_FAILED) return;
-  uiSet('line1', 'Проверка целостности...');
-  uiSet('line4', '');
-  const v = await verifyAll(pre.queue);
-  if (LOAD_FAILED) return;
-  uiSet('line1', 'Готово!');
-  mb(0); etaStop();
-  L('load-assets-done', 'загрузка завершена, целых ' + v.ok + '/' + pre.queue.length + ', пропусков ' + v.bad, ['verifyAll']);
-}
-
-// ==================== ИСКАЖЕНИЕ ДИСКЛЕЙМЕРА (только полосы) ====================
-function startDisclaimerDistortion() {
-  const el = $('disclaimer-screen'); if (!el) return;
-  el.classList.add('glitch-on');
-}
-function stopDisclaimerDistortion() {
-  const el = $('disclaimer-screen'); if (!el) return;
-  el.classList.remove('glitch-on');
-}
-
-// ==================== ВОССТАНОВЛЕНИЕ ====================
-function closeAllPanels() { document.querySelectorAll('.rec-panel').forEach(p => p.classList.remove('show')); }
-document.querySelectorAll('.rec-back').forEach(b => b.addEventListener('click', () => {
-  closeAllPanels();
-  L('rec-panel-back', 'возврат в меню восстановления', ['closeAllPanels()']);
-}));
-
-async function clearCaches() {
-  try {
-    if (window.caches) {
-      const k = await caches.keys();
-      await Promise.all(k.map(x => caches.delete(x)));
-    }
-  } catch (e) {}
-}
-
-async function clearTempData() {
-  await clearCaches();
-  try {
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map(r => r.unregister().catch(() => false)));
-    }
-  } catch (e) {}
-  try {
-    localStorage.removeItem('woland_version');
-    Object.keys(localStorage).forEach(k => {
-      if (/temp|cache|block|ver|etag|route/i.test(k)) localStorage.removeItem(k);
-    });
-  } catch (e) {}
-  try { sessionStorage.clear(); } catch (e) {}
-  L('wipe-temp-done', 'временные данные и кэш блоков/SW очищены', ['clearTempData()']);
-}
-
-async function deleteDB(name) {
-  return new Promise(res => {
-    try { const rq = indexedDB.deleteDatabase(name); rq.onsuccess = () => res(true); rq.onerror = () => res(false); rq.onblocked = () => res(false); setTimeout(() => res(false), 2500); }
-    catch (e) { res(false); }
-  });
-}
-
-async function recAction(act) {
-  L('rec-action', 'действие: ' + act, ['recAction(act)']);
-  if (act === 'restart-boot') { sessionStorage.removeItem('wm_boot_recovery'); location.reload(); }
-  else if (act === 'restart-recovery') { sessionStorage.setItem('wm_boot_recovery', '1'); location.reload(); }
-  else if (act === 'check-media') { $('panel-media').classList.add('show'); await renderMediaList(); }
-  else if (act === 'wipe-all') {
-    if (!confirm('Очистить ВСЕ данные: временные данные, кэш медиа, настройки, прогресс и ЛОГИ? Приложение перезапустится.')) return;
-    await clearTempData();
-    await deleteDB('woland_db');
-    await deleteDB('woland_logs');
-    await deleteDB('woland_assets');
-    try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}
-    location.reload();
-  }
-  else if (act === 'wipe-temp') {
-    if (!confirm('Очистить временные данные (кэш страниц/блоков и Service Worker)? Кэш медиа и ЛОГИ сохранятся.')) return;
-    await clearTempData();
-    location.reload();
-  }
-  else if (act === 'wipe-media') {
-    if (!confirm('Очистить только кэш медиа? Временные данные, настройки, прогресс и ЛОГИ сохранятся.')) return;
-    await clearCaches(); await deleteDB('woland_assets'); await deleteDB('woland_db');
-    try { localStorage.removeItem('woland_version'); } catch (e) {}
-    location.reload();
-  }
-  else if (act === 'wipe-saves') {
-    if (!confirm('Очистить настройки и прогресс? Временные данные, медиа-кэш и ЛОГИ сохранятся.')) return;
-    try { Object.keys(localStorage).forEach(k => { if (k !== 'woland_version') localStorage.removeItem(k); }); sessionStorage.clear(); } catch (e) {}
-    location.reload();
-  }
-  else if (act === 'save-logs-all') openLogsPanelAll();
-  else if (act === 'save-logs-session') openLogsPanelSession();
-  else if (act === 'save-logs-range') openLogsPanelRange();
-}
-document.querySelectorAll('.rec-btn').forEach(b => { if (b.dataset.rec) b.addEventListener('click', () => recAction(b.dataset.rec)); });
-
-async function renderMediaList() {
-  const host = $('media-list');
-  host.innerHTML = '<div class="media-summary">Чтение load.json и кэша...</div>';
-  try {
-    const queue = await buildQueue();
-    const recs = await allRecords();
-    const recMap = new Map(recs.map(r => [r.id, r]));
-    const folders = {};
-    let sndReady = 0, sndTotal = 0, texReady = 0, texTotal = 0, bytesCached = 0;
-
-    for (const it of queue) {
-      const parts = it.url.replace(/^\.\//, '').split('/');
-      const folder = parts.length > 2 ? parts.slice(0, -1).join('/') : 'корень';
-      const name = parts[parts.length - 1];
-      const rec = recMap.get(it.id);
-      const has = !!rec;
-      const cachedSize = rec?.blob?.size || 0;
-      if (has) bytesCached += cachedSize;
-
-      if (it.type === 'Звуки') { sndTotal++; if (has) sndReady++; }
-      else { texTotal++; if (has) texReady++; }
-
-      (folders[folder] = folders[folder] || []).push({
-        name, size: it.size, cachedSize, has, id: it.id, ext: name.split('.').pop(), type: it.type, kind: it.kind
-      });
-    }
-
-    let html = '<div class="media-summary">'
-      + '<b style="color:#88ccff">🔊 Звук:</b> ' + sndReady + '/' + sndTotal + '<br>'
-      + '<b style="color:#ffcc88">🖼 Текстуры:</b> ' + texReady + '/' + texTotal + '<br>'
-      + '<span style="color:#888">Занято кэшем: ' + (bytesCached / 1048576).toFixed(1) + ' МБ (исходные файлы)</span>'
-      + '</div>';
-
-    for (const f of Object.keys(folders).sort()) {
-      html += '<div class="media-folder"><div class="media-folder-name">📁 ' + f + ' (' + folders[f].length + ')</div>';
-      folders[f].sort((a, b) => a.name.localeCompare(b.name));
-      for (const m of folders[f]) {
-        const shown = m.has && m.cachedSize ? m.cachedSize : m.size;
-        const kb = shown / 1024;
-        const sz = kb >= 1024 ? (kb / 1024).toFixed(2) + ' МБ' : kb.toFixed(0) + ' КБ';
-        const badge = m.type === 'Звуки' ? '<span style="color:#88ccff;font-size:9px;">[🔊]</span> ' : '<span style="color:#ffcc88;font-size:9px;">[🖼]</span> ';
-        const state = m.has
-          ? '<span style="color:#5ad06a;font-size:9px;">✓ в кэше</span>'
-          : '<span style="color:#777;font-size:9px;">будет загружен</span>';
-        html += '<div class="media-row ' + (m.has ? 'ok' : 'no') + '">'
-          + '<span class="media-name" title="' + m.id + '">' + badge + m.name + ' ' + state + '</span>'
-          + '<span class="media-size">' + sz + '</span>'
-          + '<span class="media-state">' + (m.has ? '✓ есть' : '✕ нет') + '</span></div>';
-      }
-      html += '</div>';
-    }
-    host.innerHTML = html;
-  } catch (e) {
-    host.innerHTML = '<div class="media-summary" style="color:#ff6b6b">Не удалось прочитать список: ' + (e.message || e) + '</div>';
-  }
-}
-
-// ==================== ЛОГИ ====================
-function openLogsPanelAll() { $('panel-logs-all').classList.add('show'); updateLogAllCount(); }
-async function updateLogAllCount() {
-  try { const s = await WLogs.stats(); $('lg-all-count').textContent = 'Записей в истории: ' + s.db; }
-  catch (e) { $('lg-all-count').textContent = 'Записей: —'; }
-}
-function withBusy(btn, fn) {
-  return async () => { if (btn) btn.disabled = true; try { await fn(); } finally { if (btn) btn.disabled = false; } };
-}
-$('lg-all-download').addEventListener('click', withBusy($('lg-all-download'), async () => { if (window.WLogs) await WLogs.saveAsAsync({}, 'wm.logs.all.txt'); }));
-$('lg-all-download-json').addEventListener('click', withBusy($('lg-all-download-json'), async () => { if (window.WLogs?.saveJSONAsync) await WLogs.saveJSONAsync({}, 'wm.logs.all.json'); }));
-$('lg-all-errors-download').addEventListener('click', withBusy($('lg-all-errors-download'), async () => { if (window.WLogs) await WLogs.saveAsAsync({ errorsOnly: true }, 'wm.errors.all.txt'); }));
-$('lg-all-errors-download-json').addEventListener('click', withBusy($('lg-all-errors-download-json'), async () => { if (window.WLogs?.saveJSONAsync) await WLogs.saveJSONAsync({ errorsOnly: true }, 'wm.errors.all.json'); }));
-
-function openLogsPanelSession() { $('panel-logs-session').classList.add('show'); updateLogSessionCount(); }
-async function updateLogSessionCount() {
-  try {
-    const rows = await WLogs.queryAsync({ session: WLogs.sessionId });
-    $('lg-session-count').textContent = 'Записей в текущей сессии: ' + rows.length + ' (session=' + WLogs.sessionId + ')';
-  } catch (e) { $('lg-session-count').textContent = 'Записей: —'; }
-}
-$('lg-session-download').addEventListener('click', withBusy($('lg-session-download'), async () => { if (window.WLogs) await WLogs.saveAsAsync({ session: WLogs.sessionId }, 'wm.logs.session.txt'); }));
-$('lg-session-download-json').addEventListener('click', withBusy($('lg-session-download-json'), async () => { if (window.WLogs?.saveJSONAsync) await WLogs.saveJSONAsync({ session: WLogs.sessionId }, 'wm.logs.session.json'); }));
-$('lg-session-errors-download').addEventListener('click', withBusy($('lg-session-errors-download'), async () => { if (window.WLogs) await WLogs.saveAsAsync({ session: WLogs.sessionId, errorsOnly: true }, 'wm.errors.session.txt'); }));
-$('lg-session-errors-download-json').addEventListener('click', withBusy($('lg-session-errors-download-json'), async () => { if (window.WLogs?.saveJSONAsync) await WLogs.saveJSONAsync({ session: WLogs.sessionId, errorsOnly: true }, 'wm.errors.session.json'); }));
-
-function openLogsPanelRange() {
-  const today = new Date().toISOString().slice(0, 10);
-  $('lg-range-from-date').value = today;
-  $('lg-range-to-date').value = today;
-  $('lg-range-from-time').value = '00:00';
-  $('lg-range-to-time').value = '23:59';
-  $('panel-logs-range').classList.add('show');
-  updateLogRangeCount();
-}
-function logRangeOpts(errorsOnly) {
-  const o = {};
-  const fd = $('lg-range-from-date').value, ft = $('lg-range-from-time').value || '00:00';
-  const td = $('lg-range-to-date').value, tt = $('lg-range-to-time').value || '23:59';
-  if (fd) o.from = fd + 'T' + ft + ':00';
-  if (td) o.to = td + 'T' + tt + ':59';
-  if (errorsOnly) o.errorsOnly = true;
-  return o;
-}
-async function updateLogRangeCount() {
-  try {
-    const rows = await WLogs.queryAsync(logRangeOpts(false));
-    $('lg-range-count').textContent = 'Записей в диапазоне: ' + rows.length;
-  } catch (e) { $('lg-range-count').textContent = 'Записей: —'; }
-}
-['lg-range-from-date', 'lg-range-from-time', 'lg-range-to-date', 'lg-range-to-time'].forEach(id => {
-  const el = $(id); if (el) el.addEventListener('change', updateLogRangeCount);
-});
-$('lg-range-download').addEventListener('click', withBusy($('lg-range-download'), async () => { if (window.WLogs) await WLogs.saveAsAsync(logRangeOpts(false), 'wm.logs.range.txt'); }));
-$('lg-range-download-json').addEventListener('click', withBusy($('lg-range-download-json'), async () => { if (window.WLogs?.saveJSONAsync) await WLogs.saveJSONAsync(logRangeOpts(false), 'wm.logs.range.json'); }));
-$('lg-range-errors-download').addEventListener('click', withBusy($('lg-range-errors-download'), async () => { if (window.WLogs) await WLogs.saveAsAsync(logRangeOpts(true), 'wm.errors.range.txt'); }));
-$('lg-range-errors-download-json').addEventListener('click', withBusy($('lg-range-errors-download-json'), async () => { if (window.WLogs?.saveJSONAsync) await WLogs.saveJSONAsync(logRangeOpts(true), 'wm.errors.range.json'); }));
-
-// ==================== ОСНОВНАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ ====================
-let afterInstallPending = false;
-function runAfterInstall() {
-  if (afterInstallPending) return;
-  afterInstallPending = true;
-  bootSequence();
-}
-
-async function bootSequence() {
-  const fade = $('fade-overlay');
-
-  // ===== Immersive + разблокировка аудио =====
-  enterImmersive();
-  safeInitAudio().catch(() => {});
-
-  // ===== Затемнение 1.5с =====
-  if (fade) {
-    fade.style.transition = 'opacity 1.5s ease-in-out';
-    fade.style.opacity = '1';
-  }
-  await pause(1500);
-  if (FROZEN) return;
-
-  // ===== Дисклеймер =====
-  activateScreen('disclaimer-screen');
-  // ★ FIX чёрного экрана меню: fade-overlay (z:50) гасится, иначе он перекроет game-container (z:10) ★
-  if (fade) {
-    fade.style.transition = 'opacity .6s ease';
-    fade.style.opacity = '0';
-    L('fade-cleared', 'fade-overlay погашен перед дисклеймером', ["fade-overlay.opacity = 0"]);
-  }
-  await pause(300);
-  await pause(2400);
-  if (FROZEN) return;
-
-  startDisclaimerDistortion();
-  await pause(400);
-
-  // Закрытие дисклеймера — по тапу или через 4с
-  await new Promise(resolve => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      document.removeEventListener('pointerdown', finish);
-      document.removeEventListener('keydown', finish);
-      resolve();
-    };
-    document.addEventListener('pointerdown', finish);
-    document.addEventListener('keydown', finish);
-    setTimeout(finish, 4000);
-  });
-
-  if (FROZEN) return;
-
-  stopDisclaimerDistortion();
-  const dscreen = $('disclaimer-screen');
-  if (dscreen) dscreen.classList.add('out');
-  await pause(350);
-
-  // ===== Экран загрузки =====
-  activateScreen('loading-screen');
-
-  tunnel = createTunnel('load-gl');
-  if (tunnel) tunnel.start();
-
-  startLoadMusic().catch(e => L('load-music-fail', 'музыка загрузки не запущена', ['startLoadMusic()'], e, 'warn'));
-
-  try {
-    const pre = await precheckPromise;
-    await loadAssets(pre);
-  } catch (e) {
-    L('load-assets-fatal', 'фатальная ошибка загрузки', ['loadAssets(pre)'], e, 'error');
-    showLoadError(classifyError(e));
-    return;
-  }
-
-  if (LOAD_FAILED) return;
-
-  await pause(600);
-
-  // ===== ФИНАЛ: музыка затихает 1.5с + туннель ускоряется + экран белеет 1.5с =====
-  stopLoadMusic(1500);
-  if (tunnel) tunnel.boost();
-
-  const wo = $('white-overlay');
-  wo.style.transition = 'opacity 1.5s cubic-bezier(.4,0,.2,1)';
-  wo.style.opacity = '1';
-  L('finish-white', 'экран белеет 1.5с, музыка затихает, туннель ускорен',
-    ['stopLoadMusic(1500)', 'white-overlay.opacity = 1', 'tunnel.boost()']);
-
-  await sleep(1500);
-
-  // экран полностью белый — останавливаем туннель
-  if (tunnel) { tunnel.stop(); tunnel = null; }
-  L('tunnel-stop', 'туннель остановлен', ['cancelAnimationFrame(raf)']);
-
-  activateScreen(null);
-  const gameContainer = $('game-container');
-  if (gameContainer) gameContainer.classList.add('active');
-  // страховка: ни одна чёрная плёнка не должна лежать поверх game-container
-  if (fade) fade.style.display = 'none';
-
-  L('boot-complete', 'загрузка завершена, передаём управление меню', ['bootSequence()']);
-
-  // ===== Меню: передаём veil='white' чтобы меню знало что переход от белого =====
-  try {
-    const mod = await import('./Блоки/menu.js');
-    if (mod?.Menu) {
-      await mod.Menu.start('title', { veil: 'white' });
-      wo.style.transition = 'none';
-      wo.style.opacity = '0';
-      L('menu-started', 'меню запущено (переход от белого)',
-        ["import('./Блоки/menu.js')", "Menu.start('title', {veil:'white'})"]);
-    }
-  } catch (e) {
-    wo.style.transition = 'none';
-    wo.style.opacity = '0';
-    L('menu-fail', 'меню не стартовало', ["import('./Блоки/menu.js')"], e, 'error');
-    if (window.WError?.blockLoad) WError.blockLoad('menu.js', e);
-  }
-}
-
-// ============================================================================
-// ★ СТАРТ: L1 висит строго 5 секунд, затем → bootSequence
-// ============================================================================
-async function startApp() {
-  L('start-app', 'старт последовательности', ['startApp()']);
-
-  if (sessionStorage.getItem('wm_boot_recovery') === '1') {
-    sessionStorage.removeItem('wm_boot_recovery');
-    recoveryReturnScreen = 'screen-l1';
-    activateScreen('screen-l1');
-    const il = $('img-l1'); if (il) { il.style.transition = 'none'; il.style.opacity = '1'; il.classList.add('visible'); }
-    openRecovery();
-    return;
-  }
-
-  // ===== L1: показываем картинку и ждём ровно 5 секунд =====
-  const imgL1 = $('img-l1');
-  const screenL1 = $('screen-l1');
-  if (imgL1) {
-    imgL1.style.pointerEvents = 'auto';
-    imgL1.style.transition = 'none';
-    imgL1.style.opacity = '1';
-    imgL1.classList.add('visible');
-  }
+async function startApp(){
+ L('start-app','старт последовательности',['startApp()']);
+ if(sessionStorage.getItem('wm_boot_recovery')==='1'){
+  sessionStorage.removeItem('wm_boot_recovery');
   activateScreen('screen-l1');
-  L('l1-start', 'L1 показан на 5 секунд, затем переход к дисклеймеру', ['activateScreen(screen-l1)', 'setTimeout(5000)']);
-
-  // детектор 7 тапов работает параллельно с таймером
-  const onTap = () => {
-    registerDevTap();
-    if (devTapCount >= DEV_TAPS) return;
-  };
-  const onKey = e => {
-    if ((e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') && !FROZEN) {
-      registerDevTap();
-    }
-  };
-  if (screenL1) screenL1.addEventListener('pointerdown', onTap);
-  document.addEventListener('keydown', onKey);
-
-  // ★ СТРОГО 5 секунд — затем переход, независимо от тапов ★
-  await sleep(5000);
-
-  if (screenL1) screenL1.removeEventListener('pointerdown', onTap);
-  document.removeEventListener('keydown', onKey);
-
-  if (FROZEN) return;
-
-  // ===== install-screen (если нужно) =====
-  const skipped = sessionStorage.getItem('wm_skip_install') === '1';
-  if (isMobile() && !isPWA() && !skipped) {
-    activateScreen('install-screen');
-    setLanguage('ru', true);
-    installPromptTimer = setTimeout(() => {
-      if (!deferredPrompt) {
-        $('install-skip').style.display = 'inline-block';
-        L('install-no-prompt', 'beforeinstallprompt не пришёл, показан «Пропустить»', ['setTimeout(4000)'], null, 'warn');
-      }
-    }, 4000);
-    return;
-  }
-
-  // ===== иначе сразу в boot-последовательность =====
-  await bootSequence();
+  const il=$('img-l1');if(il){il.style.opacity='1';il.classList.add('visible');}
+  openRecovery();return;
+ }
+ const imgL1=$('img-l1'),screenL1=$('screen-l1');
+ if(imgL1){imgL1.style.pointerEvents='auto';imgL1.style.opacity='1';imgL1.classList.add('visible');}
+ activateScreen('screen-l1');
+ L('l1-start','L1 на 5 секунд',['activateScreen(screen-l1)']);
+ const onTap=()=>registerDevTap();
+ if(screenL1)screenL1.addEventListener('pointerdown',onTap);
+ await sleep(5000);
+ if(screenL1)screenL1.removeEventListener('pointerdown',onTap);
+ if(FROZEN)return;
+ const skipped=sessionStorage.getItem('wm_skip_install')==='1';
+ if(isMobile()&&!isPWA()&&!skipped){
+  activateScreen('install-screen');setLanguage('ru',true);
+  installPromptTimer=setTimeout(()=>{if(!deferredPrompt){$('install-skip').style.display='inline-block';L('install-no-prompt','beforeinstallprompt не пришёл',[],null,'warn');}},4000);
+  return;
+ }
+ await bootSequence();
 }
-
-startApp().catch(e => {
-  L('start-app-fatal', 'критическая ошибка запуска', ['startApp()'], e, 'error');
-  console.error(e);
-  showToast('Ошибка запуска: ' + (e.message || e), 5000);
-});
+startApp().catch(e=>{L('start-app-fatal','критическая ошибка запуска',[],e,'error');console.error(e);showToast('Ошибка запуска: '+(e.message||e),5000);});
 </script>
 </body>
 </html>

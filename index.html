@@ -45,7 +45,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #install-btn,#install-skip{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
 
-/* ДИСКЛЕЙМЕР */
+/* ДИСКЛЕЙМЕР (уходит только по нажатию) */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease,transform .3s ease;}
 #disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
@@ -64,23 +64,20 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;}
 
-/* ★ ЗАГРУЗКА: пентаграмма справа вверху, под ней статус / счётчики / МБ ★ */
+/* ★ ЗАГРУЗКА: блок в НИЖНЕМ правом углу, значок 38px, «рисунок ребёнка» ★ */
 #loading-screen{background:#000;z-index:90;padding:0;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
 #loading-screen.active{opacity:1;}
 #load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,.45) 0%,rgba(28,0,0,.9) 100%);transition:opacity 1.2s ease;}
 #loading-screen.err #load-redveil{opacity:1;}
-#load-panel{position:absolute;top:calc(14px + env(safe-area-inset-top));right:16px;z-index:3;display:flex;flex-direction:column;align-items:flex-end;gap:7px;text-align:right;max-width:min(72vw,340px);}
-#pent-wrap{width:76px;height:76px;filter:drop-shadow(0 0 9px rgba(160,0,0,.55));}
-#pent-svg{width:100%;height:100%;transform-origin:50% 50%;animation:pent-spin .56s steps(10) infinite;}
-@keyframes pent-spin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}
-#pent-wrap.idle #pent-svg{animation:none;transform:rotate(0deg);}
-#pent-wrap.err #pent-svg{animation:pent-jit .12s steps(2) infinite;}
-@keyframes pent-jit{0%{transform:rotate(0deg) scale(1);}50%{transform:rotate(5deg) scale(1.07);}100%{transform:rotate(-4deg) scale(.97);}}
-#load-line1{font-size:14px;font-weight:bold;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.95);}
-#load-line2{font-size:12px;color:#cbb6dd;text-shadow:0 2px 6px rgba(0,0,0,.95);}
-#load-line3{display:none;font-size:12px;color:#88ccff;font-weight:bold;text-shadow:0 2px 6px rgba(0,0,0,.95);}
+#load-panel{position:absolute;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:3;display:flex;flex-direction:column;align-items:flex-end;gap:6px;text-align:right;max-width:min(72vw,340px);}
+#pent-wrap{width:38px;height:38px;filter:drop-shadow(0 0 7px rgba(160,0,0,.55));}
+#pent-wrap.err{filter:drop-shadow(0 0 10px rgba(255,0,0,.85));}
+#pent-svg{width:100%;height:100%;transform-origin:50% 50%;will-change:transform;display:block;}
+#load-line1{font-size:13px;font-weight:bold;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.95);}
+#load-line2{font-size:11px;color:#cbb6dd;text-shadow:0 2px 6px rgba(0,0,0,.95);}
+#load-line3{display:none;font-size:11px;color:#88ccff;font-weight:bold;text-shadow:0 2px 6px rgba(0,0,0,.95);}
 #load-line3.on{display:block;}
-#load-line4{display:none;font-size:12px;color:#ff5555;font-weight:bold;}
+#load-line4{display:none;font-size:11px;color:#ff5555;font-weight:bold;}
 #loading-screen.err #load-line4{display:block;}
 #loading-screen.err #load-line1{color:#ff6b6b;}
 #load-retry-wrap{display:none;margin-top:4px;}
@@ -137,7 +134,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
 @media (prefers-reduced-motion:reduce){
   #disclaimer-screen.active #disclaimer-img,.disc-scan{animation:none!important;}
-  #pent-svg{animation-duration:2.4s;}
 }
 </style>
 </head>
@@ -171,16 +167,31 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
   <div id="load-redveil"></div>
   <div id="load-panel">
     <div id="pent-wrap">
+      <!-- ★ пентаграмма «нарисованная ребёнком»: кривой двойной круг, штрихи с перехлёстами ★ -->
       <svg id="pent-svg" viewBox="0 0 100 100" aria-hidden="true">
         <defs>
-          <filter id="grunge" x="-20%" y="-20%" width="140%" height="140%">
-            <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" result="n"/>
-            <feDisplacementMap in="SourceGraphic" in2="n" scale="2.4"/>
+          <filter id="crayon" x="-20%" y="-20%" width="140%" height="140%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/>
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="2.6"/>
           </filter>
         </defs>
-        <g filter="url(#grunge)" stroke="#a40000" fill="none" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="50" cy="50" r="42"/>
-          <path d="M50 8 L20.6 91 L96 39.5 L4 39.5 L79.4 91 Z"/>
+        <g filter="url(#crayon)" fill="none" stroke="#a40000" stroke-linecap="round" stroke-linejoin="round">
+          <path stroke-width="4.4" d="M50 9 C71 6,92 25,91 48 C90 72,73 92,49 91 C26 90,8 73,9 49 C10 26,29 12,50 9 Z"/>
+          <path stroke-width="2.2" opacity=".55" d="M52 11 C70 9,90 27,89 49 C88 71,71 90,50 89 C28 88,10 71,11 50 C12 28,31 13,52 11 Z"/>
+          <g stroke-width="4.2">
+            <path d="M51 3 Q58 44 78 89"/>
+            <path d="M78 89 Q42 63 5 38"/>
+            <path d="M5 38 Q50 40 95 36"/>
+            <path d="M95 36 Q60 62 23 90"/>
+            <path d="M23 90 Q37 46 51 3"/>
+          </g>
+          <g stroke-width="2" opacity=".5">
+            <path d="M52 5 Q59 45 77 87"/>
+            <path d="M77 87 Q43 64 7 39"/>
+            <path d="M7 37 Q50 41 93 37"/>
+            <path d="M93 37 Q61 61 25 88"/>
+            <path d="M25 88 Q38 47 52 5"/>
+          </g>
         </g>
       </svg>
     </div>
@@ -321,16 +332,17 @@ async function safeInitAudio(){
   catch(e2){return false;}}
 }
 
-/* ================= IndexedDB v2 (файлы + WAV) ================= */
-const DB_NAME='woland_assets',DB_VER=2,STORE='files';let db=null;
-function initDB(){return new Promise((resolve,reject)=>{if(db)return resolve();let rq;try{rq=indexedDB.open(DB_NAME,DB_VER);}catch(e){return reject(e);}
+/* ================= IndexedDB v2 + зеркало в памяти (устойчивость) ================= */
+const DB_NAME='woland_assets',DB_VER=2,STORE='files';let db=null;const MEM=new Map();let IDB_OK=true;
+function initDB(){return new Promise((resolve)=>{if(db)return resolve();let rq;try{rq=indexedDB.open(DB_NAME,DB_VER);}catch(e){IDB_OK=false;L('idb-fail','IndexedDB недоступна — режим памяти',[],e,'warn');return resolve();}
  rq.onupgradeneeded=e=>{const d=e.target.result;if(d.objectStoreNames.contains(STORE))d.deleteObjectStore(STORE);d.createObjectStore(STORE,{keyPath:'id'});};
  rq.onsuccess=()=>{db=rq.result;db.onversionchange=()=>{try{db.close();}catch(e){}db=null;};resolve();};
- rq.onerror=()=>reject(rq.error||new Error('IDB open'));rq.onblocked=()=>reject(new Error('IDB blocked'));});}
-function getAsset(id){return new Promise(res=>{if(!db)return res(null);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).get(id);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null);}catch(e){res(null);}});}
-function putAsset(rec){return new Promise((res,rej)=>{if(!db)return rej(new Error('no db'));try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(rec);tx.oncomplete=()=>res(true);tx.onerror=()=>rej(tx.error||new Error('IDB write'));tx.onabort=()=>rej(tx.error||new Error('IDB abort'));}catch(e){rej(e);}});}
-function deleteAsset(id){return new Promise(res=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(id);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);}catch(e){res(false);}});}
-function allRecords(){return new Promise(res=>{if(!db)return res([]);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>res([]);}catch(e){res([]);}});}
+ rq.onerror=()=>{IDB_OK=false;L('idb-fail','IndexedDB ошибка — режим памяти',[rq.error&&rq.error.message],null,'warn');resolve();};
+ rq.onblocked=()=>{IDB_OK=false;resolve();};});}
+function getAsset(id){return new Promise(res=>{if(MEM.has(id))return res(MEM.get(id));if(!db)return res(null);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).get(id);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null);}catch(e){res(null);}});}
+function putAsset(rec){MEM.set(rec.id,rec);return new Promise((res)=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(rec);tx.oncomplete=()=>res(true);tx.onerror=()=>{L('idb-put','запись не удалась: '+rec.id,[],tx.error,'warn');res(false);};tx.onabort=()=>res(false);}catch(e){res(false);}});}
+function deleteAsset(id){MEM.delete(id);return new Promise(res=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(id);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);}catch(e){res(false);}});}
+function allRecords(){return new Promise(res=>{const mem=[...MEM.values()];if(!db)return res(mem);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).getAll();q.onsuccess=()=>{const rows=q.result||[];const ids=new Set(rows.map(r=>r.id));res(rows.concat(mem.filter(r=>!ids.has(r.id))));};q.onerror=()=>res(mem);}catch(e){res(mem);}});}
 
 /* ================= манифест ================= */
 let MANIFEST=null;
@@ -379,8 +391,24 @@ async function fetchWithRetry(url,onBytes){
 }
 function classifyError(e){if(!e)return 'unknown';if(e.missing||/404/.test(e.message||''))return 'missing';if(!navigator.onLine||/network|Failed to fetch|Load failed/i.test(e.message||''))return 'offline';return 'storage';}
 
+/* ================= ★ ПЕНТАГРАММА: плавное вращение с инерцией ★ ================= */
+const PENT={angle:0,v:0,target:95,raf:0,last:0,mode:'idle'};
+function pentLoop(now){
+ const el=$('pent-svg');if(!el){PENT.raf=0;return;}
+ const dt=Math.min(.05,(now-PENT.last)/1000||0);PENT.last=now;
+ if(PENT.mode==='spin'){PENT.v+=(PENT.target-PENT.v)*Math.min(1,dt*2.5);}
+ else{PENT.v*=Math.exp(-dt*2.6);if(PENT.v<1.5)PENT.v=0;}
+ PENT.angle=(PENT.angle+PENT.v*dt)%360;
+ el.style.transform='rotate('+PENT.angle.toFixed(2)+'deg)';
+ if(PENT.mode==='spin'||PENT.v>0){PENT.raf=requestAnimationFrame(pentLoop);}
+ else{PENT.raf=0;L('pent-stop','колесо плавно остановилось на '+PENT.angle.toFixed(0)+'°',['pentLoop']);}
+}
+function pentStart(){const el=$('pent-svg');if(!el)return;PENT.mode='spin';PENT.last=performance.now();if(!PENT.raf)PENT.raf=requestAnimationFrame(pentLoop);}
+function pentStopSmooth(){PENT.mode='stop';PENT.last=performance.now();if(!PENT.raf)PENT.raf=requestAnimationFrame(pentLoop);}
+
 /* ================= UI загрузки ================= */
 let LOAD_FAILED=false,LOAD_PAUSED=false;
+const MISSING=[];
 const pentWrap=()=>$('pent-wrap');
 function setStatus(t){const e=$('load-line1');if(e)e.textContent=t;}
 function setCounts(s,sT,t,tT){const e=$('load-line2');if(e)e.textContent='Звуки '+s+'/'+sT+' · Текстуры '+t+'/'+tT;}
@@ -389,19 +417,83 @@ function showLoadError(kind,url){
  LOAD_FAILED=true;LOAD_PAUSED=true;
  const ls=$('loading-screen');if(ls)ls.classList.add('err');
  const p=pentWrap();if(p)p.classList.add('err');
- const msgs={offline:'Нет соединения с сетью',storage:'Хранилище недоступно или переполнено',missing:'Файл не найден на сервере',unknown:'Ошибка загрузки'};
+ pentStopSmooth();
+ const msgs={offline:'Нет соединения с сетью',storage:'Хранилище недоступно',missing:'Файл не найден на сервере',unknown:'Ошибка загрузки'};
  setStatus(msgs[kind]||msgs.unknown);
  const l4=$('load-line4');if(l4)l4.textContent=(url?('Файл: '+url):'')+(kind==='missing'?'':' · Проверьте интернет и повторите');
  L('load-error',kind+' | '+(url||''),['showLoadError'],null,'error');
 }
 $('load-retry').addEventListener('click',()=>{L('load-retry','повтор',["location.reload()"]);location.reload();});
-window.addEventListener('offline',()=>{L('net-offline','сеть потеряна',[],null,'warn');if($('loading-screen').classList.contains('active')&&!LOAD_FAILED){LOAD_PAUSED=true;setStatus('Нет соединения...');}});
-window.addEventListener('online',()=>{L('net-online','сеть восстановлена');if($('loading-screen').classList.contains('active')&&LOAD_PAUSED&&!LOAD_FAILED){LOAD_PAUSED=false;setStatus('Продолжаем...');}});
+window.addEventListener('offline',()=>{L('net-offline','сеть потеряна',[],null,'warn');if($('loading-screen').classList.contains('active')&&!LOAD_FAILED){LOAD_PAUSED=true;setStatus('Нет соединения...');pentStopSmooth();}});
+window.addEventListener('online',()=>{L('net-online','сеть восстановлена');if($('loading-screen').classList.contains('active')&&LOAD_PAUSED&&!LOAD_FAILED){LOAD_PAUSED=false;setStatus('Продолжаем...');pentStart();}});
 
-/* музыка загрузки */
-let loadMusicSrc=null;
-async function startLoadMusic(){const eng=window.SoundsEngine;if(!eng)return;try{await safeInitAudio();loadMusicSrc=eng.play('load_theme',{loop:true,type:'music',volume:.8});L('load-music','музыка загрузки запущена');}catch(e){L('load-music-fail','музыка загрузки не запущена',[],e,'warn');}}
-function stopLoadMusic(){const eng=window.SoundsEngine;if(loadMusicSrc&&eng){try{eng.stop(loadMusicSrc);}catch(e){}}loadMusicSrc=null;}
+/* ================= ★ МУЗЫКА ЗАГРУЗКИ: цикл + затухание за 1.5 с до конца ★ ================= */
+const LOAD_MUSIC={running:false,src:null,gain:null,buf:null,vol:.8};
+const LM_FADE=1.5;
+function _lmBusVol(){
+ try{
+  const S=(SettingsModule&&SettingsModule.current)||{};
+  const mv=typeof S.masterVolume==='number'?S.masterVolume:100;
+  const lin=mv<=100?mv/100:Math.pow(10,0.12*(mv-100)/20);
+  const base=(SettingsModule&&SettingsModule.bases&&typeof SettingsModule.bases.music==='number')?SettingsModule.bases.music:0.85;
+  return Math.max(0.0001,base*lin);
+ }catch(e){return 0.8;}
+}
+async function startLoadMusic(){
+ const eng=window.SoundsEngine;if(!eng)return;
+ try{await safeInitAudio();}catch(e){}
+ if(!eng||!eng.ctx){L('load-music-fail','нет AudioContext для музыки загрузки',[],null,'warn');return;}
+ if(LOAD_MUSIC.running)return;
+ let buf=(eng.loadedBuffers&&eng.loadedBuffers['load_theme'])||null;
+ if(!buf){
+  try{
+   const r=await fetch('./Звуки/Меню/Загрузка.mp3',{cache:'default'});
+   if(!r.ok)throw new Error('HTTP '+r.status);
+   buf=await eng.ctx.decodeAudioData(await r.arrayBuffer());
+   eng.loadedBuffers=eng.loadedBuffers||{};eng.loadedBuffers['load_theme']=buf;
+  }catch(e){L('load-music-fail','Загрузка.mp3 не получена',[],e,'warn');return;}
+ }
+ LOAD_MUSIC.buf=buf;LOAD_MUSIC.running=true;
+ const playOnce=()=>{
+  if(!LOAD_MUSIC.running||!eng.ctx)return;
+  try{
+   const ctx=eng.ctx,t0=ctx.currentTime,dur=buf.duration;
+   const src=ctx.createBufferSource();src.buffer=buf;
+   const g=ctx.createGain();
+   const vol=_lmBusVol();LOAD_MUSIC.vol=vol;
+   const fadeIn=Math.min(0.4,dur*0.2);
+   const fadeAt=Math.max(fadeIn,dur-LM_FADE);
+   g.gain.setValueAtTime(0.0001,t0);
+   g.gain.linearRampToValueAtTime(vol,t0+fadeIn);
+   g.gain.setValueAtTime(vol,t0+fadeAt);
+   g.gain.linearRampToValueAtTime(0.0001,t0+dur-0.02);
+   const out=eng.masterMusic||eng.masterOut||ctx.destination;
+   src.connect(g);g.connect(out);
+   src.onended=()=>{try{g.disconnect();}catch(e){}if(LOAD_MUSIC.running)playOnce();};
+   src.start(t0);
+   LOAD_MUSIC.src=src;LOAD_MUSIC.gain=g;
+   L('load-music-loop','круг: '+dur.toFixed(1)+' с, затухание с '+fadeAt.toFixed(1)+' с (1.5 с)',['playOnce()']);
+  }catch(e){L('load-music-fail','круг не запущен',[],e,'warn');}
+ };
+ playOnce();
+}
+function stopLoadMusic(){
+ if(!LOAD_MUSIC.running)return;
+ LOAD_MUSIC.running=false;
+ const eng=window.SoundsEngine;
+ try{
+  if(LOAD_MUSIC.gain&&eng&&eng.ctx){
+   const t=eng.ctx.currentTime;
+   LOAD_MUSIC.gain.gain.cancelScheduledValues(t);
+   LOAD_MUSIC.gain.gain.setValueAtTime(Math.max(0.0001,LOAD_MUSIC.gain.gain.value),t);
+   LOAD_MUSIC.gain.gain.linearRampToValueAtTime(0.0001,t+0.5);
+  }
+  const s=LOAD_MUSIC.src;
+  if(s)setTimeout(()=>{try{s.stop();}catch(e){}},560);
+ }catch(e){}
+ LOAD_MUSIC.src=null;LOAD_MUSIC.gain=null;
+ L('load-music-stop','музыка загрузки остановлена с фейдом 0.5 с',['stopLoadMusic()']);
+}
 
 /* ================= ★ 5 ФАЗ ЗАГРУЗКИ ★ ================= */
 async function runLoader(){
@@ -411,7 +503,7 @@ async function runLoader(){
  let sndDone=0,texDone=0;
  const bump=it=>{if(it.kind==='audio')sndDone++;else texDone++;setCounts(sndDone,sndTot,texDone,texTot);};
 
- /* ---- ФАЗА 1: ПРОВЕРКА (скачано / целостно / формат / размер) ---- */
+ /* ФАЗА 1: ПРОВЕРКА */
  setStatus('Проверка...');setCounts(0,sndTot,0,texTot);setMB(0,0);
  const needDownload=[];
  for(const it of queue){
@@ -422,7 +514,7 @@ async function runLoader(){
   if(it.kind==='audio'){
    if(fmt==='other'){await deleteAsset(it.id);needDownload.push(it);continue;}
    if(rec.blobIsWav&&fmt==='wav'&&sizeOk(rec.srcSize||rec.blob.size,it.size)){bump(it);continue;}
-   if(!rec.blobIsWav&&(fmt==='mp3'||fmt==='ogg'||fmt==='opus'))continue; // скачано, ждёт декодирования
+   if(!rec.blobIsWav&&(fmt==='mp3'||fmt==='ogg'||fmt==='opus'))continue;
    await deleteAsset(it.id);needDownload.push(it);
   }else{
    if((fmt==='jpg'||fmt==='png')&&sizeOk(rec.blob.size,it.size)){bump(it);continue;}
@@ -431,7 +523,7 @@ async function runLoader(){
  }
  L('phase-check','из кэша: '+(sndDone+texDone)+', докачать: '+needDownload.length,['runLoader']);
 
- /* ---- ФАЗА 2: СКАЧИВАНИЕ ---- */
+ /* ФАЗА 2: СКАЧИВАНИЕ (404 пропускаются и считаются) */
  if(needDownload.length){
   const sessionTotal=needDownload.reduce((s,i)=>s+(i.size||0),0);
   let sessionBytes=0;
@@ -443,18 +535,17 @@ async function runLoader(){
    setStatus('Скачивание ['+(i+1)+'/'+needDownload.length+'] '+it.type);
    let blob=null;
    try{blob=await fetchWithRetry(it.url,n=>{sessionBytes+=n;setMB(sessionBytes,sessionTotal);});}
-   catch(e){const k=classifyError(e);if(k==='missing'){L('file-404','нет файла: '+it.url,[],e,'warn');continue;}showLoadError(k,it.url);return;}
+   catch(e){const k=classifyError(e);if(k==='missing'){MISSING.push(it.url);L('file-404','нет файла: '+it.url,[],e,'warn');continue;}showLoadError(k,it.url);return;}
    const fmt=await sniff(blob);
-   if(it.kind==='audio'&&fmt==='other'){L('bad-format','странный формат: '+it.id,['sniff'],null,'warn');}
-   if(it.kind==='image'&&fmt!=='jpg'&&fmt!=='png'){L('bad-format','странный формат: '+it.id,['sniff'],null,'warn');}
-   try{await putAsset({id:it.id,url:it.url,kind:it.kind,srcSize:blob.size,blob,blobIsWav:it.kind==='audio'?isWavUrl(it.url):true,t:Date.now()});}
-   catch(e){showLoadError('storage',it.url);return;}
+   if(it.kind==='audio'&&fmt==='other')L('bad-format','странный формат: '+it.id,['sniff'],null,'warn');
+   if(it.kind==='image'&&fmt!=='jpg'&&fmt!=='png')L('bad-format','странный формат: '+it.id,['sniff'],null,'warn');
+   await putAsset({id:it.id,url:it.url,kind:it.kind,srcSize:blob.size,blob,blobIsWav:it.kind==='audio'?isWavUrl(it.url):true,t:Date.now()});
    bump(it);setMB(sessionBytes,sessionTotal);
   }
   setMB(0,0);
  }
 
- /* ---- ФАЗА 3: ДЕКОДИРОВАНИЕ (mp3/ogg/opus → WAV, .wav пропускаются) ---- */
+ /* ФАЗА 3: ДЕКОДИРОВАНИЕ (mp3/ogg/opus → WAV; .wav пропускаются) */
  if(!window.SoundsEngine||!window.SoundsEngine.ctx)await safeInitAudio();
  const eng=window.SoundsEngine;
  const toDecode=[];
@@ -471,16 +562,15 @@ async function runLoader(){
    const rec=await getAsset(it.id);
    if(!rec)continue;
    try{
-    const ab=await rec.blob.arrayBuffer();
-    const buf=await eng.ctx.decodeAudioData(ab);
+    const buf=await eng.ctx.decodeAudioData(await rec.blob.arrayBuffer());
     rec.blob=encodeWAV(buf);rec.blobIsWav=true;rec.wavSize=rec.blob.size;rec.t=Date.now();
     await putAsset(rec);
-   }catch(e){L('decode-fail','не декодировано: '+it.id,['decodeAudioData'],e,'warn');}
+   }catch(e){L('decode-fail','не декодировано (останется исходник): '+it.id,['decodeAudioData'],e,'warn');}
    await sleep(0);
   }
  }
 
- /* ---- ФАЗА 4: СОХРАНЕНИЕ (навсегда, оффлайн) ---- */
+ /* ФАЗА 4: СОХРАНЕНИЕ */
  setStatus('Сохранение...');
  try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist();}catch(e){}
  try{
@@ -490,21 +580,27 @@ async function runLoader(){
   L('phase-save','карта размеров сохранена ('+Object.keys(map).length+')',['putAsset(__sizes__)']);
  }catch(e){L('save-sizes','карта размеров не сохранена',[],e,'warn');}
 
- /* ---- ФАЗА 5: ПРОВЕРКА (итоговая) ---- */
+ /* ФАЗА 5: ПРОВЕРКА (мягкая: недостающее не роняет загрузку) */
  setStatus('Проверка...');
  let sndOk=0,texOk=0;
  for(const it of queue){
   if(LOAD_FAILED)return;
   const rec=await getAsset(it.id);
-  if(!rec||!rec.blob||rec.blob.size<16){showLoadError('storage',it.url);return;}
-  if(it.kind==='audio'){if(!rec.blobIsWav){showLoadError('storage',it.url);return;}sndOk++;}
-  else texOk++;
+  if(!rec||!rec.blob||rec.blob.size<16){continue;}
+  if(it.kind==='audio'){
+   if(!rec.blobIsWav&&eng&&eng.ctx){
+    try{const buf=await eng.ctx.decodeAudioData(await rec.blob.arrayBuffer());rec.blob=encodeWAV(buf);rec.blobIsWav=true;rec.wavSize=rec.blob.size;await putAsset(rec);}
+    catch(e){L('final-decode','оставлен исходник: '+it.id,[],e,'warn');}
+   }
+   sndOk++;
+  }else texOk++;
  }
  setCounts(sndOk,sndTot,texOk,texTot);
 
- /* ---- прогрев: GameAssets + буферы движка из WAV ---- */
+ /* прогрев */
  setStatus('Подготовка...');
  window.GameAssets=window.GameAssets||{};
+ window.WM_MISSING=MISSING;
  for(const it of queue){
   const rec=await getAsset(it.id);
   if(!rec)continue;
@@ -517,8 +613,9 @@ async function runLoader(){
   }
   await sleep(0);
  }
- setStatus('Готово!');
- L('load-done','кэш готов: звуков '+sndOk+'/'+sndTot+', текстур '+texOk+'/'+texTot+' — оффлайн включён',['runLoader']);
+ if(MISSING.length){setStatus('Готово · нет на сервере: '+MISSING.length);L('load-missing','отсутствуют: '+MISSING.join(', '),['runLoader'],null,'warn');}
+ else setStatus('Готово!');
+ L('load-done','кэш готов: звуков '+sndOk+'/'+sndTot+', текстур '+texOk+'/'+texTot,['runLoader']);
 }
 
 /* ================= ВОССТАНОВЛЕНИЕ ================= */
@@ -532,9 +629,9 @@ async function recAction(act){
  if(act==='restart-boot'){sessionStorage.removeItem('wm_boot_recovery');location.reload();}
  else if(act==='restart-recovery'){sessionStorage.setItem('wm_boot_recovery','1');location.reload();}
  else if(act==='check-media'){$('panel-media').classList.add('show');await renderMediaList();}
- else if(act==='wipe-all'){if(!confirm('Очистить ВСЕ данные: кэш, настройки, прогресс и ЛОГИ? Приложение перезапустится.'))return;await clearTempData();await deleteDB('woland_db');await deleteDB('woland_logs');await deleteDB('woland_assets');try{localStorage.clear();sessionStorage.clear();}catch(e){}location.reload();}
+ else if(act==='wipe-all'){if(!confirm('Очистить ВСЕ данные: кэш, настройки, прогресс и ЛОГИ? Приложение перезапустится.'))return;await clearTempData();await deleteDB('woland_db');await deleteDB('woland_logs');await deleteDB('woland_assets');MEM.clear();try{localStorage.clear();sessionStorage.clear();}catch(e){}location.reload();}
  else if(act==='wipe-temp'){if(!confirm('Очистить временные данные? Медиа и логи сохранятся.'))return;await clearTempData();location.reload();}
- else if(act==='wipe-media'){if(!confirm('Очистить кэш медиа? Логи сохранятся.'))return;await clearCaches();await deleteDB('woland_assets');location.reload();}
+ else if(act==='wipe-media'){if(!confirm('Очистить кэш медиа? Логи сохранятся.'))return;await clearCaches();await deleteDB('woland_assets');MEM.clear();location.reload();}
  else if(act==='wipe-saves'){if(!confirm('Очистить настройки и прогресс?'))return;try{Object.keys(localStorage).forEach(k=>{if(k!=='woland_version')localStorage.removeItem(k);});sessionStorage.clear();}catch(e){}location.reload();}
  else if(act==='save-logs-all')openLogsPanelAll();
  else if(act==='save-logs-session')openLogsPanelSession();
@@ -552,7 +649,7 @@ async function renderMediaList(){
    if(has)bytes+=rec.blob.size;
    if(it.kind==='audio'){sndTotal++;if(has)sndReady++;}else{texTotal++;if(has)texReady++;}
    const parts=it.url.replace(/^\.\//,'').split('/');const f=parts.slice(0,-1).join('/')||'корень';
-   (folders[f]=folders[f]||[]).push({name:parts[parts.length-1],size:it.size,has,wav:!!(rec&&rec.blobIsWav),cached:rec?rec.blob.size:0});
+   (folders[f]=folders[f]||[]).push({name:parts[parts.length-1],has,wav:!!(rec&&rec.blobIsWav),cached:rec?rec.blob.size:0});
   }
   let html='<div class="media-summary"><b style="color:#88ccff">🔊 Звуки:</b> '+sndReady+'/'+sndTotal+' · <b style="color:#ffcc88">🖼 Текстуры:</b> '+texReady+'/'+texTotal+'<br><span style="color:#888">Кэш (WAV): '+(bytes/1048576).toFixed(1)+' МБ</span></div>';
   for(const f of Object.keys(folders).sort()){
@@ -589,7 +686,7 @@ $('lg-range-download-json').addEventListener('click',withBusy($('lg-range-downlo
 $('lg-range-errors-download').addEventListener('click',withBusy($('lg-range-errors-download'),()=>saveLogs(logRangeOpts(true),false,'wm.errors.range.txt')));
 $('lg-range-errors-download-json').addEventListener('click',withBusy($('lg-range-errors-download-json'),()=>saveLogs(logRangeOpts(true),true,'wm.errors.range.json')));
 
-/* ================= БУТ-ПОСЛЕДОВАТЕЛЬНОСТЬ ================= */
+/* ================= БУТ ================= */
 let afterInstallPending=false;
 function runAfterInstall(){if(afterInstallPending)return;afterInstallPending=true;bootSequence();}
 function enterImmersive(){try{if(isMobile()&&isPWA()&&document.documentElement.requestFullscreen&&!document.fullscreenElement){document.documentElement.requestFullscreen().catch(()=>{});}}catch(e){}}
@@ -607,13 +704,15 @@ async function bootSequence(){
  const dEl=$('disclaimer-screen');if(dEl)dEl.classList.add('glitch-on');
  await sleep(400);
 
- await new Promise(res=>{let done=false;const f=()=>{if(done)return;done=true;document.removeEventListener('pointerdown',f);document.removeEventListener('keydown',f);res();};document.addEventListener('pointerdown',f);document.addEventListener('keydown',f);setTimeout(f,4000);});
+ /* дисклеймер уходит ТОЛЬКО по нажатию */
+ await new Promise(res=>{let done=false;const f=()=>{if(done)return;done=true;document.removeEventListener('pointerdown',f);document.removeEventListener('keydown',f);res();};document.addEventListener('pointerdown',f);document.addEventListener('keydown',f);});
  if(FROZEN)return;
  if(dEl)dEl.classList.remove('glitch-on');
  if(dEl)dEl.classList.add('out');
  await sleep(350);
 
  activateScreen('loading-screen');
+ pentStart();
  startLoadMusic();
  try{await runLoader();}
  catch(e){L('load-fatal','фатальная ошибка загрузки',['runLoader()'],e,'error');showLoadError(classifyError(e));return;}
@@ -621,22 +720,27 @@ async function bootSequence(){
 
  await sleep(600);
  stopLoadMusic();
- const p=pentWrap();if(p)p.classList.add('idle');
- const wo=$('white-overlay');
- wo.style.transition='opacity 1.5s cubic-bezier(.4,0,.2,1)';wo.style.opacity='1';
- L('finish-white','экран белеет 1.5с',['white-overlay.opacity = 1']);
+ pentStopSmooth();
+ await sleep(900);
+
+ /* финал: плавно чернеем → menu.js */
+ if(fade){fade.style.display='block';fade.style.transition='opacity 1.5s ease-in-out';fade.style.opacity='1';}
+ L('finish-black','экран плавно чернеет 1.5с',['fade-overlay.opacity = 1']);
  await sleep(1500);
 
  activateScreen(null);
  const gc=$('game-container');if(gc)gc.classList.add('active');
- if(fade)fade.style.display='none';
  L('boot-complete','загрузка завершена, передаём управление меню');
 
  try{
   const mod=await import('./Блоки/menu.js');
-  if(mod&&mod.Menu){await mod.Menu.start('title',{veil:'white'});wo.style.transition='none';wo.style.opacity='0';L('menu-started','меню запущено (от белого)');}
+  if(mod&&mod.Menu){
+   if(fade)fade.style.display='none';
+   await mod.Menu.start('title',{veil:'black'});
+   L('menu-started','меню запущено (переход от чёрного)');
+  }
  }catch(e){
-  wo.style.transition='none';wo.style.opacity='0';
+  if(fade)fade.style.display='none';
   L('menu-fail','меню не стартовало',[],e,'error');
   if(window.WError&&window.WError.blockLoad)WError.blockLoad('menu.js',e);
  }

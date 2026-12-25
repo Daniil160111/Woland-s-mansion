@@ -1,9 +1,11 @@
-// Блоки/menu.js · v24 «Compact Chalk + AutoFit»
+// Блоки/menu.js · v25 «Dense & Fixed»
 // ============================================================================
 // Меню: ГЛАВНОЕ / ИГРАТЬ / НАСТРОЙКИ. Шрифт: атлас Шрифт.jpg (авто-разбирение).
 // Футер + версия: системный шрифт телефона. Фон: слайдшоу Фон1..20 (рандом,
 // 1.5–2.5 c, без повторов ≥10 c), зерно/фликер/скан/виньетка.
 // Музыка: одна, цикл, затухание 2 c. Авто-подгон масштаба: ничего не налезает.
+// v25: кнопки −20% и ближе; ИГРАТЬ экран плотнее/выше/крупнее, ИГРАТЬ −30%;
+// настройки плотнее и крупнее; скроллбар — ровный CSS, всегда виден.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -39,15 +41,15 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ih = () => window.innerHeight || 720;
-/* ★ размеры: главные кнопки −15%, остальные крупнее прежнего ★ */
+/* ★ v25 размеры: главные −20%, ИГРАТЬ −30%, сложности/настройки крупнее ★ */
 const SZ = {
-  main:  () => clamp(Math.round(ih() * 0.098), 26, 39),
-  accent:() => clamp(Math.round(ih() * 0.115), 30, 46),
+  main:  () => clamp(Math.round(ih() * 0.078), 22, 31),
+  accent:() => clamp(Math.round(ih() * 0.080), 22, 32),
   back:  () => ih() < 520 ? 18 : 21,
-  diff:  () => ih() < 520 ? 17 : 22,
-  title: () => ih() < 520 ? 18 : 24,
-  lab:   () => ih() < 520 ? 15 : 18,
-  val:   () => ih() < 520 ? 16 : 19
+  diff:  () => ih() < 520 ? 19 : 26,
+  title: () => ih() < 520 ? 20 : 26,
+  lab:   () => ih() < 520 ? 16 : 20,
+  val:   () => ih() < 520 ? 17 : 21
 };
 const L = (a, m, c, e, lv) => {
   try {
@@ -203,32 +205,6 @@ function chalkArrow(dir, size = 15, color = '#cfcfcf') {
   c.classList.add('wm-chalk'); c.style.height = size + 'px'; c.style.width = 'auto';
   return c;
 }
-
-/* ================= рисованные текстуры скроллбара / зерно ================= */
-function roughLineURL() {
-  const c = document.createElement('canvas'); c.width = 12; c.height = 240;
-  const x = c.getContext('2d');
-  x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineWidth = 2.6; x.lineCap = 'round';
-  let px = 6;
-  for (let y = 4; y < 232; y += 8) {
-    const nx = 6 + Math.sin(y * 0.33) * 1.1 + (Math.random() * 1.6 - 0.8);
-    x.beginPath(); x.moveTo(px, y); x.lineTo(nx, y + 8); x.stroke(); px = nx;
-  }
-  return c.toDataURL();
-}
-function roughThumbURL() {
-  const c = document.createElement('canvas'); c.width = 24; c.height = 96;
-  const x = c.getContext('2d');
-  const j = () => (Math.random() * 2.2 - 1.1);
-  x.fillStyle = 'rgba(255,255,255,.24)';
-  x.strokeStyle = 'rgba(255,255,255,.9)'; x.lineWidth = 2.8; x.lineCap = 'round'; x.lineJoin = 'round';
-  x.beginPath();
-  x.moveTo(4 + j(), 5 + j()); x.lineTo(20 + j(), 4 + j()); x.lineTo(19 + j(), 91 + j()); x.lineTo(5 + j(), 92 + j());
-  x.closePath(); x.fill(); x.stroke();
-  x.strokeStyle = 'rgba(255,255,255,.3)'; x.lineWidth = 1.5;
-  for (let y = 14; y < 88; y += 9) { x.beginPath(); x.moveTo(7 + j(), y + j()); x.lineTo(17 + j(), y + 2 + j()); x.stroke(); }
-  return c.toDataURL();
-}
 function noiseURL() {
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
   const x = c.getContext('2d');
@@ -362,7 +338,6 @@ export const Menu = {
     host.appendChild(root);
     this.root = root;
 
-    /* версия: первая строка /version.txt, системным шрифтом; нет файла — нет строки */
     fetch('./version.txt?t=' + Date.now(), { cache: 'no-store' })
       .then(r => (r.ok ? r.text() : ''))
       .then(t => {
@@ -398,7 +373,7 @@ export const Menu = {
       }, 320);
     }, { passive: true });
 
-    L('menu-start', 'меню v24 смонтировано', ['Menu.start()']);
+    L('menu-start', 'меню v25 смонтировано', ['Menu.start()']);
   },
 
   /* ================= ФОН ================= */
@@ -453,7 +428,7 @@ export const Menu = {
     }, 110);
   },
 
-  /* ★ авто-подгон: если контент выше доступной области — плавно масштабируем ★ */
+  /* ★ авто-подгон: контент не влезает → плавно масштабируем целиком ★ */
   _fit() {
     if (!this.isMounted || !this.root) return;
     const wrap = this.root.querySelector('.wm-screen-wrap');
@@ -463,7 +438,7 @@ export const Menu = {
     const avail = wrap.clientHeight;
     const need = box.scrollHeight;
     if (avail > 40 && need > avail) {
-      const s = clamp(avail / need, 0.55, 1);
+      const s = clamp(avail / need, 0.6, 1);
       box.style.transformOrigin = 'top center';
       box.style.transform = 'scale(' + s.toFixed(3) + ')';
       L('menu-fit', 'контент уменьшен до ' + s.toFixed(2) + ' (нужно ' + need + ' из ' + avail + ')', ['_fit()'], null, 'debug');
@@ -482,7 +457,7 @@ export const Menu = {
       box.className = 'wm-content wm-layout-' + name;
       if (name === 'play') {
         const title = document.createElement('div'); title.className = 'wm-title wm-item';
-        setChalk(title, 'ВЫБОР СЛОЖНОСТИ', { size: SZ.title(), color: '#e6e6e6', tracking: 0.28, glow: 6 });
+        setChalk(title, 'ВЫБОР СЛОЖНОСТИ', { size: SZ.title(), color: '#e6e6e6', tracking: 0.26, glow: 6 });
         box.appendChild(title);
         const row = document.createElement('div'); row.className = 'wm-diffrow wm-item';
         DIFFS.forEach(d => row.appendChild(this._diffBtn(d)));
@@ -495,9 +470,8 @@ export const Menu = {
         box.appendChild(corner);
       } else if (name === 'settings') {
         const title = document.createElement('div'); title.className = 'wm-title wm-item';
-        setChalk(title, 'НАСТРОЙКИ', { size: SZ.title(), color: '#e6e6e6', tracking: 0.28, glow: 6 });
+        setChalk(title, 'НАСТРОЙКИ', { size: SZ.title(), color: '#e6e6e6', tracking: 0.26, glow: 6 });
         box.appendChild(title);
-        /* ★ скролл-обёртка: трек ВНЕ скроллящегося слоя — полоса не уезжает ★ */
         const wrapEl = document.createElement('div'); wrapEl.className = 'wm-scrollwrap wm-item';
         const sc = document.createElement('div'); sc.className = 'wm-scroll';
         const inner = document.createElement('div'); inner.className = 'wm-scroll-inner';
@@ -593,10 +567,9 @@ export const Menu = {
     return wrap;
   },
 
+  /* ★ скроллбар: трек/бегунок ВНЕ скролл-слоя, ровный CSS, всегда виден ★ */
   _bindScroll(sc, track, thumb) {
     const inner = sc.querySelector('.wm-scroll-inner');
-    track.style.backgroundImage = 'url(' + (this._lineURL || (this._lineURL = roughLineURL())) + ')';
-    thumb.style.backgroundImage = 'url(' + (this._thumbURL || (this._thumbURL = roughThumbURL())) + ')';
     const update = () => {
       const vh = sc.clientHeight, ch = inner.scrollHeight, th_h = track.clientHeight;
       if (ch <= vh + 4 || th_h < 10) { track.style.opacity = '0'; return; }
@@ -608,7 +581,7 @@ export const Menu = {
       thumb.style.top = top + 'px';
     };
     sc.addEventListener('scroll', () => requestAnimationFrame(update), { passive: true });
-    [80, 300, 650, 1100].forEach(ms => this._later(update, ms));
+    [60, 250, 600, 1000].forEach(ms => this._later(update, ms));
     let drag = null;
     thumb.addEventListener('pointerdown', e => {
       e.preventDefault(); e.stopPropagation();
@@ -720,18 +693,19 @@ const CSS_TEXT = `
 .wm-logo-slot{flex:0 0 auto;width:min(92vw,975px);display:flex;justify-content:center;min-height:0;}
 .wm-logo-unroll{width:100%;transform:scaleY(0);transform-origin:bottom center;opacity:0;transition:transform 1.4s cubic-bezier(0,.5,.3,1),opacity .5s ease;}
 .wm-logo-unroll.in{transform:scaleY(1);opacity:1;}
-.wm-logo-img{display:block;width:100%;height:auto;max-height:44vh;object-fit:contain;filter:drop-shadow(0 0 6px rgba(255,255,255,.35)) drop-shadow(0 0 18px rgba(180,200,255,.22));}
-.wm-screen-wrap{flex:1 1 auto;min-height:0;width:100%;position:relative;display:flex;justify-content:center;align-items:flex-start;padding-top:clamp(8px,2.2vh,20px);overflow:hidden;}
-/* ★ компактная колонка: всё ближе друг к другу, не расползается по экрану ★ */
-.wm-content{display:flex;flex-direction:column;align-items:center;gap:clamp(2px,0.9vh,8px);width:min(94vw,560px);position:relative;height:100%;}
-.wm-title{margin-bottom:.4vh;animation:wm-flick 4s infinite;}
+.wm-logo-img{display:block;width:100%;height:auto;max-height:42vh;object-fit:contain;filter:drop-shadow(0 0 6px rgba(255,255,255,.35)) drop-shadow(0 0 18px rgba(180,200,255,.22));}
+.wm-screen-wrap{flex:1 1 auto;min-height:0;width:100%;position:relative;display:flex;justify-content:center;align-items:flex-start;padding-top:clamp(6px,1.8vh,16px);overflow:hidden;}
+.wm-content{display:flex;flex-direction:column;align-items:center;gap:clamp(2px,0.8vh,7px);width:min(94vw,560px);position:relative;height:100%;}
+.wm-title{margin-bottom:.2vh;animation:wm-flick 4s infinite;}
 @keyframes wm-flick{0%,100%{opacity:1;}92%{opacity:1;}93%{opacity:.55;}94%{opacity:1;}97%{opacity:.7;}98%{opacity:1;}}
 
 .wm-item{opacity:1;transform:none;transition:opacity .5s cubic-bezier(.22,.61,.36,1),transform .5s cubic-bezier(.22,.61,.36,1);}
 .wm-item.pre{opacity:0;transform:translateY(12px) scale(.985);}
 .wm-item.out{opacity:0;transform:translateY(10px) scale(.99);transition-duration:.34s,.34s;}
 
-.wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:2px 10px;transition:transform .22s cubic-bezier(.22,.61,.36,1),filter .22s ease;transform:rotate(-1deg);}
+/* ★ главные: −20% и вплотную друг к другу ★ */
+.wm-layout-main{justify-content:flex-start;padding-top:clamp(2px,1vh,10px);gap:clamp(0px,0.5vh,5px);}
+.wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:1px 8px;transition:transform .22s cubic-bezier(.22,.61,.36,1),filter .22s ease;transform:rotate(-1deg);}
 .wm-btn:nth-child(even){transform:rotate(.9deg);}
 .wm-btn:hover{transform:rotate(0deg) scale(1.06);filter:brightness(1.6) drop-shadow(0 0 10px rgba(255,255,255,.45));}
 .wm-btn:active{transform:scale(.97);}
@@ -741,28 +715,33 @@ const CSS_TEXT = `
 .wm-btn.diff.secret{animation:wm-secret 2.6s ease-in-out infinite;}
 @keyframes wm-secret{0%,100%{opacity:1;}48%{opacity:1;}50%{opacity:.55;}52%{opacity:1;}70%{opacity:.75;}72%{opacity:1;}}
 
-.wm-layout-play{justify-content:center;gap:clamp(10px,2.6vh,22px);padding-bottom:15vh;padding-top:1vh;}
-.wm-diffrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;column-gap:clamp(10px,2.2vw,22px);row-gap:clamp(6px,1.4vh,12px);max-width:100%;}
-.wm-playbar{position:absolute;bottom:calc(3.4vh + env(safe-area-inset-bottom));left:0;width:100%;display:flex;justify-content:center;}
-.wm-corner{position:absolute;bottom:calc(3vh + env(safe-area-inset-bottom));left:2vw;}
+/* ★ ИГРАТЬ: всё выше и плотнее, низ свободен для ИГРАТЬ/НАЗАД/футера ★ */
+.wm-layout-play{justify-content:flex-start;gap:clamp(6px,1.6vh,14px);padding-top:1vh;padding-bottom:24vh;}
+.wm-diffrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;column-gap:clamp(8px,1.8vw,18px);row-gap:clamp(4px,1vh,10px);max-width:520px;}
+.wm-playbar{position:absolute;bottom:calc(8.5vh + env(safe-area-inset-bottom));left:0;width:100%;display:flex;justify-content:center;}
+.wm-corner{position:absolute;bottom:calc(8vh + env(safe-area-inset-bottom));left:2vw;}
 
-/* НАСТРОЙКИ: компактно, крупно; скролл-обёртка держит полосу на месте */
-.wm-layout-settings{justify-content:flex-start;gap:clamp(8px,1.6vh,14px);padding-bottom:12vh;}
+/* ★ НАСТРОЙКИ: узкая колонка (лево/право близко), крупнее, плотнее ★ */
+.wm-layout-settings{justify-content:flex-start;gap:clamp(6px,1.4vh,12px);padding-bottom:12vh;}
 .wm-scrollwrap{position:relative;width:100%;flex:1 1 auto;min-height:0;}
-.wm-scroll{position:absolute;top:0;bottom:0;left:0;right:20px;overflow-y:auto;overflow-x:hidden;padding:4px 6px 4px 8px;scrollbar-width:none;-ms-overflow-style:none;}
+.wm-scroll{position:absolute;top:0;bottom:0;left:0;right:16px;overflow-y:auto;overflow-x:hidden;padding:2px 6px 2px 4px;scrollbar-width:none;-ms-overflow-style:none;}
 .wm-scroll::-webkit-scrollbar{display:none;}
-.wm-scroll-inner{display:flex;flex-direction:column;gap:clamp(10px,2.2vh,18px);padding:6px 0 10px;}
-.wm-sb-track{position:absolute;top:2px;bottom:2px;right:0;width:14px;opacity:0;transition:opacity .3s;background-repeat:no-repeat;background-position:center;background-size:100% 100%;}
-.wm-sb-thumb{position:absolute;right:0;width:14px;top:0;height:40px;background-repeat:no-repeat;background-size:100% 100%;transition:top .06s linear;cursor:grab;}
+.wm-scroll-inner{display:flex;flex-direction:column;gap:clamp(8px,1.6vh,14px);max-width:440px;margin:0 auto;padding:4px 0 8px;}
+.wm-sb-track{position:absolute;top:2px;bottom:2px;right:0;width:10px;opacity:0;transition:opacity .3s;border-radius:5px;
+  background:repeating-linear-gradient(180deg,rgba(255,255,255,.5) 0 6px,transparent 6px 11px);}
+.wm-sb-thumb{position:absolute;right:0;width:10px;top:0;height:40px;border-radius:6px;
+  background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.85);
+  box-shadow:0 0 7px rgba(255,255,255,.3), inset 0 0 5px rgba(255,255,255,.25);
+  transition:top .06s linear;cursor:grab;}
 .wm-sb-thumb:active{cursor:grabbing;}
-.wm-setrow{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;transform:rotate(-.4deg);}
+.wm-setrow{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;transform:rotate(-.4deg);}
 .wm-setrow:nth-child(even){transform:rotate(.4deg);}
-.wm-setctl{display:flex;align-items:center;gap:10px;}
-.wm-arrow{background:none;border:0;cursor:pointer;padding:6px;transition:transform .18s cubic-bezier(.22,.61,.36,1),filter .18s;}
+.wm-setctl{display:flex;align-items:center;gap:9px;}
+.wm-arrow{background:none;border:0;cursor:pointer;padding:5px;transition:transform .18s cubic-bezier(.22,.61,.36,1),filter .18s;}
 .wm-arrow:hover{transform:scale(1.25);filter:brightness(1.7) drop-shadow(0 0 6px rgba(255,255,255,.5));}
-.wm-setval{min-width:7ch;display:flex;justify-content:center;}
+.wm-setval{min-width:6.5ch;display:flex;justify-content:center;}
 
-/* ★ футер: ОБЕ строки системным шрифтом телефона ★ */
+/* футер: обе строки системным шрифтом телефона */
 .wm-footer{position:absolute;bottom:calc(6px + env(safe-area-inset-bottom));left:0;width:100%;display:flex;flex-direction:column;align-items:center;gap:2px;z-index:6;pointer-events:none;}
 #wm-foot-line{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:12px;font-weight:600;color:#8f8f8f;letter-spacing:.06em;text-shadow:0 1px 3px rgba(0,0,0,.8);}
 .wm-ver{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:11px;line-height:1.2;color:#9a9a9a;letter-spacing:.02em;text-shadow:0 1px 3px rgba(0,0,0,.8);}

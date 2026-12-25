@@ -1,22 +1,22 @@
-// Блоки/menu.js · v20 «Slender-style»
+// Блоки/menu.js · v21 «Chalk Atlas»
 // ============================================================================
-// Единое меню: ГЛАВНОЕ (Играть/Настройки/Об игре) → ЭКРАН ИГРЫ (сложности)
-// → НАСТРОЙКИ (из settings-manager, в новом стиле). «Об игре» → about.js.
-// Фон: слайдшоу Фон1..20 (Ken Burns: привоз + езда, кроссфейд), tint+скан+виньетка.
-// Музыка: ОДНА на всё меню (Меню.mp3), цикл с плавным затуханием 1.5 с до конца.
+// Меню: ГЛАВНОЕ / ИГРАТЬ (сложности горизонтально) / НАСТРОЙКИ (скроллбар).
+// Шрифт: битмап-атлас Текстуры/Меню/Шрифт.jpg — авторазбирение на символы
+// (строки + колонки проекциями; последняя строка с неравными зазорами учтена).
+// Фон: слайдшоу Фон1..20 — рандом без повторов ≥10 c, смена 1.5–2.5 c,
+// скорость привоза/езды каждый раз разная. Музыка: одна, цикл, фейд 1.5 c.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
 const LOGO = './Текстуры/Меню/Название.png';
+const FONT_URL = './Текстуры/Меню/Шрифт.jpg';
 const BG_COUNT = 20;
 const bgUrl = i => './Текстуры/Меню/Фон' + (i + 1) + '.jpg';
 
-/* тайминги фона (как в видео Slender + «привозить сильнее») */
-const T_SLIDE = 1250;   // показ одного фона
-const T_FADE  = 550;    // кроссфейд
-const KB_START = 1.08;  // стартовый зум
-const KB_END   = 1.45;  // конечный зум (сильнее)
-const KB_PAN   = 9;     // «езда» в %
+const T_FADE = 550;          // кроссфейд
+const SLIDE_MIN = 1500;      // смена фона 1.5–2.5 c
+const SLIDE_MAX = 2500;
+const NO_REPEAT = 6;         // минимум 6 последних кадров не повторяются (~≥10 c)
 
 const DIFFS = [
   { id: 'easy',     label: 'ЛЁГКИЙ' },
@@ -25,13 +25,10 @@ const DIFFS = [
   { id: 'veryhard', label: 'ОЧЕНЬ СЛОЖНЫЙ' },
   { id: 'secret',   label: '???', secret: true }
 ];
-
 const SHADOWS_RU = { off: 'ВЫКЛ', simple: 'МИНИМУМ', low: 'НИЗКИЕ', medium: 'СРЕДНИЕ', high: 'ВЫСОКИЕ', ultra: 'УЛЬТРА' };
 const DIST_RU = { close: 'БЛИЗКО', near: 'СРЕДНЕ', far: 'ДАЛЕКО', no_simplification: 'МАКСИМУМ' };
-
-/* настройки: существующие ключи settings-manager в новом стиле */
 const SET_ROWS = [
-  { key: 'masterVolume',  label: 'Громкость музыки',  type: 'range', min: 0, max: 150, step: 5, fmt: v => v + '%' },
+  { key: 'masterVolume',  label: 'Громкость музыки',   type: 'range', min: 0, max: 150, step: 5, fmt: v => v + '%' },
   { key: 'effectsVolume', label: 'Громкость эффектов', type: 'range', min: 0, max: 150, step: 5, fmt: v => v + '%' },
   { key: 'audioMode',     label: 'Звук',               type: 'cycle', opts: ['stereo', 'mono'], fmt: v => v === 'stereo' ? 'СТЕРЕО' : 'МОНО' },
   { key: 'brightness',    label: 'Яркость',            type: 'range', min: 25, max: 150, step: 5, fmt: v => v + '%' },
@@ -42,6 +39,7 @@ const SET_ROWS = [
 ];
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rnd = (a, b) => a + Math.random() * (b - a);
 const L = (a, m, c, e, lv) => {
   try {
     if (!window.WLogs) return;
@@ -49,7 +47,161 @@ const L = (a, m, c, e, lv) => {
   } catch (x) {}
 };
 
-/* ================= МУЗЫКА МЕНЮ: один трек, цикл, затухание 1.5 с ================= */
+/* ============================================================================
+   ★ МЕЛОВОЙ ШРИФТ: авторазбирение атласа на символы ★
+   Строки находятся проекцией по Y, символы — проекцией по X внутри строки.
+   Неравные зазоры последней строки (.!?:;-_()"'/+=*%№) обрабатываются корректно:
+   мелкие внутренние зазоры склеиваются, лишние боксы объединяются по минимуму.
+============================================================================ */
+const CHALK = {
+  ready: false, img: null, map: new Map(), cache: new Map(), medH: 40, brightBg: false,
+  ROWS: ['АБВГДЕЁЖЗИЙК', 'ЛМНОПРСТУФХЦ', 'ЧШЩЪЫЬЭЮЯ', '0123456789', '.!?:;-_()"\u2019/+=*%№'],
+  norm(s) {
+    return String(s).toUpperCase()
+      .replace(/,/g, '.').replace(/[–—]/g, '-').replace(/[«»]/g, '"')
+      .replace(/\u2018/g, '\u2019').replace(/ /g, ' ');
+  },
+  async init() {
+    if (this.ready) return true;
+    const url = (window.GameAssets && window.GameAssets.menu_font) || FONT_URL;
+    const img = new Image();
+    try { await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; }); }
+    catch (e) { L('chalk-fail', 'атлас шрифта не загружен', [], e, 'warn'); return false; }
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(img, 0, 0);
+    const d = cx.getImageData(0, 0, w, h).data;
+    const lumAt = (x, y) => { const i = (y * w + x) * 4; return (d[i] + d[i + 1] + d[i + 2]) / 3; };
+    const corner = (lumAt(2, 2) + lumAt(w - 3, 2) + lumAt(2, h - 3) + lumAt(w - 3, h - 3)) / 4;
+    this.brightBg = corner > 128;
+    const ink = (x, y) => { const l = lumAt(x, y); return this.brightBg ? l < 150 : l > 110; };
+
+    /* строки */
+    const rowInk = new Array(h).fill(0);
+    for (let y = 0; y < h; y++) { let c = 0; for (let x = 0; x < w; x += 2) if (ink(x, y)) c++; rowInk[y] = c; }
+    const bands = []; let s = -1;
+    for (let y = 0; y < h; y++) {
+      const on = rowInk[y] > Math.max(2, w * 0.004);
+      if (on && s < 0) s = y;
+      if (!on && s >= 0) { bands.push([s, y]); s = -1; }
+    }
+    if (s >= 0) bands.push([s, h]);
+    const merged = [];
+    for (const b of bands) { if (merged.length && b[0] - merged[merged.length - 1][1] < 10) merged[merged.length - 1][1] = b[1]; else merged.push(b.slice()); }
+    while (merged.length > 5) {
+      let gi = 1, gd = 1e9;
+      for (let i = 1; i < merged.length; i++) { const g = merged[i][0] - merged[i - 1][1]; if (g < gd) { gd = g; gi = i; } }
+      merged[gi - 1][1] = merged[gi][1]; merged.splice(gi, 1);
+    }
+
+    /* символы внутри строки */
+    const gapMerge = Math.max(6, Math.round(w * 0.012));
+    merged.forEach((band, ri) => {
+      const chars = this.ROWS[ri] || '';
+      const colInk = new Array(w).fill(0);
+      for (let x = 0; x < w; x++) { let c = 0; for (let y = band[0]; y < band[1]; y += 2) if (ink(x, y)) c++; colInk[x] = c; }
+      let boxes = []; let bs = -1;
+      for (let x = 0; x < w; x++) {
+        const on = colInk[x] > 0;
+        if (on && bs < 0) bs = x;
+        if (!on && bs >= 0) { boxes.push([bs, x]); bs = -1; }
+      }
+      if (bs >= 0) boxes.push([bs, w]);
+      boxes = boxes.filter(b => b[1] - b[0] > 3);
+      const mg = [];
+      for (const b of boxes) { if (mg.length && b[0] - mg[mg.length - 1][1] < gapMerge) mg[mg.length - 1][1] = b[1]; else mg.push(b.slice()); }
+      while (mg.length > chars.length) {
+        let gi = 1, gd = 1e9;
+        for (let i = 1; i < mg.length; i++) { const g = mg[i][0] - mg[i - 1][1]; if (g < gd) { gd = g; gi = i; } }
+        mg[gi - 1][1] = mg[gi][1]; mg.splice(gi, 1);
+      }
+      for (let i = 0; i < Math.min(mg.length, chars.length); i++) {
+        this.map.set(chars[i], { x: mg[i][0], y: band[0], w: mg[i][1] - mg[i][0], h: band[1] - band[0] });
+      }
+    });
+    const A = this.map.get('А'); this.medH = A ? A.h : 40;
+    this.img = img; this.ready = this.map.size > 10;
+    L('chalk-ready', 'атлас разбит: символов ' + this.map.size + ', строк ' + merged.length + ', фон ' + (this.brightBg ? 'светлый' : 'тёмный'), ['CHALK.init()']);
+    return this.ready;
+  },
+  /* тонированный символ (альфа из чернил атласа) */
+  charCanvas(ch, color) {
+    const key = ch + '|' + color;
+    if (this.cache.has(key)) return this.cache.get(key);
+    const r = this.map.get(ch); if (!r) return null;
+    const c = document.createElement('canvas'); c.width = Math.max(2, r.w); c.height = Math.max(2, r.h);
+    const cx = c.getContext('2d');
+    cx.drawImage(this.img, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    const id = cx.getImageData(0, 0, r.w, r.h); const p = id.data;
+    for (let i = 0; i < p.length; i += 4) {
+      const l = (p[i] + p[i + 1] + p[i + 2]) / 3;
+      const a = this.brightBg ? 255 - l : l;
+      p[i] = p[i + 1] = p[i + 2] = 255;
+      p[i + 3] = clamp(a * 1.7, 0, 255);
+    }
+    cx.putImageData(id, 0, 0);
+    cx.globalCompositeOperation = 'source-in';
+    cx.fillStyle = color; cx.fillRect(0, 0, r.w, r.h);
+    this.cache.set(key, c); return c;
+  },
+  canvas(str, opt = {}) {
+    if (!this.ready) return null;
+    const size = opt.size || 24, color = opt.color || '#e8e8e8', tracking = opt.tracking != null ? opt.tracking : 0.14;
+    str = this.norm(str);
+    const scale = size / this.medH, sp = size * tracking;
+    const chars = [...str];
+    const widths = chars.map(ch => ch === ' ' ? size * 0.5 : (this.map.get(ch) ? this.map.get(ch).w * scale : 0));
+    const total = widths.reduce((a, b) => a + b, 0) + sp * Math.max(0, chars.length - 1);
+    const pad = size * 0.4;
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(2, Math.ceil(total + pad * 2)); cv.height = Math.ceil(size * 1.6);
+    const cx = cv.getContext('2d');
+    const hsh = t => { let x = 0; for (const c of t) x = (x * 31 + c.charCodeAt(0)) | 0; return x; };
+    let x = pad;
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i];
+      if (ch === ' ') { x += widths[i] + sp; continue; }
+      const cc = this.charCanvas(ch, color);
+      if (!cc) { x += widths[i] + sp; continue; }
+      const ww = cc.width * scale, hh = cc.height * scale;
+      const seed = hsh(ch + ':' + i);
+      const jy = (((seed & 7) - 3.5) * size * 0.014), jr = ((((seed >> 3) & 7) - 3.5) * 0.014);
+      cx.save();
+      cx.translate(x + ww / 2, cv.height / 2 + jy);
+      cx.rotate(jr);
+      if (opt.glow) { cx.shadowColor = opt.glowColor || 'rgba(255,255,255,.5)'; cx.shadowBlur = opt.glow; }
+      cx.drawImage(cc, -ww / 2, -hh / 2, ww, hh);
+      cx.restore();
+      x += ww + sp;
+    }
+    cv.classList.add('wm-chalk');
+    cv.style.height = size + 'px'; cv.style.width = 'auto';
+    return cv;
+  }
+};
+function setChalk(el, str, opt) {
+  el.textContent = ''; el.setAttribute('aria-label', str);
+  const cv = CHALK.canvas(str, opt);
+  if (cv) el.appendChild(cv); else { el.textContent = str; el.classList.add('wm-fallback'); }
+  return el;
+}
+function chalkArrow(dir, size = 15, color = '#bdbdbd') {
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(size * 1.5); c.height = Math.ceil(size * 1.2);
+  const x = c.getContext('2d');
+  x.strokeStyle = color; x.lineWidth = Math.max(1.6, size * 0.16); x.lineCap = 'round'; x.lineJoin = 'round';
+  x.translate(c.width / 2, c.height / 2); x.scale(dir > 0 ? 1 : -1, 1);
+  x.beginPath();
+  x.moveTo(-size * 0.3, -size * 0.44);
+  x.lineTo(size * 0.32, -size * 0.02);
+  x.lineTo(-size * 0.28, size * 0.44);
+  x.stroke();
+  c.classList.add('wm-chalk'); c.style.height = size + 'px'; c.style.width = 'auto';
+  return c;
+}
+
+/* ================= МУЗЫКА МЕНЮ: одна, цикл, фейд 1.5 c ================= */
 const MM = { running: false, src: null, gain: null, buf: null };
 const MM_FADE = 1.5;
 function _mmVol() {
@@ -62,9 +214,9 @@ function _mmVol() {
   } catch (e) { return 0.8; }
 }
 async function startMenuMusic() {
-  const eng = window.SoundsEngine; if (!eng) return;
+  const eng = window.SoundsEngine; if (!eng || MM.running) return;
   try { if (eng.init && !eng.ctx) await eng.init(); if (eng.ctx && eng.ctx.state === 'suspended') await eng.ctx.resume(); } catch (e) {}
-  if (!eng.ctx || MM.running) return;
+  if (!eng.ctx) return;
   let buf = (eng.loadedBuffers && eng.loadedBuffers['menu_theme']) || null;
   if (!buf) {
     try {
@@ -93,7 +245,6 @@ async function startMenuMusic() {
       src.onended = () => { try { g.disconnect(); } catch (e) {} if (MM.running) playOnce(); };
       src.start(t0);
       MM.src = src; MM.gain = g;
-      L('menu-music-loop', 'круг: ' + dur.toFixed(1) + ' с, затухание с ' + fadeAt.toFixed(1) + ' с', ['playOnce()'], null, 'debug');
     } catch (e) { L('menu-music-fail', 'круг не запущен', [], e, 'warn'); }
   };
   playOnce();
@@ -114,8 +265,6 @@ function stopMenuMusic(fade = 0.8) {
   } catch (e) {}
   MM.src = null; MM.gain = null;
 }
-
-/* ================= UI-звук кнопок ================= */
 function sfx(id) {
   const eng = window.SoundsEngine; if (!eng) return;
   try {
@@ -129,25 +278,19 @@ function sfx(id) {
 }
 
 export const Menu = {
-  isMounted: false,
-  screen: 'main',
-  diffSel: 'normal',
-  _timers: [],
-  _bgTimer: null,
-  _animLock: 0,
-  _leaving: false,
+  isMounted: false, screen: 'main', diffSel: 'normal',
+  _timers: [], _bgT: null, _animLock: 0, _leaving: false, _hist: [],
 
   _later(fn, ms) { const t = setTimeout(() => { try { fn(); } catch (e) {} }, ms); this._timers.push(t); return t; },
-  _clearTimers() { this._timers.forEach(t => clearTimeout(t)); this._timers = []; if (this._bgTimer) { clearInterval(this._bgTimer); this._bgTimer = null; } },
+  _clearTimers() { this._timers.forEach(t => clearTimeout(t)); this._timers = []; if (this._bgT) { clearTimeout(this._bgT); this._bgT = null; } },
   _vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {} },
 
   /* ================= СТАРТ ================= */
   async start(mode = 'title', opts = {}) {
     this._clearTimers();
-    this.isMounted = true;
-    this._leaving = false;
-    this.screen = 'main';
+    this.isMounted = true; this._leaving = false; this.screen = 'main'; this._hist = [];
     try { this.diffSel = localStorage.getItem('wm_diff') || 'normal'; } catch (e) {}
+    CHALK.init().catch(() => {});
 
     const host = document.getElementById('game-container') || document.body;
     host.classList.add('active');
@@ -162,178 +305,181 @@ export const Menu = {
         <div class="wm-bg-vign"></div>
         <div class="wm-bg-grain"></div>
       </div>
+      <div class="wm-dim" id="wm-dim"></div>
       <div class="wm-logo-slot"><div class="wm-logo-unroll" id="wm-logo-unroll">
         <img class="wm-logo-img" src="${LOGO}" alt="Woland's Mansion" draggable="false">
       </div></div>
       <div class="wm-screen-wrap"><div class="wm-content" id="wm-content"></div></div>
-      <div class="wm-footer">HTML Gaming 2026</div>
+      <div class="wm-footer" id="wm-footer"></div>
       <div class="wm-veil" id="wm-veil" style="background:${opts.veil === 'white' ? '#fff' : '#000'}"></div>
       <style>${CSS_TEXT}</style>`;
     host.appendChild(root);
     this.root = root;
+    setChalk(root.querySelector('#wm-footer'), 'HTML Gaming 2026', { size: 11, color: '#6a6a6a', tracking: 0.22 });
 
-    /* вуаль уходит */
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const v = root.querySelector('#wm-veil');
       if (v) { v.style.transition = 'opacity 1.5s cubic-bezier(.4,0,.2,1)'; v.style.opacity = '0'; }
     }));
     this._later(() => { const v = root.querySelector('#wm-veil'); if (v) v.remove(); }, 1700);
 
-    /* фон-слайдшоу */
     this._startBg(root.querySelector('#wm-bg-stage'));
-
-    /* логотип: гармошка снизу */
-    this._later(() => {
-      const u = root.querySelector('#wm-logo-unroll');
-      if (u) u.classList.add('in');
-    }, 500);
-
-    /* музыка */
+    this._later(() => { const u = root.querySelector('#wm-logo-unroll'); if (u) u.classList.add('in'); }, 500);
     startMenuMusic();
-
-    /* первый экран */
     this._later(() => this.renderScreen('main', true), 900);
-    L('menu-start', 'меню v20 смонтировано, veil=' + (opts.veil || 'black'), ['Menu.start()']);
+    L('menu-start', 'меню v21 смонтировано', ['Menu.start()']);
   },
 
-  /* ================= ФОН: слайдшоу Ken Burns ================= */
+  /* ================= ФОН: рандом без повторов, разная скорость ================= */
+  _pickIdx() {
+    const cand = [];
+    for (let i = 0; i < BG_COUNT; i++) if (!this._hist.includes(i)) cand.push(i);
+    const pick = cand.length ? cand[Math.floor(Math.random() * cand.length)] : Math.floor(Math.random() * BG_COUNT);
+    this._hist.push(pick);
+    while (this._hist.length > NO_REPEAT) this._hist.shift();
+    return pick;
+  },
   _startBg(stage) {
     if (!stage) return;
     for (let i = 0; i < BG_COUNT; i++) { const im = new Image(); im.src = bgUrl(i); }
     const mk = () => { const d = document.createElement('div'); d.className = 'wm-bg-slide'; stage.appendChild(d); return d; };
-    const a = mk(), b = mk();
-    let cur = a, other = b, idx = -1;
+    let cur = mk(), other = mk();
     const show = () => {
       if (!this.isMounted) return;
-      idx = (idx + 1) % BG_COUNT;
-      const dx = ((Math.random() * 2 - 1) * KB_PAN).toFixed(2);
-      const dy = ((Math.random() * 2 - 1) * KB_PAN).toFixed(2);
+      const idx = this._pickIdx();
+      const dur = rnd(SLIDE_MIN, SLIDE_MAX);                 // 1.5–2.5 c
+      const zoomEnd = rnd(1.14, 1.5);                        // иногда медленно, иногда резко
+      const pan = rnd(3, 10);                                // разная скорость езды
+      const dx = (rnd(-1, 1) * pan).toFixed(2), dy = (rnd(-1, 1) * pan).toFixed(2);
       cur.style.backgroundImage = 'url("' + bgUrl(idx) + '")';
       cur.style.transition = 'none';
-      cur.style.transform = 'scale(' + KB_START + ') translate(0%,0%)';
+      cur.style.transform = 'scale(1.06) translate(0%,0%)';
       cur.style.opacity = '0';
       void cur.offsetWidth;
-      cur.style.transition = 'opacity ' + T_FADE + 'ms ease, transform ' + (T_SLIDE + T_FADE) + 'ms linear';
+      cur.style.transition = 'opacity ' + T_FADE + 'ms ease, transform ' + (dur + T_FADE) + 'ms linear';
       cur.style.opacity = '1';
-      cur.style.transform = 'scale(' + KB_END + ') translate(' + dx + '%,' + dy + '%)';
+      cur.style.transform = 'scale(' + zoomEnd + ') translate(' + dx + '%,' + dy + '%)';
       other.style.opacity = '0';
       const t = cur; cur = other; other = t;
-      /* лёгкий глитч при смене, как в Slender */
       stage.classList.add('glitch');
-      setTimeout(() => stage.classList.remove('glitch'), 120);
+      setTimeout(() => stage.classList.remove('glitch'), 110);
+      this._bgT = setTimeout(show, dur);                     // следующий через 1.5–2.5 c
     };
     show();
-    this._bgTimer = setInterval(show, T_SLIDE);
   },
 
   /* ================= ЭКРАНЫ ================= */
   renderScreen(name, animateIn = true) {
     if (!this.isMounted) return;
-    const box = this.root.querySelector('#wm-content');
+    const root = this.root, box = root.querySelector('#wm-content');
     if (!box) return;
+    root.classList.toggle('dim', name === 'play' || name === 'settings');   // −30% фона
     const old = [...box.querySelectorAll('.wm-item')];
     const build = () => {
       box.innerHTML = '';
-      const rows = this._rowsFor(name);
-      const title = document.createElement('div');
-      title.className = 'wm-title wm-item';
-      title.textContent = ({ main: '', play: 'ВЫБОР СЛОЖНОСТИ', settings: 'НАСТРОЙКИ' })[name] || '';
-      if (!title.textContent) title.style.display = 'none';
-      box.appendChild(title);
-      rows.forEach((r, i) => {
-        const el = this._buildRow(r, name);
-        el.classList.add('wm-item');
-        if (animateIn) {
-          el.style.opacity = '0';
-          el.style.animation = 'wm-drop .5s cubic-bezier(.2,.8,.2,1) ' + (i * 90) + 'ms forwards';
-        }
-        box.appendChild(el);
-      });
+      box.className = 'wm-content wm-layout-' + name;
+      if (name === 'play') {
+        const title = document.createElement('div'); title.className = 'wm-title wm-item';
+        setChalk(title, 'ВЫБОР СЛОЖНОСТИ', { size: 19, color: '#e6e6e6', tracking: 0.3, glow: 6 });
+        box.appendChild(title);
+        const row = document.createElement('div'); row.className = 'wm-diffrow wm-item';
+        DIFFS.forEach(d => row.appendChild(this._diffBtn(d)));
+        box.appendChild(row);
+        const bar = document.createElement('div'); bar.className = 'wm-playbar wm-item';
+        bar.appendChild(this._btn('ИГРАТЬ', 'start', { accent: true, size: 24 }));
+        box.appendChild(bar);
+        const corner = document.createElement('div'); corner.className = 'wm-corner wm-item';
+        corner.appendChild(this._btn('НАЗАД', 'back-main', { small: true, size: 14 }));
+        box.appendChild(corner);
+      } else if (name === 'settings') {
+        const title = document.createElement('div'); title.className = 'wm-title wm-item';
+        setChalk(title, 'НАСТРОЙКИ', { size: 19, color: '#e6e6e6', tracking: 0.3, glow: 6 });
+        box.appendChild(title);
+        const sc = document.createElement('div'); sc.className = 'wm-scroll wm-item';
+        const inner = document.createElement('div'); inner.className = 'wm-scroll-inner';
+        SET_ROWS.forEach(r => inner.appendChild(this._setRow(r)));
+        sc.appendChild(inner);
+        const track = document.createElement('div'); track.className = 'wm-sb-track';
+        const thumb = document.createElement('div'); thumb.className = 'wm-sb-thumb';
+        track.appendChild(thumb); sc.appendChild(track);
+        box.appendChild(sc);
+        this._bindScroll(sc, track, thumb);
+        const corner = document.createElement('div'); corner.className = 'wm-corner wm-item';
+        corner.appendChild(this._btn('НАЗАД', 'back-main', { small: true, size: 14 }));
+        box.appendChild(corner);
+      } else {
+        ['play:ИГРАТЬ', 'settings:НАСТРОЙКИ', 'about:ОБ ИГРЕ'].forEach(pair => {
+          const [act, text] = [pair.split(':')[0], pair.slice(pair.indexOf(':') + 1)];
+          const wrap = document.createElement('div'); wrap.className = 'wm-item';
+          wrap.appendChild(this._btn(text, act, { size: 22 }));
+          box.appendChild(wrap);
+        });
+      }
+      if (animateIn) {
+        const items = [...box.querySelectorAll('.wm-item')];
+        items.forEach((el, i) => { el.style.opacity = '0'; el.style.animation = 'wm-drop .5s cubic-bezier(.2,.8,.2,1) ' + (i * 90) + 'ms forwards'; });
+        this._animLock = performance.now() + items.length * 90 + 560;
+      }
       this.screen = name;
-      this._animLock = performance.now() + (animateIn ? rows.length * 90 + 560 : 0);
       L('menu-screen', 'экран: ' + name, ['renderScreen()'], null, 'debug');
     };
     if (old.length && animateIn) {
       this._animLock = performance.now() + old.length * 50 + 420;
-      old.forEach((el, i) => {
-        el.style.animation = 'none'; void el.offsetWidth;
-        el.style.animation = 'wm-fall .4s cubic-bezier(.4,0,1,1) ' + ((old.length - 1 - i) * 50) + 'ms forwards';
-      });
+      old.forEach((el, i) => { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = 'wm-fall .4s cubic-bezier(.4,0,1,1) ' + ((old.length - 1 - i) * 50) + 'ms forwards'; });
       this._later(build, old.length * 50 + 420);
     } else build();
   },
 
-  _rowsFor(name) {
-    if (name === 'main') return [
-      { kind: 'btn', id: 'play', text: 'ИГРАТЬ', act: 'play' },
-      { kind: 'btn', id: 'settings', text: 'НАСТРОЙКИ', act: 'settings' },
-      { kind: 'btn', id: 'about', text: 'ОБ ИГРЕ', act: 'about' }
-    ];
-    if (name === 'play') return [
-      ...DIFFS.map(d => ({ kind: 'diff', id: d.id, text: d.label, secret: !!d.secret })),
-      { kind: 'btn', id: 'start', text: 'ИГРАТЬ', act: 'start', accent: true },
-      { kind: 'btn', id: 'back', text: 'НАЗАД', act: 'back-main', small: true }
-    ];
-    if (name === 'settings') return [
-      ...SET_ROWS.map(r => ({ kind: 'set', row: r })),
-      { kind: 'btn', id: 'back', text: 'НАЗАД', act: 'back-main', small: true }
-    ];
-    return [];
+  _btn(text, act, opt = {}) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'wm-btn' + (opt.accent ? ' accent' : '') + (opt.small ? ' small' : '');
+    setChalk(b, text, { size: opt.size || 20, color: opt.accent ? '#ffd9d9' : opt.small ? '#9a9a9a' : '#d6d6d6', glow: opt.accent ? 8 : 4 });
+    b.onclick = () => { if (performance.now() < this._animLock || this._leaving) return; this._vibrate(8); sfx('btn_click'); this._action(act); };
+    return b;
   },
-
-  _buildRow(r, screenName) {
-    if (r.kind === 'btn') {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'wm-btn' + (r.accent ? ' accent' : '') + (r.small ? ' small' : '');
-      b.textContent = r.text;
-      b.onclick = () => { if (performance.now() < this._animLock) return; this._vibrate(8); sfx('btn_click'); this._action(r.act); };
-      return b;
-    }
-    if (r.kind === 'diff') {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'wm-btn diff' + (this.diffSel === r.id ? ' sel' : '') + (r.secret ? ' secret' : '');
-      b.dataset.diff = r.id;
-      b.textContent = r.text;
-      b.onclick = () => {
-        if (performance.now() < this._animLock) return;
-        this._vibrate(8);
-        if (r.secret && localStorage.getItem('wm_escaped') !== '1') {
-          sfx('door_locked_1');
-          b.classList.add('deny');
-          setTimeout(() => b.classList.remove('deny'), 450);
-          this._toast('??? — сбеги из особняка, чтобы открыть');
-          return;
-        }
-        sfx('btn_select');
-        this.diffSel = r.id;
-        try { localStorage.setItem('wm_diff', r.id); } catch (e) {}
-        this.root.querySelectorAll('.wm-btn.diff').forEach(x => x.classList.toggle('sel', x.dataset.diff === r.id));
-      };
-      return b;
-    }
-    /* настройка */
-    const wrap = document.createElement('div');
-    wrap.className = 'wm-setrow';
-    const lab = document.createElement('span'); lab.className = 'wm-setlab'; lab.textContent = r.row.label;
+  _diffBtn(d) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'wm-btn diff' + (this.diffSel === d.id ? ' sel' : '') + (d.secret ? ' secret' : '');
+    b.dataset.diff = d.id;
+    setChalk(b, d.label, { size: d.secret ? 16 : 17, color: this.diffSel === d.id ? '#ffffff' : d.secret ? '#8f8f9a' : '#c9c9c9', glow: this.diffSel === d.id ? 9 : 3 });
+    b.onclick = () => {
+      if (performance.now() < this._animLock) return;
+      this._vibrate(8);
+      if (d.secret && localStorage.getItem('wm_escaped') !== '1') {
+        sfx('door_locked_1');
+        b.classList.add('deny'); setTimeout(() => b.classList.remove('deny'), 450);
+        this._toast('??? — СБЕГИ ИЗ ОСОБНЯКА, ЧТОБЫ ОТКРЫТЬ');
+        return;
+      }
+      sfx('btn_select');
+      this.diffSel = d.id;
+      try { localStorage.setItem('wm_diff', d.id); } catch (e) {}
+      this.root.querySelectorAll('.wm-btn.diff').forEach(x => {
+        const on = x.dataset.diff === d.id;
+        x.classList.toggle('sel', on);
+        const dd = DIFFS.find(q => q.id === x.dataset.diff);
+        setChalk(x, dd.label, { size: dd.secret ? 16 : 17, color: on ? '#ffffff' : dd.secret ? '#8f8f9a' : '#c9c9c9', glow: on ? 9 : 3 });
+      });
+    };
+    return b;
+  },
+  _setRow(r) {
+    const wrap = document.createElement('div'); wrap.className = 'wm-setrow';
+    const lab = document.createElement('span'); lab.className = 'wm-setlab';
+    setChalk(lab, r.label, { size: 14, color: '#c9c9c9' });
     const ctl = document.createElement('span'); ctl.className = 'wm-setctl';
-    const left = document.createElement('button'); left.type = 'button'; left.className = 'wm-arrow'; left.textContent = '◄';
+    const left = document.createElement('button'); left.type = 'button'; left.className = 'wm-arrow'; left.appendChild(chalkArrow(-1));
     const val = document.createElement('span'); val.className = 'wm-setval';
-    const right = document.createElement('button'); right.type = 'button'; right.className = 'wm-arrow'; right.textContent = '►';
-    const cur = () => { const v = Settings.current[r.row.key]; return v == null ? r.row.opts ? r.row.opts[0] : r.row.min : v; };
-    const paint = () => { val.textContent = r.row.fmt(cur()); };
+    const right = document.createElement('button'); right.type = 'button'; right.className = 'wm-arrow'; right.appendChild(chalkArrow(1));
+    const cur = () => { const v = Settings.current[r.key]; return v == null ? (r.opts ? r.opts[0] : r.min) : v; };
+    const paint = () => { setChalk(val, r.fmt(cur()), { size: 15, color: '#f0f0f0', glow: 5 }); };
     const bump = dir => {
       if (performance.now() < this._animLock) return;
       this._vibrate(5); sfx('btn_click');
-      if (r.row.type === 'range') {
-        const v = clamp((Number(cur()) || 0) + dir * r.row.step, r.row.min, r.row.max);
-        this._setKey(r.row.key, v);
-      } else {
-        const i = r.row.opts.indexOf(cur());
-        const n = (i + dir + r.row.opts.length) % r.row.opts.length;
-        this._setKey(r.row.key, r.row.opts[n]);
-      }
+      if (r.type === 'range') this._setKey(r.key, clamp((Number(cur()) || 0) + dir * r.step, r.min, r.max));
+      else { const i = r.opts.indexOf(cur()); this._setKey(r.key, r.opts[(i + dir + r.opts.length) % r.opts.length]); }
       paint();
     };
     left.onclick = () => bump(-1); right.onclick = () => bump(1);
@@ -341,6 +487,24 @@ export const Menu = {
     ctl.appendChild(left); ctl.appendChild(val); ctl.appendChild(right);
     wrap.appendChild(lab); wrap.appendChild(ctl);
     return wrap;
+  },
+
+  /* ★ рисованный скроллбар ★ */
+  _bindScroll(sc, track, thumb) {
+    const inner = sc.querySelector('.wm-scroll-inner');
+    const rough = () => {
+      const vh = sc.clientHeight, ch = inner.scrollHeight;
+      if (ch <= vh + 4) { track.style.opacity = '0'; return; }
+      track.style.opacity = '1';
+      const th = Math.max(34, vh * vh / ch);
+      const max = vh - th - 8;
+      const pos = 4 + (sc.scrollTop / (ch - vh)) * max;
+      thumb.style.height = th + 'px';
+      thumb.style.transform = 'translateY(' + pos + 'px) rotate(-.6deg)';
+    };
+    sc.addEventListener('scroll', () => requestAnimationFrame(rough), { passive: true });
+    this._later(rough, 60); this._later(rough, 400);
+    /* колесо мыши / тач работают нативно внутри .wm-scroll */
   },
 
   _setKey(key, value) {
@@ -358,16 +522,15 @@ export const Menu = {
       L('menu-set', key + ' = ' + value, ['Settings.current[key] = value'], null, 'debug');
     } catch (e) { L('menu-set-fail', key, [], e, 'warn'); }
   },
-
   _toast(text) {
     let t = this.root.querySelector('.wm-toast');
     if (!t) { t = document.createElement('div'); t.className = 'wm-toast'; this.root.appendChild(t); }
-    t.textContent = text; t.classList.add('show');
+    setChalk(t, text, { size: 13, color: '#ffd9d9' });
+    t.classList.add('show');
     clearTimeout(this._toastT);
-    this._toastT = setTimeout(() => t.classList.remove('show'), 2200);
+    this._toastT = setTimeout(() => t.classList.remove('show'), 2400);
   },
 
-  /* ================= ДЕЙСТВИЯ ================= */
   _action(act) {
     if (this._leaving) return;
     if (act === 'play') this.renderScreen('play');
@@ -376,63 +539,48 @@ export const Menu = {
     else if (act === 'about') this._openAbout();
     else if (act === 'start') this._startGame();
   },
-
   async _openAbout() {
-    this._leaving = true;
-    stopMenuMusic(0.8);
-    this._fadeOutRoot();
+    this._leaving = true; stopMenuMusic(0.8); this._fadeOutRoot();
     this._later(async () => {
       try {
         const mod = await import('./about.js');
         if (mod && mod.About) { this.isMounted = false; mod.About.start(); return; }
         throw new Error('no About');
       } catch (e) {
-        L('about-missing', 'блок about.js ещё не создан', ["import('./about.js')"], e, 'warn');
-        this._leaving = false;
-        this.root.style.opacity = '1';
-        startMenuMusic();
-        this._toast('«Об игре» — блок ещё в разработке');
+        L('about-missing', 'блок about.js ещё не создан', [], e, 'warn');
+        this._leaving = false; this.root.style.opacity = '1'; startMenuMusic();
+        this._toast('ОБ ИГРЕ — БЛОК ЕЩЁ В РАЗРАБОТКЕ');
       }
     }, 700);
   },
-
   async _startGame() {
-    if (this.diffSel === 'secret' && localStorage.getItem('wm_escaped') !== '1') { this._toast('??? заблокирован'); return; }
-    this._leaving = true;
-    sfx('transition');
-    stopMenuMusic(1.0);
-    this._fadeOutRoot();
+    if (this.diffSel === 'secret' && localStorage.getItem('wm_escaped') !== '1') { this._toast('??? ЗАБЛОКИРОВАН'); return; }
+    this._leaving = true; sfx('transition'); stopMenuMusic(1.0); this._fadeOutRoot();
     this._later(async () => {
       try {
         const mod = await import('./game1.js');
         if (mod && mod.Game1) {
-          this.isMounted = false;
-          this._clearTimers();
+          this.isMounted = false; this._clearTimers();
           await mod.Game1.start({ difficulty: this.diffSel, seed: (Date.now() ^ (Math.random() * 1e9)) >>> 0, variant: 'classic' });
-          L('menu-to-game', 'запуск game1.js, сложность: ' + this.diffSel, ["Game1.start()"]);
+          L('menu-to-game', 'запуск game1.js: ' + this.diffSel, ["Game1.start()"]);
           return;
         }
         throw new Error('no Game1');
       } catch (e) {
-        L('game-missing', 'game1.js не стартовал', ["import('./game1.js')"], e, 'error');
-        this._leaving = false;
-        this.root.style.opacity = '1';
-        startMenuMusic();
+        L('game-missing', 'game1.js не стартовал', [], e, 'error');
+        this._leaving = false; this.root.style.opacity = '1'; startMenuMusic();
         if (window.WError && window.WError.blockLoad) WError.blockLoad('game1.js', e);
       }
     }, 700);
   },
-
-  _fadeOutRoot() {
-    if (!this.root) return;
-    this.root.style.transition = 'opacity .7s ease';
-    this.root.style.opacity = '0';
-  }
+  _fadeOutRoot() { if (!this.root) return; this.root.style.transition = 'opacity .7s ease'; this.root.style.opacity = '0'; }
 };
 
 /* ================= СТИЛИ ================= */
 const CSS_TEXT = `
 #wm-root{position:fixed;inset:0;overflow:hidden;background:#000;font-family:inherit;}
+.wm-chalk{display:block;image-rendering:auto;pointer-events:none;}
+.wm-fallback{font-family:inherit;letter-spacing:.12em;font-weight:bold;}
 .wm-bg,.wm-bg-stage{position:absolute;inset:0;}
 .wm-bg-slide{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;will-change:transform,opacity;}
 .wm-bg-stage.glitch{filter:contrast(1.25) saturate(1.3) brightness(1.15);}
@@ -442,56 +590,62 @@ const CSS_TEXT = `
 .wm-bg-vign{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 38%,rgba(0,0,0,.78) 100%);pointer-events:none;}
 .wm-bg-grain{position:absolute;inset:0;pointer-events:none;opacity:.07;background:repeating-conic-gradient(#fff 0% .0001%,transparent .0002% .0004%);animation:wm-grain .35s steps(3) infinite;}
 @keyframes wm-grain{0%{transform:translate(0,0);}33%{transform:translate(-2%,1%);}66%{transform:translate(1%,-2%);}100%{transform:translate(0,0);}}
+.wm-dim{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .6s ease;pointer-events:none;z-index:2;}
+#wm-root.dim .wm-dim{opacity:.3;}
 
 .wm-logo-slot{position:absolute;top:4vh;left:0;width:100%;display:flex;justify-content:center;z-index:5;pointer-events:none;}
-.wm-logo-unroll{width:min(78vw,420px);transform:scaleY(0);transform-origin:bottom center;opacity:0;transition:transform 1.4s cubic-bezier(0,.5,.3,1),opacity .5s ease;}
+.wm-logo-unroll{width:min(74vw,400px);transform:scaleY(0);transform-origin:bottom center;opacity:0;transition:transform 1.4s cubic-bezier(0,.5,.3,1),opacity .5s ease;}
 .wm-logo-unroll.in{transform:scaleY(1);opacity:1;}
 .wm-logo-img{display:block;width:100%;height:auto;object-fit:contain;filter:drop-shadow(0 0 6px rgba(255,255,255,.35)) drop-shadow(0 0 18px rgba(180,200,255,.22));}
 
-.wm-screen-wrap{position:absolute;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;padding-top:16vh;}
-.wm-content{display:flex;flex-direction:column;align-items:center;gap:clamp(8px,1.8vh,14px);width:min(92vw,520px);}
-.wm-title{color:#e6e6e6;font-size:clamp(15px,2.4vh,20px);letter-spacing:.35em;margin-bottom:1.2vh;text-shadow:0 0 8px rgba(255,255,255,.35);animation:wm-flick 4s infinite;}
+.wm-screen-wrap{position:absolute;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;padding-top:14vh;padding-bottom:6vh;}
+.wm-content{display:flex;flex-direction:column;align-items:center;gap:clamp(10px,2.2vh,18px);width:min(94vw,640px);position:relative;}
+.wm-title{margin-bottom:1vh;animation:wm-flick 4s infinite;}
 @keyframes wm-flick{0%,100%{opacity:1;}92%{opacity:1;}93%{opacity:.55;}94%{opacity:1;}97%{opacity:.7;}98%{opacity:1;}}
 
-.wm-btn{position:relative;background:none;border:0;cursor:pointer;color:#cfcfcf;
-  font-family:inherit;font-weight:bold;font-size:clamp(17px,3.1vh,26px);letter-spacing:.14em;
-  padding:8px 22px;transform:rotate(-1.1deg);transition:color .18s,transform .18s,text-shadow .18s;
-  text-shadow:0 0 5px rgba(255,255,255,.22);}
-.wm-btn:nth-child(even){transform:rotate(1deg);}
-.wm-btn::after{content:'';position:absolute;left:12%;right:12%;bottom:4px;height:3px;opacity:0;
-  background:repeating-linear-gradient(90deg,#fff 0 7px,transparent 7px 11px);transition:opacity .18s;}
-.wm-btn:hover,.wm-btn.sel{color:#fff;text-shadow:0 0 9px rgba(255,255,255,.65),0 0 26px rgba(190,215,255,.4);transform:rotate(0deg) scale(1.05);}
-.wm-btn:hover::after{opacity:.85;}
-.wm-btn.accent{color:#ffd7d7;text-shadow:0 0 8px rgba(255,60,60,.5);}
-.wm-btn.accent:hover{color:#fff;text-shadow:0 0 12px rgba(255,80,80,.8),0 0 30px rgba(255,0,0,.45);}
-.wm-btn.small{font-size:clamp(12px,2vh,15px);letter-spacing:.2em;color:#9a9a9a;margin-top:1.4vh;}
-.wm-btn.diff::before{content:'· ';opacity:0;}
-.wm-btn.diff.sel::before{content:'» ';opacity:1;color:#ff6b6b;text-shadow:0 0 8px rgba(255,0,0,.7);}
-.wm-btn.diff.secret{color:#8f8f9a;letter-spacing:.4em;}
+.wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:6px 14px;transition:transform .18s,filter .18s;transform:rotate(-1deg);}
+.wm-btn:nth-child(even){transform:rotate(.9deg);}
+.wm-btn:hover{transform:rotate(0deg) scale(1.07);filter:brightness(1.6) drop-shadow(0 0 10px rgba(255,255,255,.45));}
+.wm-btn:active{transform:scale(.96);}
+.wm-btn.accent:hover{filter:brightness(1.4) drop-shadow(0 0 12px rgba(255,60,60,.6));}
+.wm-btn.small{opacity:.85;}
+.wm-btn.diff.sel{filter:brightness(1.5) drop-shadow(0 0 9px rgba(255,70,70,.55));}
+.wm-btn.diff.sel::before{content:'»';position:absolute;left:-1.1em;top:50%;transform:translateY(-50%);color:#ff5555;font-weight:bold;text-shadow:0 0 8px rgba(255,0,0,.8);}
 .wm-btn.diff.deny{animation:wm-deny .45s;}
 @keyframes wm-deny{0%,100%{transform:translateX(0);}20%{transform:translateX(-7px);}40%{transform:translateX(6px);}60%{transform:translateX(-4px);}80%{transform:translateX(3px);}}
 
-.wm-setrow{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;
-  padding:6px 10px;color:#c9c9c9;font-size:clamp(12px,2.1vh,16px);letter-spacing:.06em;transform:rotate(-.5deg);}
-.wm-setrow:nth-child(even){transform:rotate(.5deg);}
-.wm-setlab{text-shadow:0 0 4px rgba(255,255,255,.2);}
-.wm-setctl{display:flex;align-items:center;gap:10px;}
-.wm-arrow{background:none;border:0;color:#9f9f9f;cursor:pointer;font-family:inherit;font-size:clamp(11px,1.9vh,14px);padding:4px 8px;transition:color .15s,transform .15s;}
-.wm-arrow:hover{color:#fff;transform:scale(1.25);text-shadow:0 0 8px rgba(255,255,255,.6);}
-.wm-setval{min-width:9ch;text-align:center;color:#e8e8e8;text-shadow:0 0 6px rgba(255,255,255,.35);}
+/* ИГРАТЬ: сложности горизонтально, ИГРАТЬ снизу по центру, НАЗАД в левом углу */
+.wm-diffrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:clamp(8px,2.6vw,26px);margin:1vh 0 3vh;}
+.wm-playbar{position:absolute;bottom:-2vh;left:0;width:100%;display:flex;justify-content:center;}
+.wm-corner{position:absolute;bottom:-2vh;left:-4vw;}
+.wm-layout-play{min-height:52vh;justify-content:flex-start;}
+.wm-layout-settings{min-height:56vh;justify-content:flex-start;}
 
-.wm-footer{position:absolute;bottom:8px;width:100%;text-align:center;color:#555;font-size:10px;letter-spacing:.2em;z-index:4;}
-.wm-toast{position:absolute;left:50%;bottom:12vh;transform:translateX(-50%) translateY(10px);z-index:9;
-  background:rgba(20,8,14,.88);border:1px solid #5a2020;color:#ffd9d9;padding:10px 18px;border-radius:8px;
-  font-size:13px;letter-spacing:.05em;opacity:0;pointer-events:none;transition:opacity .3s,transform .3s;}
+/* НАСТРОЙКИ: скролл + рисованный скроллбар */
+.wm-scroll{position:relative;width:100%;max-height:52vh;overflow-y:auto;overflow-x:hidden;padding:4px 26px 4px 8px;scrollbar-width:none;-ms-overflow-style:none;}
+.wm-scroll::-webkit-scrollbar{display:none;}
+.wm-scroll-inner{display:flex;flex-direction:column;gap:clamp(8px,1.8vh,14px);padding:6px 0 10px;}
+.wm-sb-track{position:absolute;top:2px;bottom:2px;right:6px;width:12px;opacity:0;transition:opacity .3s;
+  background:repeating-linear-gradient(180deg,rgba(255,255,255,.34) 0 9px,transparent 9px 15px);border-radius:6px;}
+.wm-sb-thumb{position:absolute;left:1px;right:1px;top:0;height:40px;border-radius:7px 9px 8px 10px;
+  background:rgba(255,255,255,.16);
+  border:2px solid rgba(255,255,255,.65);
+  box-shadow:0 0 8px rgba(255,255,255,.25), inset 0 0 6px rgba(255,255,255,.2);}
+.wm-setrow{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;transform:rotate(-.4deg);}
+.wm-setrow:nth-child(even){transform:rotate(.4deg);}
+.wm-setctl{display:flex;align-items:center;gap:12px;}
+.wm-arrow{background:none;border:0;cursor:pointer;padding:6px;transition:transform .15s,filter .15s;}
+.wm-arrow:hover{transform:scale(1.3);filter:brightness(1.7) drop-shadow(0 0 6px rgba(255,255,255,.5));}
+.wm-setval{min-width:8ch;display:flex;justify-content:center;}
+
+.wm-footer{position:absolute;bottom:8px;width:100%;display:flex;justify-content:center;z-index:4;opacity:.8;}
+.wm-toast{position:absolute;left:50%;bottom:12vh;transform:translateX(-50%) translateY(10px);z-index:9;background:rgba(20,8,14,.9);border:1px solid #5a2020;padding:10px 18px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .3s,transform .3s;}
 .wm-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 .wm-veil{position:absolute;inset:0;z-index:50;pointer-events:none;opacity:1;}
 
 @keyframes wm-drop{0%{opacity:0;transform:translateY(20px) scale(.95);}60%{opacity:1;transform:translateY(-2px) scale(1.02);}100%{opacity:1;transform:translateY(0) scale(1);}}
 @keyframes wm-fall{0%{opacity:1;transform:translateY(0);}100%{opacity:0;transform:translateY(26px) scale(.94);}}
-@media (prefers-reduced-motion:reduce){
-  .wm-bg-slide,.wm-logo-unroll,.wm-btn,.wm-bg-grain,.wm-bg-scan{transition-duration:.001s!important;animation:none!important;}
-}
+@media (prefers-reduced-motion:reduce){.wm-bg-slide,.wm-logo-unroll,.wm-btn,.wm-bg-grain,.wm-bg-scan{transition-duration:.001s!important;animation:none!important;}}
 `;
 
 window.Menu = Menu;

@@ -1,12 +1,12 @@
-// Блоки/menu.js · v27 «Mystical Glitch»
+// Блоки/menu.js · v28 «Voland & CRT»
 // ============================================================================
-// v27: 
-// - Анимации через @keyframes (не transition) + reflow → надёжно работают
-// - Буферы +100мс → ничего не «замерзает» и не пропадает резко
-// - Тоннельный эффект в настройках (backdrop-filter + mask)
-// - Глитч + красное свечение на выбранной сложности
-// - Voland-flash 20% при нажатии ИГРАТЬ (~16мс, 1 кадр @60Hz)
-// - Импорт game.js с fallback game1.js
+// v28:
+// - Воланд-флеш: предзагрузка Image() + background-image + двойной rAF = 1 кадр
+// - game1.js первичный импорт (fallback game.js)
+// - Выбранная сложность: постоянная рябь/помехи на canvas, красное свечение по пикселям (не прямоугольник), маркер »
+// - Секретная: + CRT-разрыв (clip-path) + шипение (WebAudio шум каждые 1.5с)
+// - Настройки: тоннель = затемнение + blur(10px) + mask, прогрессивно у краёв
+// - При старте игры: сброс dim до фейда (плавнее переход)
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -20,13 +20,12 @@ const SLIDE_MIN = 1500;
 const SLIDE_MAX = 2500;
 const NO_REPEAT = 6;
 
-/* ★ Тайминги анимаций (мс) — согласованы с @keyframes в CSS ★ */
 const ANIM = {
   OUT_DUR: 450, OUT_STAGGER: 45, OUT_BUF: 90,
   IN_DUR: 600,  IN_STAGGER: 50,  IN_BUF: 130
 };
-const VOLAND_FLASH_CHANCE = 0.2; // 20%
-const VOLAND_FLASH_MS = 16;      // ~1 кадр @60Hz, 2 кадра @120Hz
+const VOLAND_FLASH_CHANCE = 0.2;
+const VOLAND_HISS_INTERVAL = 1500;
 
 const DIFFS = [
   { id: 'easy',     label: 'ЛЁГКИЙ' },
@@ -224,7 +223,7 @@ function noiseURL() {
   return c.toDataURL();
 }
 
-/* ================= МУЗЫКА ================= */
+/* ================= МУЗЫКА / ЗВУК ================= */
 const MM = { running: false, src: null, gain: null, buf: null };
 const MM_FADE = 2.0;
 function _mmVol() {
@@ -303,7 +302,8 @@ function sfx(id) {
 export const Menu = {
   isMounted: false, screen: 'main', diffSel: 'normal',
   _timers: [], _bgT: null, _fxT: null, _animLock: 0, _leaving: false, _hist: [], _rzT: null,
-  _renderGen: 0, _toastT: null,
+  _renderGen: 0, _toastT: null, _hissT: null,
+  _volandSrc: null, _volandImg: null, _volandReady: false,
 
   _later(fn, ms) { const t = setTimeout(() => { try { fn(); } catch (e) {} }, ms); this._timers.push(t); return t; },
   _clearTimers() {
@@ -311,15 +311,83 @@ export const Menu = {
     if (this._bgT) { clearTimeout(this._bgT); this._bgT = null; }
     if (this._fxT) { clearInterval(this._fxT); this._fxT = null; }
     if (this._toastT) { clearTimeout(this._toastT); this._toastT = null; }
+    if (this._hissT) { clearInterval(this._hissT); this._hissT = null; }
   },
   _vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {} },
+
+  /* ★ Предзагрузка Воланда: делает <img> заранее, чтобы bitmap был в кэше ★ */
+  _preloadVoland() {
+    if (this._volandImg) return;
+    const src = (window.GameAssets && window.GameAssets.voland_portrait) || './Текстуры/Воланд/Воланд.png';
+    this._volandSrc = src;
+    const img = new Image();
+    img.onload = () => { this._volandReady = true; L('voland-preload-ok', 'Воланд прогружен: ' + src, ['_preloadVoland()'], null, 'debug'); };
+    img.onerror = () => { L('voland-preload-fail', 'Воланд.png не загружен: ' + src, ['_preloadVoland()'], null, 'warn'); };
+    img.src = src;
+    this._volandImg = img;
+  },
+
+  /* ★ Воланд-флеш: 20%, ~1 кадр (двойной rAF), поверх всего, на весь экран (cover) ★ */
+  _volandFlash() {
+    const roll = Math.random();
+    L('voland-roll', 'roll=' + roll.toFixed(3) + ' threshold=' + VOLAND_FLASH_CHANCE + ' ready=' + this._volandReady, ['_volandFlash()'], null, 'debug');
+    if (roll > VOLAND_FLASH_CHANCE) return;
+    if (!this._volandReady || !this._volandSrc) {
+      L('voland-skip', 'Воланд.png не прогружен к моменту флеша', ['_volandFlash()'], null, 'warn');
+      return;
+    }
+    const flash = document.createElement('div');
+    flash.style.cssText =
+      'position:fixed;inset:0;z-index:999999;pointer-events:none;' +
+      'background:#000 url("' + this._volandSrc + '") center/cover no-repeat;';
+    document.body.appendChild(flash);
+    L('voland-show', 'Воланд-флеш показан (2 rAF)', ['_volandFlash()'], null, 'debug');
+    /* Двойной rAF: гарантированный paint = 1 кадр @60Hz, 1 кадр @120Hz */
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      try { flash.remove(); } catch (e) {}
+    }));
+  },
+
+  /* ★ Шипение для секретной сложности (WebAudio) ★ */
+  _playHiss() {
+    const eng = window.SoundsEngine;
+    if (!eng || !eng.ctx) return;
+    try {
+      const ctx = eng.ctx;
+      const dur = 0.18;
+      const nSamples = Math.floor(ctx.sampleRate * dur);
+      const buf = ctx.createBuffer(1, nSamples, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < nSamples; i++) {
+        const t = i / nSamples;
+        const env = t < 0.1 ? t / 0.1 : 1 - (t - 0.1) / 0.9;
+        data[i] = (Math.random() * 2 - 1) * Math.max(0, env) * 0.4;
+      }
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const g = ctx.createGain(); g.gain.value = 0.45;
+      src.connect(g);
+      g.connect(eng.masterEffects || eng.masterMusic || eng.masterOut || ctx.destination);
+      src.start();
+      L('hiss-play', 'шипение', ['_playHiss()'], null, 'debug');
+    } catch (e) { L('hiss-fail', 'шипение не сыграно', [], e, 'warn'); }
+  },
+  _startSecretHiss() {
+    this._stopSecretHiss();
+    this._hissT = setInterval(() => this._playHiss(), VOLAND_HISS_INTERVAL);
+  },
+  _stopSecretHiss() {
+    if (this._hissT) { clearInterval(this._hissT); this._hissT = null; }
+  },
 
   /* ================= СТАРТ ================= */
   async start(mode = 'title', opts = {}) {
     this._clearTimers();
     this.isMounted = true; this._leaving = false; this.screen = 'main'; this._hist = []; this._renderGen = 0;
+    this._volandReady = false; this._volandImg = null; this._volandSrc = null;
     try { this.diffSel = localStorage.getItem('wm_diff') || 'normal'; } catch (e) {}
     try { await Promise.race([CHALK.init(), sleep(4000)]); } catch (e) {}
+
+    this._preloadVoland(); /* ★ стартует сразу при монтировании ★ */
 
     const host = document.getElementById('game-container') || document.body;
     host.classList.add('active');
@@ -384,7 +452,7 @@ export const Menu = {
       }, 320);
     }, { passive: true });
 
-    L('menu-start', 'меню v27 смонтировано', ['Menu.start()']);
+    L('menu-start', 'меню v28 смонтировано', ['Menu.start()']);
   },
 
   /* ================= ФОН ================= */
@@ -459,6 +527,7 @@ export const Menu = {
     if (!box) return;
     const gen = ++this._renderGen;
     root.classList.toggle('dim', name === 'play' || name === 'settings');
+    if (name !== 'play') this._stopSecretHiss(); /* ★ уход с play → стоп шипения ★ */
     const old = [...box.querySelectorAll('.wm-item')];
 
     const build = () => {
@@ -478,6 +547,8 @@ export const Menu = {
         const corner = document.createElement('div'); corner.className = 'wm-corner wm-item';
         corner.appendChild(this._btn('НАЗАД', 'back-main', { small: true, size: SZ.back() }));
         box.appendChild(corner);
+        /* ★ если секрет выбран — запустить шипение ★ */
+        if (this.diffSel === 'secret') this._startSecretHiss();
       } else if (name === 'settings') {
         const title = document.createElement('div'); title.className = 'wm-title wm-item';
         setChalk(title, 'НАСТРОЙКИ', { size: SZ.title(), color: '#e6e6e6', tracking: 0.26, glow: 6 });
@@ -508,10 +579,9 @@ export const Menu = {
 
       const items = [...box.querySelectorAll('.wm-item')];
       if (animateIn && items.length) {
-        /* ★ Надёжная IN-анимация через @keyframes + reflow ★ */
-        this._fit(); // подгон до анимации (базовая раскладка)
+        this._fit();
         items.forEach((el, i) => { el.style.animationDelay = (i * ANIM.IN_STAGGER) + 'ms'; el.classList.add('enter'); });
-        void box.offsetHeight; // принудительный reflow → анимация точно стартует
+        void box.offsetHeight;
         const totalIn = items.length * ANIM.IN_STAGGER + ANIM.IN_DUR + ANIM.IN_BUF;
         this._later(() => {
           if (gen !== this._renderGen) return;
@@ -525,7 +595,6 @@ export const Menu = {
     };
 
     if (old.length && animateIn) {
-      /* ★ Надёжная OUT-анимация: увеличенный буфер → ничего не «замерзает» ★ */
       const outTotal = (old.length - 1) * ANIM.OUT_STAGGER + ANIM.OUT_DUR + ANIM.OUT_BUF;
       this._animLock = performance.now() + outTotal + 100;
       old.forEach((el, i) => {
@@ -562,9 +631,9 @@ export const Menu = {
     b.dataset.diff = d.id;
     const paint = (on) => setChalk(b, d.label, {
       size: SZ.diff(),
-      color: on ? '#ff3333' : (d.secret ? '#a9a9b8' : '#c9c9c9'),
-      glow: on ? 16 : 3,
-      glowColor: on ? 'rgba(255,30,30,.95)' : 'rgba(255,255,255,.4)'
+      color: on ? '#ff2a2a' : (d.secret ? '#a9a9b8' : '#c9c9c9'),
+      glow: on ? 14 : 3,
+      glowColor: on ? 'rgba(255,30,30,.98)' : 'rgba(255,255,255,.4)'
     });
     paint(this.diffSel === d.id);
     b.onclick = () => {
@@ -578,11 +647,14 @@ export const Menu = {
         const dd = DIFFS.find(q => q.id === x.dataset.diff);
         setChalk(x, dd.label, {
           size: SZ.diff(),
-          color: on ? '#ff3333' : (dd.secret ? '#a9a9b8' : '#c9c9c9'),
-          glow: on ? 16 : 3,
-          glowColor: on ? 'rgba(255,30,30,.95)' : 'rgba(255,255,255,.4)'
+          color: on ? '#ff2a2a' : (dd.secret ? '#a9a9b8' : '#c9c9c9'),
+          glow: on ? 14 : 3,
+          glowColor: on ? 'rgba(255,30,30,.98)' : 'rgba(255,255,255,.4)'
         });
       });
+      /* ★ шипение: секрет = старт, другое = стоп ★ */
+      if (d.id === 'secret') { this._startSecretHiss(); this._playHiss(); }
+      else this._stopSecretHiss();
       this._fit();
     };
     return b;
@@ -669,22 +741,6 @@ export const Menu = {
     this._toastT = setTimeout(() => t.classList.remove('show'), 2400);
   },
 
-  /* ★ Voland-flash: 20% шанс, ~16мс (1 кадр @60Hz / 2 кадра @120Hz) ★ */
-  _volandFlash() {
-    if (Math.random() > VOLAND_FLASH_CHANCE) return;
-    const src = (window.GameAssets && window.GameAssets.voland_portrait) || './Текстуры/Воланд/Воланд.png';
-    const flash = document.createElement('div');
-    flash.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#000;pointer-events:none;overflow:hidden;';
-    const img = document.createElement('img');
-    img.src = src;
-    img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
-    img.onerror = () => { /* нет картинки — тихо пропускаем */ flash.remove(); };
-    flash.appendChild(img);
-    document.body.appendChild(flash);
-    setTimeout(() => { try { flash.remove(); } catch (e) {} }, VOLAND_FLASH_MS);
-    L('voland-flash', 'Воланд-флеш показан (' + VOLAND_FLASH_MS + 'мс)', ['_volandFlash()'], null, 'debug');
-  },
-
   _action(act) {
     if (this._leaving) return;
     if (act === 'play') this.renderScreen('play');
@@ -694,7 +750,7 @@ export const Menu = {
     else if (act === 'start') this._startGame();
   },
   async _openAbout() {
-    this._leaving = true; stopMenuMusic(0.8); this._fadeOutRoot();
+    this._leaving = true; this._stopSecretHiss(); stopMenuMusic(0.8); this._fadeOutRoot();
     this._later(async () => {
       try {
         const mod = await import('./about.js');
@@ -709,23 +765,26 @@ export const Menu = {
   },
   async _startGame() {
     this._leaving = true;
-    /* ★ 20% шанс на «скример» Воланда, ~16мс (1 кадр) ★ */
-    this._volandFlash();
-    sfx('transition'); stopMenuMusic(1.0); this._fadeOutRoot();
+    this._volandFlash();          /* ★ 20%, поверх всего, ~1 кадр ★ */
+    this._stopSecretHiss();
+    sfx('transition');
+    stopMenuMusic(1.0);
+    if (this.root) this.root.classList.remove('dim'); /* ★ сбрасываем 50% dim перед фейдом ★ */
+    this._fadeOutRoot();
     this._later(async () => {
       try {
-        /* ★ Грузим game.js (fallback на game1.js если не найден) ★ */
+        /* ★ game1.js первичный, game.js как fallback ★ */
         let mod;
         try {
-          mod = await import('./game.js');
-          L('game-loaded', 'game.js загружен', ["import('./game.js')"]);
-        } catch (e1) {
-          L('game-js-fail', 'game.js не найден, пробую game1.js', [], e1, 'warn');
           mod = await import('./game1.js');
-          L('game1-loaded', 'game1.js загружен (fallback)', ["import('./game1.js')"]);
+          L('game1-loaded', 'game1.js загружен', ["import('./game1.js')"]);
+        } catch (e1) {
+          L('game1-js-fail', 'game1.js не найден, пробую game.js', [], e1, 'warn');
+          mod = await import('./game.js');
+          L('game-loaded-fallback', 'game.js загружен (fallback)', ["import('./game.js')"]);
         }
-        const Game = mod && (mod.Game || mod.Game1) || null;
-        if (!Game) throw new Error('no Game/Game1 export');
+        const Game = mod && (mod.Game1 || mod.Game) || null;
+        if (!Game) throw new Error('no Game1/Game export');
         this.isMounted = false; this._clearTimers();
         try { window.removeEventListener('resize', this._onRz); } catch (e) {}
         await Game.start({
@@ -737,7 +796,7 @@ export const Menu = {
       } catch (e) {
         L('game-missing', 'игра не стартовала', [], e, 'error');
         this._leaving = false; this.root.style.opacity = '1'; startMenuMusic();
-        if (window.WError && window.WError.blockLoad) WError.blockLoad('game.js', e);
+        if (window.WError && window.WError.blockLoad) WError.blockLoad('game1.js', e);
       }
     }, 700);
   },
@@ -788,27 +847,32 @@ const CSS_TEXT = `
 }
 
 .wm-layout-main{justify-content:flex-start;padding-top:clamp(2px,1vh,10px);gap:clamp(0px,0.5vh,5px);}
-.wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:1px 8px;transition:transform .22s cubic-bezier(.22,.61,.36,1),filter .22s ease;}
+.wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:1px 8px;transition:transform .22s cubic-bezier(.22,.61,.36,1);}
 .wm-btn:hover{transform:scale(1.06);filter:brightness(1.6) drop-shadow(0 0 10px rgba(255,255,255,.45));}
 .wm-btn:active{transform:scale(.97);}
 .wm-btn.accent:hover{filter:brightness(1.4) drop-shadow(0 0 12px rgba(255,60,60,.6));}
 
-/* ★ ГЛИТЧ + КРАСНОЕ СВЕЧЕНИЕ выбранной сложности ★ */
-.wm-btn.diff.sel{animation:wm-glitch 2.5s steps(1) infinite, wm-redpulse 2s ease-in-out infinite;}
-@keyframes wm-glitch{
-  0%, 78%, 100%{transform:translate(0,0);}
-  79%{transform:translate(-3px,1px);}
-  80%{transform:translate(3px,-1px);}
-  81%{transform:translate(-2px,0);}
-  82%{transform:translate(2px,1px);}
-  83%{transform:translate(-1px,-1px);}
-  84%{transform:translate(0,0);}
+/* ★ ВЫБРАННАЯ СЛОЖНОСТЬ: постоянная рябь/помехи на canvas (не на кнопке!) ★ */
+.wm-btn.diff.sel canvas{animation:wm-noise-crt .22s steps(1) infinite;}
+@keyframes wm-noise-crt{
+  0%,100%{transform:translate(0,0);filter:brightness(1.1);}
+  20%{transform:translate(-1px,0);filter:brightness(1.45);}
+  40%{transform:translate(1px,-1px);filter:brightness(1.25);}
+  60%{transform:translate(-1px,1px);filter:brightness(1.55);}
+  80%{transform:translate(1px,0);filter:brightness(1.35);}
 }
-@keyframes wm-redpulse{
-  0%, 100%{filter:brightness(1.6) drop-shadow(0 0 12px rgba(255,40,40,.8));}
-  50%{filter:brightness(1.9) drop-shadow(0 0 20px rgba(255,20,20,1));}
+/* ★ СЕКРЕТНАЯ + ВЫБРАННАЯ: добавляется CRT-разрыв (clip-path волнами) ★ */
+.wm-btn.diff.secret.sel canvas{animation:wm-noise-crt .22s steps(1) infinite, wm-crt-tear 1.5s steps(1) infinite;}
+@keyframes wm-crt-tear{
+  0%,48%,100%{clip-path:inset(0);}
+  50%{clip-path:inset(0 0 42% 0);}
+  53%{clip-path:inset(0 0 15% 0);}
+  56%{clip-path:inset(0);}
+  78%{clip-path:inset(48% 0 0 0);}
+  81%{clip-path:inset(20% 0 30% 0);}
+  84%{clip-path:inset(0);}
 }
-.wm-btn.diff.sel::before{content:'»';position:absolute;left:-1.1em;top:50%;transform:translateY(-50%);color:#ff5555;font-weight:bold;text-shadow:0 0 8px rgba(255,0,0,.8);}
+.wm-btn.diff.sel::before{content:'»';position:absolute;left:-1.1em;top:50%;transform:translateY(-50%);color:#ff5555;font-weight:bold;text-shadow:0 0 8px rgba(255,0,0,.9),0 0 14px rgba(255,20,20,.7);}
 .wm-btn.diff.secret{animation:wm-secret 2.6s ease-in-out infinite;}
 @keyframes wm-secret{0%,100%{opacity:1;}48%{opacity:1;}50%{opacity:.55;}52%{opacity:1;}70%{opacity:.75;}72%{opacity:1;}}
 
@@ -817,14 +881,15 @@ const CSS_TEXT = `
 .wm-playbar{position:absolute;bottom:calc(8.5vh + env(safe-area-inset-bottom));left:0;width:100%;display:flex;justify-content:center;}
 .wm-corner{position:absolute;bottom:calc(8vh + env(safe-area-inset-bottom));left:2vw;}
 
-/* ★ ТОННЕЛЬНЫЙ ЭФФЕКТ НА НАСТРОЙКАХ: blur + fade у краёв ★ */
+/* ★ ТОННЕЛЬ В НАСТРОЙКАХ: затемнение + blur + mask = прогрессивное растворение ★ */
 .wm-layout-settings{justify-content:flex-start;gap:clamp(6px,1.4vh,12px);padding-bottom:12vh;}
 .wm-scrollwrap{position:relative;width:100%;flex:1 1 auto;min-height:0;}
 .wm-scrollwrap::before, .wm-scrollwrap::after{
-  content:'';position:absolute;left:0;right:16px;height:70px;z-index:3;pointer-events:none;
-  -webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);
-  -webkit-mask-image:linear-gradient(to bottom, black 20%, transparent 100%);
-  mask-image:linear-gradient(to bottom, black 20%, transparent 100%);
+  content:'';position:absolute;left:0;right:16px;height:110px;z-index:3;pointer-events:none;
+  background:linear-gradient(to bottom, rgba(0,0,0,.78) 0%, rgba(0,0,0,.45) 35%, rgba(0,0,0,.15) 70%, transparent 100%);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  -webkit-mask-image:linear-gradient(to bottom, black 0%, black 25%, transparent 100%);
+  mask-image:linear-gradient(to bottom, black 0%, black 25%, transparent 100%);
 }
 .wm-scrollwrap::before{top:0;}
 .wm-scrollwrap::after{bottom:0;transform:scaleY(-1);}
@@ -853,7 +918,7 @@ const CSS_TEXT = `
 
 @media (prefers-reduced-motion:reduce){
   .wm-bg-slide,.wm-logo-unroll,.wm-btn,.wm-item,.wm-bg-grain,.wm-bg-scan,.wm-bg-flick{transition-duration:.001s!important;animation:none!important;}
-  .wm-btn.diff.sel{animation:none;filter:brightness(1.5) drop-shadow(0 0 12px rgba(255,60,60,.7));}
+  .wm-btn.diff.sel canvas{animation:none;filter:brightness(1.3) drop-shadow(0 0 4px rgba(255,40,40,.9));}
 }
 `;
 

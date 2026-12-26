@@ -1,11 +1,11 @@
-// Блоки/menu.js · v29 «Tunnel & Signal»
+// Блоки/menu.js · v30 «Real Scream & Hiss»
 // ============================================================================
-// v29:
-// - Настройки: тоннель = per-row opacity+blur по глубине скролла (без прямоугольников)
-// - Воланд-флеш: 3–6 кадров, 20%, в момент старта игры + крик (scream_1..4)
-// - ??? : непрерывное циклическое шипение (loop noise)
-// - Выбранная сложность: пиксельное красное полупрозрачное свечение (без рамок)
-// - Помехи: canvas-интерференс (рябь/разрывы/искры); у ??? волнообразное искажение
+// v30:
+// - Крик Воланда при флеше: файл Звуки/Меню/Воланд скример.mp3 (id voland_scream)
+// - ??? : циклическое шипение из файла Звуки/Меню/Шипение.mp3 (id hiss),
+//   синтез-шум только как fallback
+// - Предзагрузка обоих эффектов при монтировании меню
+// - Всё остальное как в v29 (тоннель, пиксельное свечение, canvas-помехи, флеш 3–6 кадров)
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -13,6 +13,9 @@ const LOGO = './Текстуры/Меню/Название.png';
 const FONT_URL = './Текстуры/Меню/Шрифт.jpg';
 const BG_COUNT = 20;
 const bgUrl = i => './Текстуры/Меню/Фон' + (i + 1) + '.jpg';
+
+const VOLAND_SCREAM_URL = './Звуки/Меню/Воланд скример.mp3';
+const HISS_URL = './Звуки/Меню/Шипение.mp3';
 
 const T_FADE = 550;
 const SLIDE_MIN = 1500;
@@ -40,7 +43,7 @@ const SET_ROWS = [
   { key: 'shadows',       label: 'Тени',               type: 'cycle', opts: ['off', 'simple', 'low', 'medium', 'high', 'ultra'], fmt: v => SHADOWS_RU[v] || v },
   { key: 'drawDistance',  label: 'Дистанция',          type: 'cycle', opts: ['close', 'near', 'far', 'no_simplification'], fmt: v => DIST_RU[v] || v }
 ];
-const SCREAM_PATHS = {
+const SCREAM_FALLBACK = {
   scream_1: './Звуки/Атмосфера/Скримеры/1.mp3',
   scream_2: './Звуки/Атмосфера/Скримеры/2.ogg',
   scream_3: './Звуки/Атмосфера/Скримеры/3.ogg',
@@ -67,7 +70,7 @@ const L = (a, m, c, e, lv) => {
   } catch (x) {}
 };
 
-/* ================= МЕЛОВОЙ ШРИФТ (пиксельное многослойное свечение) ================= */
+/* ================= МЕЛОВОЙ ШРИФТ ================= */
 const CHALK = {
   ready: false, img: null, map: new Map(), cache: new Map(), medH: 40, brightBg: false,
   ROWS: ['АБВГДЕЁЖЗИЙК', 'ЛМНОПРСТУФХЦ', 'ЧШЩЪЫЬЭЮЯ', '0123456789', '.!?:;-_()"\u2019/+=*%№'],
@@ -180,7 +183,6 @@ const CHALK = {
       cx.translate(x + ww / 2, cv.height / 2 + jy);
       cx.rotate(jr);
       if (opt.glow) {
-        /* ★ пиксельное свечение: 3 прохода shadow разной ширины/альфы ★ */
         cx.shadowColor = opt.glowColor || 'rgba(255,255,255,.5)';
         cx.shadowBlur = opt.glow * 2.2; cx.globalAlpha = 0.45; cx.drawImage(cc, -ww / 2, -hh / 2, ww, hh);
         cx.shadowBlur = opt.glow;       cx.globalAlpha = 0.75; cx.drawImage(cc, -ww / 2, -hh / 2, ww, hh);
@@ -294,7 +296,6 @@ function stopMenuMusic(fade = 1.0) {
   } catch (e) {}
   MM.src = null; MM.gain = null;
 }
-/* sfx с fallback: несуществующих btn_select/transition нет в манифесте */
 function sfx(id) {
   const eng = window.SoundsEngine; if (!eng) return;
   const FB = { btn_select: 'btn_click', transition: 'door_open_1', btn_back: 'btn_click' };
@@ -326,6 +327,25 @@ export const Menu = {
   },
   _vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {} },
 
+  /* ================= ПРЕДЗАГРУЗКА ЭФФЕКТОВ МЕНЮ ================= */
+  _preloadMenuSfx() {
+    const eng = window.SoundsEngine; if (!eng || !eng.ctx) return;
+    [['voland_scream', VOLAND_SCREAM_URL], ['hiss', HISS_URL]].forEach(([id, url]) => {
+      if (eng.loadedBuffers && eng.loadedBuffers[id]) return;
+      fetch(url, { cache: 'default' })
+        .then(r => (r.ok ? r.arrayBuffer() : null))
+        .then(ab => {
+          if (!ab || !eng.ctx) return;
+          return eng.ctx.decodeAudioData(ab).then(b => {
+            eng.loadedBuffers = eng.loadedBuffers || {};
+            eng.loadedBuffers[id] = b;
+            L('menu-sfx-preload', id + ' готов', ['_preloadMenuSfx()'], null, 'debug');
+          });
+        })
+        .catch(e => L('menu-sfx-preload-fail', id, [], e, 'warn'));
+    });
+  },
+
   /* ================= ВОЛАНД ================= */
   _preloadVoland() {
     if (this._volandImg) return;
@@ -337,26 +357,27 @@ export const Menu = {
     img.src = src;
     this._volandImg = img;
   },
+  /* ★ крик: файл Воланд скример.mp3, fallback — scream_1..4 ★ */
   _playScream() {
     const eng = window.SoundsEngine; if (!eng) return;
-    const ids = Object.keys(SCREAM_PATHS);
-    const id = ids[Math.floor(Math.random() * ids.length)];
-    try {
-      if (eng.loadedBuffers && eng.loadedBuffers[id]) { eng.play(id, { type: 'effects', volume: 1 }); L('scream-play', id, ['_playScream()'], null, 'debug'); return; }
-    } catch (e) {}
-    (async () => {
-      try {
-        if (!eng.ctx) return;
-        const r = await fetch(SCREAM_PATHS[id], { cache: 'default' });
-        if (!r.ok) return;
-        const b = await eng.ctx.decodeAudioData(await r.arrayBuffer());
-        eng.loadedBuffers = eng.loadedBuffers || {}; eng.loadedBuffers[id] = b;
-        eng.play(id, { type: 'effects', volume: 1 });
-        L('scream-play', id + ' (fallback decode)', ['_playScream()'], null, 'debug');
-      } catch (e) { L('scream-fail', 'крик не сыгран', [], e, 'warn'); }
-    })();
+    const play = id => { try { eng.play(id, { type: 'effects', volume: 1 }); L('scream-play', id, ['_playScream()'], null, 'debug'); return true; } catch (e) { return false; } };
+    if (eng.loadedBuffers && eng.loadedBuffers['voland_scream']) { play('voland_scream'); return; }
+    fetch(VOLAND_SCREAM_URL, { cache: 'default' })
+      .then(r => (r.ok ? r.arrayBuffer() : null))
+      .then(ab => {
+        if (ab && eng.ctx) return eng.ctx.decodeAudioData(ab).then(b => { eng.loadedBuffers = eng.loadedBuffers || {}; eng.loadedBuffers['voland_scream'] = b; play('voland_scream'); });
+        throw new Error('no scream file');
+      })
+      .catch(() => {
+        const ids = Object.keys(SCREAM_FALLBACK);
+        const id = ids[Math.floor(Math.random() * ids.length)];
+        if (eng.loadedBuffers && eng.loadedBuffers[id]) { play(id); return; }
+        fetch(SCREAM_FALLBACK[id], { cache: 'default' })
+          .then(r => (r.ok ? r.arrayBuffer() : null))
+          .then(ab => { if (ab && eng.ctx) return eng.ctx.decodeAudioData(ab).then(b => { eng.loadedBuffers = eng.loadedBuffers || {}; eng.loadedBuffers[id] = b; play(id); }); })
+          .catch(() => L('scream-fail', 'крик не сыгран', [], null, 'warn'));
+      });
   },
-  /* ★ 3–6 кадров на весь экран, шанс 20%, в момент старта игры ★ */
   _volandFlash() {
     const roll = Math.random();
     L('voland-roll', 'roll=' + roll.toFixed(3) + ' chance=' + VOLAND_FLASH_CHANCE + ' ready=' + this._volandReady, ['_volandFlash()'], null, 'debug');
@@ -377,9 +398,21 @@ export const Menu = {
     requestAnimationFrame(tick);
   },
 
-  /* ================= ??? : циклическое шипение ================= */
-  _startSecretHiss() {
-    this._stopSecretHiss();
+  /* ================= ??? : шипение из файла (loop), fallback — синтез ================= */
+  _hissStartWith(buf) {
+    const eng = window.SoundsEngine; if (!eng || !eng.ctx) return;
+    try {
+      const ctx = eng.ctx;
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      const g = ctx.createGain(); g.gain.value = 0;
+      g.gain.linearRampToValueAtTime(0.55, ctx.currentTime + 0.6);
+      src.connect(g); g.connect(eng.masterEffects || eng.masterOut || ctx.destination);
+      src.start();
+      this._hiss = { src, g };
+      L('hiss-start', 'циклическое шипение (файл Шипение.mp3)', ['_hissStartWith()'], null, 'debug');
+    } catch (e) { this._hissNoise(); }
+  },
+  _hissNoise() {
     const eng = window.SoundsEngine; if (!eng || !eng.ctx) return;
     try {
       const ctx = eng.ctx, dur = 2.0, n = Math.floor(ctx.sampleRate * dur);
@@ -402,8 +435,24 @@ export const Menu = {
       g.connect(eng.masterEffects || eng.masterOut || ctx.destination);
       src.start();
       this._hiss = { src, g };
-      L('hiss-start', 'циклическое шипение запущено', ['_startSecretHiss()'], null, 'debug');
+      L('hiss-start', 'циклическое шипение (синтез-fallback)', ['_hissNoise()'], null, 'debug');
     } catch (e) { L('hiss-fail', 'шипение не запущено', [], e, 'warn'); }
+  },
+  _startSecretHiss() {
+    this._stopSecretHiss();
+    const eng = window.SoundsEngine; if (!eng || !eng.ctx) return;
+    const buf = eng.loadedBuffers && eng.loadedBuffers['hiss'];
+    if (buf) { this._hissStartWith(buf); return; }
+    fetch(HISS_URL, { cache: 'default' })
+      .then(r => (r.ok ? r.arrayBuffer() : null))
+      .then(ab => {
+        if (!ab) { this._hissNoise(); return; }
+        return eng.ctx.decodeAudioData(ab).then(b => {
+          eng.loadedBuffers = eng.loadedBuffers || {}; eng.loadedBuffers['hiss'] = b;
+          if (this.screen === 'play' && this.diffSel === 'secret') this._hissStartWith(b);
+        });
+      })
+      .catch(() => this._hissNoise());
   },
   _stopSecretHiss() {
     if (!this._hiss) return;
@@ -418,7 +467,7 @@ export const Menu = {
     } catch (e) { try { src.stop(); } catch (x) {} }
   },
 
-  /* ================= ПОМЕХИ СЛОЖНОСТИ (canvas-интерференс) ================= */
+  /* ================= ПОМЕХИ СЛОЖНОСТИ ================= */
   _startDiffFx(btn, secret) {
     this._stopDiffFx(btn);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -477,6 +526,7 @@ export const Menu = {
     try { this.diffSel = localStorage.getItem('wm_diff') || 'normal'; } catch (e) {}
     try { await Promise.race([CHALK.init(), sleep(4000)]); } catch (e) {}
     this._preloadVoland();
+    this._preloadMenuSfx();
 
     const host = document.getElementById('game-container') || document.body;
     host.classList.add('active');
@@ -539,7 +589,7 @@ export const Menu = {
       }, 320);
     }, { passive: true });
 
-    L('menu-start', 'меню v29 смонтировано', ['Menu.start()']);
+    L('menu-start', 'меню v30 смонтировано', ['Menu.start()']);
   },
 
   /* ================= ФОН ================= */
@@ -768,7 +818,6 @@ export const Menu = {
     return wrap;
   },
 
-  /* ★ ТОННЕЛЬ: чем глубже строка к краю — тем прозрачнее и размытее (per-row) ★ */
   _tunnel(sc) {
     const rows = [...sc.querySelectorAll('.wm-setrow')];
     const upd = () => {
@@ -947,7 +996,6 @@ const CSS_TEXT = `
 .wm-btn:hover{transform:scale(1.06);filter:brightness(1.6) drop-shadow(0 0 10px rgba(255,255,255,.45));}
 .wm-btn:active{transform:scale(.97);}
 .wm-btn.accent:hover{filter:brightness(1.4) drop-shadow(0 0 12px rgba(255,60,60,.6));}
-/* ★ выбранная сложность: НИКАКИХ рамок/прямоугольников — только пиксельное свечение ★ */
 .wm-btn.diff.sel{background:none!important;box-shadow:none!important;outline:none!important;}
 .wm-btn.diff.sel::before{content:'»';position:absolute;left:-1.1em;top:50%;transform:translateY(-50%);color:#ff5555;font-weight:bold;text-shadow:0 0 8px rgba(255,0,0,.9),0 0 14px rgba(255,20,20,.7);}
 .wm-btn.diff.secret{animation:wm-secret 2.6s ease-in-out infinite;}
@@ -958,7 +1006,6 @@ const CSS_TEXT = `
 .wm-playbar{position:absolute;bottom:calc(8.5vh + env(safe-area-inset-bottom));left:0;width:100%;display:flex;justify-content:center;}
 .wm-corner{position:absolute;bottom:calc(8vh + env(safe-area-inset-bottom));left:2vw;}
 
-/* ★ НАСТРОЙКИ: тоннель через mask + per-row blur/opacity (JS), без тёмных прямоугольников ★ */
 .wm-layout-settings{justify-content:flex-start;gap:clamp(6px,1.4vh,12px);padding-bottom:12vh;}
 .wm-scrollwrap{position:relative;width:100%;flex:1 1 auto;min-height:0;}
 .wm-scroll{position:absolute;top:0;bottom:0;left:0;right:16px;overflow-y:auto;overflow-x:hidden;padding:2px 6px 2px 4px;scrollbar-width:none;-ms-overflow-style:none;

@@ -43,10 +43,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 [data-i18n]{transition:opacity .25s ease;}
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
 .disc-wrap{position:absolute;inset:0;}
-#disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease,transform .3s ease;}
-#disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
-@keyframes disc-in{0%{opacity:0;transform:scale(1.06);filter:blur(14px) brightness(2.0);}10%{opacity:.6;}16%{opacity:1;}60%{transform:scale(1.01);filter:blur(0) brightness(1.05);}100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1);}}
-#disclaimer-screen.glitch-on #disclaimer-img{filter:contrast(1.08) saturate(1.15);}
+#disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;}
 #disclaimer-screen.glitch-on::before{content:'';position:absolute;inset:0;z-index:2;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.09) 0 1px,transparent 1px 3px);opacity:.55;animation:disc-scanlines .18s steps(2) infinite;mix-blend-mode:overlay;}
 @keyframes disc-scanlines{0%{transform:translateY(0);}100%{transform:translateY(3px);}}
 #disclaimer-screen.glitch-on::after{content:'';position:absolute;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at center,transparent 32%,rgba(0,0,0,.55) 100%);animation:disc-vignette 2.4s ease both;}
@@ -54,7 +51,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .disc-scan{position:absolute;inset:0;pointer-events:none;opacity:.16;z-index:3;background:repeating-linear-gradient(0deg,rgba(255,255,255,.14) 0 1px,transparent 1px 3px);}
 #disclaimer-screen.active .disc-scan{animation:disc-scan 2.4s linear both;}
 @keyframes disc-scan{0%{transform:translateY(-3%);opacity:.3;}100%{transform:translateY(3%);opacity:.12;}}
-#disclaimer-screen.out #disclaimer-img{filter:blur(6px) brightness(1.5);transform:scale(1.04);}
 #disclaimer-screen.out .disc-scan{opacity:0!important;transition:opacity .2s ease;}
 .disc-fallback{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;}
 .disc-fallback[hidden]{display:none;}
@@ -129,7 +125,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .log-actions button:disabled{opacity:.5;cursor:wait;}
 #game-container{position:fixed;inset:0;z-index:10;display:none;background:#000;}
 #game-container.active{display:block;}
-@media (prefers-reduced-motion:reduce){#disclaimer-screen.active #disclaimer-img,.disc-scan,.disc-hint{animation:none!important;}#disclaimer-screen.active #disclaimer-img{opacity:1;transform:none;filter:none;}}
+@media (prefers-reduced-motion:reduce){.disc-scan,.disc-hint{animation:none!important;}}
 </style>
 </head>
 <body>
@@ -252,7 +248,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 <script type="module">
 'use strict';
 window.__WM_BOOTED = true;
-const INDEX_VER = '26.12.26-r3';
+const INDEX_VER = '26.12.26-r4';
 const L=(a,m,c,e,lv)=>{try{if(!window.WLogs)return;(lv==='error'?WLogs.error:lv==='warn'?WLogs.warn:lv==='debug'?WLogs.debug:WLogs.info)('index',a,m,c,e);}catch(x){}};
 L('boot','запуск приложения, build '+INDEX_VER,["'use strict'"]);
 const $=id=>document.getElementById(id);
@@ -266,7 +262,7 @@ document.addEventListener('dragstart',e=>e.preventDefault());
 document.addEventListener('selectstart',e=>e.preventDefault());
 if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(e=>L('sw-register','SW не зарегистрирован',["register('./sw.js')"],e,'warn'));}
 
-/* ★ запасные пути для проблемных файлов (регистр/расширение/старые папки) ★ */
+/* запасные пути */
 const ALTS={
  pain:['./Звуки/Игрок/Больно.ogg','./Звуки/Игрок/Больно.OGG','./Звуки/Игрок/Больно.mp3','./Звуки/Игрок/Больно.wav'],
  breath:['./Звуки/Игрок/Дыхание.ogg','./Звуки/Игрок/Дыхание.OGG','./Звуки/Игрок/Дыхание.mp3','./Звуки/Игрок/Дыхание.wav'],
@@ -298,19 +294,30 @@ window.__l1Next=(img)=>{
   else L('l1-missing','L1 не найден ни по одному пути',['__l1Next()'],null,'warn');
 };
 
-/* предзагрузка критичных медиа при входе (с запасными путями) */
+/* IndexedDB v2 + MEM */
+const DB_NAME='woland_assets',DB_VER=2,STORE='files';let db=null;const MEM=new Map();let IDB_OK=true;
+function initDB(){return new Promise((resolve)=>{if(db)return resolve();let rq;try{rq=indexedDB.open(DB_NAME,DB_VER);}catch(e){IDB_OK=false;return resolve();}
+ rq.onupgradeneeded=e=>{const d=e.target.result;if(d.objectStoreNames.contains(STORE))d.deleteObjectStore(STORE);d.createObjectStore(STORE,{keyPath:'id'});};
+ rq.onsuccess=()=>{db=rq.result;db.onversionchange=()=>{try{db.close();}catch(e){}db=null;};resolve();};
+ rq.onerror=()=>{IDB_OK=false;resolve();};rq.onblocked=()=>{IDB_OK=false;resolve();};});}
+function getAsset(id){return new Promise(res=>{if(MEM.has(id))return res(MEM.get(id));if(!db)return res(null);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).get(id);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null);}catch(e){res(null);}});}
+function putAsset(rec){MEM.set(rec.id,rec);return new Promise((res)=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(rec);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);tx.onabort=()=>res(false);}catch(e){res(false);}});}
+function deleteAsset(id){MEM.delete(id);return new Promise(res=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(id);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);}catch(e){res(false);}});}
+function allRecords(){return new Promise(res=>{const mem=[...MEM.values()];if(!db)return res(mem);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).getAll();q.onsuccess=()=>{const rows=q.result||[];const ids=new Set(rows.map(r=>r.id));res(rows.concat(mem.filter(r=>!ids.has(r.id))));};q.onerror=()=>res(mem);}catch(e){res(mem);}});}
+
+/* ★ ПРЕДЗАГРУЗКА = ПРОГРЕВ КЭША: сразу в IDB, музыка сразу в WAV ★ */
 const PRELOAD={blobs:new Map(),urls:new Map(),promise:null};
 const CRITICAL=[
- {id:'menu_l1',paths:ALTS.menu_l1},
- {id:'menu_disclaimer',paths:ALTS.menu_disclaimer},
- {id:'menu_font',paths:ALTS.menu_font},
- {id:'load_theme',paths:ALTS.load_theme},
- {id:'menu_theme',paths:ALTS.menu_theme},
- {id:'menu_logo',paths:['./Текстуры/Меню/Название.png']}
+ {id:'menu_l1',paths:ALTS.menu_l1,kind:'image'},
+ {id:'menu_disclaimer',paths:ALTS.menu_disclaimer,kind:'image'},
+ {id:'menu_font',paths:ALTS.menu_font,kind:'image'},
+ {id:'menu_logo',paths:['./Текстуры/Меню/Название.png'],kind:'image'},
+ {id:'load_theme',paths:ALTS.load_theme,kind:'audio'},
+ {id:'menu_theme',paths:ALTS.menu_theme,kind:'audio'}
 ];
 function preloadCritical(){
-  L('preload-start','предзагрузка критичных медиа при входе: '+CRITICAL.length,['preloadCritical()']);
-  return Promise.all(CRITICAL.map(async(c)=>{
+  L('preload-start','прогрев кэша при входе: '+CRITICAL.length,['preloadCritical()']);
+  return initDB().then(()=>Promise.all(CRITICAL.map(async(c)=>{
     for(const p of c.paths){
       try{
         const r=await fetch(p,{cache:'default'});
@@ -318,22 +325,29 @@ function preloadCritical(){
         const b=await r.blob();
         PRELOAD.blobs.set(c.id,b);
         PRELOAD.urls.set(c.id,URL.createObjectURL(b));
-        L('preload-ok',c.id+' ← '+p+' ('+Math.round(b.size/1024)+' КБ)',['preloadCritical()'],null,'debug');
-        try{
-          const eng=window.SoundsEngine;
-          if(eng&&eng.ctx&&(c.id==='load_theme'||c.id==='menu_theme')){
-            eng.loadedBuffers=eng.loadedBuffers||{};
-            if(!eng.loadedBuffers[c.id])eng.loadedBuffers[c.id]=await eng.ctx.decodeAudioData(await b.arrayBuffer());
-          }
-        }catch(e){}
+        let blob=b,isWav=c.kind==='image';
+        if(c.kind==='audio'){
+          try{
+            await safeInitAudio();
+            const eng=window.SoundsEngine;
+            if(eng&&eng.ctx){
+              const buf=await eng.ctx.decodeAudioData(await b.arrayBuffer());
+              blob=encodeWAV(buf);isWav=true;
+              eng.loadedBuffers=eng.loadedBuffers||{};
+              eng.loadedBuffers[c.id]=buf;
+            }
+          }catch(e){L('preload-decode-fail',c.id+' не декодирован в WAV при прогреве',[],e,'warn');}
+        }
+        await putAsset({id:c.id,url:p,kind:c.kind,srcSize:b.size,blob,blobIsWav:isWav,t:Date.now()});
+        L('preload-ok',c.id+' ← '+p+' ('+Math.round(b.size/1024)+' КБ)'+(c.kind==='audio'?(isWav?' → WAV сразу':' → исходник'):''),'',['preloadCritical()'],null,'debug');
         return;
       }catch(e){}
     }
     L('preload-fail',c.id+' не предзагружен ни по одному пути: '+c.paths.join(', '),['preloadCritical()'],null,'warn');
-  }));
+  })));
 }
 
-/* «чёрная точка» через canvas */
+/* «чёрная точка» — ТОЛЬКО для L1 */
 const BP_LEVEL=0.14;
 function blackPointSrc(img){
   const w=img.naturalWidth,h=img.naturalHeight;
@@ -351,16 +365,19 @@ function blackPointSrc(img){
   cx.putImageData(id,0,0);
   return cv.toDataURL('image/jpeg',0.88);
 }
-function imgFromURL(url){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url;});}
-async function bpSwap(imgEl,url){
-  try{
-    const im=await imgFromURL(url);
-    const data=blackPointSrc(im);
-    imgEl.dataset.bp='1';
-    imgEl.src=data||url;
-    L('bp-ok','чёрная точка применена: '+imgEl.id,['bpSwap()']);
-  }catch(e){imgEl.src=url;L('bp-fail','чёрная точка не применена: '+imgEl.id,[],e,'warn');}
+function bpOnLoad(imgId){
+  const img=$(imgId);if(!img)return;
+  const run=()=>{
+    if(img.dataset.bp||String(img.src).startsWith('data:'))return;
+    try{
+      const url=blackPointSrc(img);
+      if(url){img.dataset.bp='1';img.src=url;L('bp-ok','чёрная точка применена: '+imgId,['bpOnLoad()']);}
+    }catch(e){L('bp-fail','чёрная точка не применена: '+imgId,[],e,'warn');}
+  };
+  if(img.complete&&img.naturalWidth)run();
+  else img.addEventListener('load',run,{once:true});
 }
+bpOnLoad('img-l1');
 
 /* i18n / установка */
 const translations={
@@ -403,17 +420,6 @@ async function safeInitAudio(){
   catch(e2){return false;}}
 }
 
-/* IndexedDB v2 + MEM */
-const DB_NAME='woland_assets',DB_VER=2,STORE='files';let db=null;const MEM=new Map();let IDB_OK=true;
-function initDB(){return new Promise((resolve)=>{if(db)return resolve();let rq;try{rq=indexedDB.open(DB_NAME,DB_VER);}catch(e){IDB_OK=false;return resolve();}
- rq.onupgradeneeded=e=>{const d=e.target.result;if(d.objectStoreNames.contains(STORE))d.deleteObjectStore(STORE);d.createObjectStore(STORE,{keyPath:'id'});};
- rq.onsuccess=()=>{db=rq.result;db.onversionchange=()=>{try{db.close();}catch(e){}db=null;};resolve();};
- rq.onerror=()=>{IDB_OK=false;resolve();};rq.onblocked=()=>{IDB_OK=false;resolve();};});}
-function getAsset(id){return new Promise(res=>{if(MEM.has(id))return res(MEM.get(id));if(!db)return res(null);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).get(id);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null);}catch(e){res(null);}});}
-function putAsset(rec){MEM.set(rec.id,rec);return new Promise((res)=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(rec);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);tx.onabort=()=>res(false);}catch(e){res(false);}});}
-function deleteAsset(id){MEM.delete(id);return new Promise(res=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(id);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);}catch(e){res(false);}});}
-function allRecords(){return new Promise(res=>{const mem=[...MEM.values()];if(!db)return res(mem);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).getAll();q.onsuccess=()=>{const rows=q.result||[];const ids=new Set(rows.map(r=>r.id));res(rows.concat(mem.filter(r=>!ids.has(r.id))));};q.onerror=()=>res(mem);}catch(e){res(mem);}});}
-
 /* манифест */
 let MANIFEST=null;
 async function fetchManifest(){if(MANIFEST)return MANIFEST;const r=await fetch('./load.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);MANIFEST=await r.json();return MANIFEST;}
@@ -443,7 +449,7 @@ function encodeWAV(buf){
  for(let i=0;i<len;i++)for(let c=0;c<nCh;c++){const s=clamp(chans[c][i],-1,1);v.setInt16(off,s<0?s*0x8000:s*0x7FFF,true);off+=2;}
  return new Blob([ab],{type:'audio/wav'});}
 
-/* fetch с повторами + запасные пути */
+/* fetch с повторами + alts */
 const MAX_RETRY=3;
 async function fetchWithRetry(url,onBytes,alts){
  const list=[url,...(alts||[])];
@@ -684,7 +690,7 @@ async function runLoader(){
    await deleteAsset(it.id);needDownload.push(it);
   }
  }
- L('phase-check','из кэша: '+(sndDone+texDone)+', докачать: '+needDownload.length,['runLoader']);
+ L('phase-check','из кэша (с учётом прогрева): '+(sndDone+texDone)+', докачать: '+needDownload.length,['runLoader']);
  if(needDownload.length){
   const sessionTotal=needDownload.reduce((s,i)=>s+(i.size||0),0);
   let sessionBytes=0;
@@ -772,21 +778,28 @@ document.querySelectorAll('.rec-back').forEach(b=>b.addEventListener('click',()=
 async function clearCaches(){try{if(window.caches){const k=await caches.keys();await Promise.all(k.map(x=>caches.delete(x)));}}catch(e){}}
 async function clearTempData(){await clearCaches();try{if('serviceWorker'in navigator){const regs=await navigator.serviceWorker.getRegistrations();await Promise.all(regs.map(r=>r.unregister().catch(()=>false)));}}catch(e){}try{localStorage.removeItem('woland_version');Object.keys(localStorage).forEach(k=>{if(/temp|cache|block|ver|etag|route/i.test(k))localStorage.removeItem(k);});}catch(e){}try{sessionStorage.clear();}catch(e){}}
 function deleteDB(name){return new Promise(res=>{try{const rq=indexedDB.deleteDatabase(name);rq.onsuccess=()=>res(true);rq.onerror=()=>res(false);rq.onblocked=()=>res(false);setTimeout(()=>res(false),2500);}catch(e){res(false);}});}
+/* ★ перезагрузки: жёсткая навигация location.replace — reload() на этом Chrome мог молча не срабатывать ★ */
+function hardRestart(rec){
+ const url='./?r='+Date.now()+(rec?'&rec=1':'');
+ showToast(rec?'Переход в восстановление...':'Перезагрузка...');
+ L('hard-restart','навигация: '+url,['hardRestart()']);
+ setTimeout(()=>{try{location.replace(url);}catch(e){location.href=url;}},120);
+ setTimeout(()=>{try{location.href=url;}catch(e){}},1500);
+}
 async function recAction(act){
  L('rec-action','действие: '+act,['recAction(act)']);
- if(act==='restart-boot'){sessionStorage.removeItem('wm_boot_recovery');location.reload();}
- else if(act==='restart-recovery'){sessionStorage.setItem('wm_boot_recovery','1');location.reload();}
- else if(act==='check-media'){$('panel-media').classList.add('show');await renderMediaList();}
- else if(act==='wipe-all'){if(!confirm('Очистить ВСЕ данные?'))return;await clearTempData();await deleteDB('woland_db');await deleteDB('woland_logs');await deleteDB('woland_assets');MEM.clear();try{localStorage.clear();sessionStorage.clear();}catch(e){}location.reload();}
- else if(act==='wipe-temp'){if(!confirm('Очистить временные данные?'))return;await clearTempData();location.reload();}
- else if(act==='wipe-media'){if(!confirm('Очистить кэш медиа?'))return;await clearCaches();await deleteDB('woland_assets');MEM.clear();location.reload();}
- else if(act==='wipe-saves'){if(!confirm('Очистить настройки и прогресс?'))return;try{Object.keys(localStorage).forEach(k=>{if(k!=='woland_version')localStorage.removeItem(k);});sessionStorage.clear();}catch(e){}location.reload();}
- else if(act==='save-logs-all')openLogsPanelAll();
+ if(act==='restart-boot'){sessionStorage.removeItem('wm_boot_recovery');hardRestart(false);return;}
+ if(act==='restart-recovery'){sessionStorage.setItem('wm_boot_recovery','1');hardRestart(true);return;}
+ if(act==='check-media'){$('panel-media').classList.add('show');await renderMediaList();return;}
+ if(act==='wipe-all'){if(!confirm('Очистить ВСЕ данные?'))return;await clearTempData();await deleteDB('woland_db');await deleteDB('woland_logs');await deleteDB('woland_assets');MEM.clear();try{localStorage.clear();sessionStorage.clear();}catch(e){}hardRestart(false);return;}
+ if(act==='wipe-temp'){if(!confirm('Очистить временные данные?'))return;await clearTempData();hardRestart(false);return;}
+ if(act==='wipe-media'){if(!confirm('Очистить кэш медиа?'))return;await clearCaches();await deleteDB('woland_assets');MEM.clear();hardRestart(false);return;}
+ if(act==='wipe-saves'){if(!confirm('Очистить настройки и прогресс?'))return;try{Object.keys(localStorage).forEach(k=>{if(k!=='woland_version')localStorage.removeItem(k);});sessionStorage.clear();}catch(e){}showToast('Сохранения очищены');return;}
+ if(act==='save-logs-all')openLogsPanelAll();
  else if(act==='save-logs-session')openLogsPanelSession();
  else if(act==='save-logs-range')openLogsPanelRange();
 }
 document.querySelectorAll('.rec-btn').forEach(b=>{if(b.dataset.rec)b.addEventListener('click',()=>recAction(b.dataset.rec));});
-/* ★ медиа-панель: сначала открываем IDB, показываем формат + вес из манифеста + вес в кэше ★ */
 async function renderMediaList(){
  const host=$('media-list');host.innerHTML='<div class="media-summary">Чтение load.json и кэша...</div>';
  try{
@@ -844,23 +857,34 @@ $('lg-range-errors-download-json').addEventListener('click',withBusy($('lg-range
 let afterInstallPending=false;
 function runAfterInstall(){if(afterInstallPending)return;afterInstallPending=true;bootSequence();}
 function enterImmersive(){try{if(isMobile()&&isPWA()&&document.documentElement.requestFullscreen&&!document.fullscreenElement){document.documentElement.requestFullscreen().catch(()=>{});}}catch(e){}}
+
 async function bootSequence(){
  const fade=$('fade-overlay');
  enterImmersive();safeInitAudio().catch(()=>{});
  if(fade){fade.style.transition='opacity 1.5s ease-in-out';fade.style.opacity='1';}
  await sleep(1500);if(FROZEN)return;
- try{await Promise.race([PRELOAD.promise,sleep(3500)]);}catch(e){}
- const dImg=$('disclaimer-img');
- const dUrl=PRELOAD.urls.get('menu_disclaimer');
- if(dImg&&dUrl&&!dImg.dataset.bp){
-  try{await Promise.race([bpSwap(dImg,dUrl),sleep(1200)]);}catch(e){}
- }
+
+ /* ★ дисклеймер: картинка НЕ обрабатывается; вход инлайн-транзишеном ★ */
  activateScreen('disclaimer-screen');
- L('disc-shown','дисклеймер показан: src='+(dImg?String(dImg.src).slice(0,26):'?')+' complete='+(dImg?dImg.complete:'?')+' nw='+(dImg?dImg.naturalWidth:'?')+' preload='+(dUrl?'да':'нет')+' build='+INDEX_VER,['bootSequence()']);
+ const dImg=$('disclaimer-img');
+ if(dImg){
+  dImg.style.opacity='0';dImg.style.transform='scale(1.06)';dImg.style.filter='blur(14px) brightness(2)';
+  requestAnimationFrame(()=>{requestAnimationFrame(()=>{
+   dImg.style.transition='opacity 1.2s ease, transform 2.4s cubic-bezier(.2,.7,.2,1), filter 2.4s ease';
+   dImg.style.opacity='1';dImg.style.transform='scale(1)';dImg.style.filter='blur(0px) brightness(1)';
+  });});
+ }
+ L('disc-shown','дисклеймер показан (ждёт нажатие), build '+INDEX_VER,['bootSequence()']);
+ /* watchdog видимости: точная диагностика, если опять чёрный */
  setTimeout(()=>{
-  const img=$('disclaimer-img');
-  if(img&&(!img.complete||!img.naturalWidth||img.style.display==='none'))discShowFallback('таймаут 2.5 c / невидим');
- },2500);
+  const img=$('disclaimer-img');if(!img)return;
+  let cs=null,rct=null;
+  try{cs=getComputedStyle(img);rct=img.getBoundingClientRect();}catch(e){}
+  const vis=!!cs&&cs.display!=='none'&&cs.visibility!=='hidden'&&parseFloat(cs.opacity)>0.05&&!!rct&&rct.width>4&&rct.height>4&&img.naturalWidth>0;
+  L('disc-check','видимость='+vis+' opacity='+(cs?cs.opacity:'?')+' display='+(cs?cs.display:'?')+' rect='+(rct?Math.round(rct.width)+'x'+Math.round(rct.height):'?')+' nw='+img.naturalWidth+' src='+String(img.src).slice(0,26),['watchdog']);
+  if(!vis)discShowFallback('невидим: '+(cs?cs.display+'/'+cs.opacity:'?'));
+ },1200);
+ setTimeout(()=>{const img=$('disclaimer-img');if(img&&(!img.complete||!img.naturalWidth))discShowFallback('таймаут 2.5 c');},2500);
  if(fade){fade.style.transition='opacity .6s ease';fade.style.opacity='0';}
  await sleep(300);await sleep(2400);if(FROZEN)return;
  const dEl=$('disclaimer-screen');if(dEl)dEl.classList.add('glitch-on');
@@ -870,6 +894,7 @@ async function bootSequence(){
  if(dEl)dEl.classList.remove('glitch-on');
  if(dEl)dEl.classList.add('out');
  await sleep(350);
+
  activateScreen('loading-screen');
  try{await Promise.race([CHALK.init(),sleep(3000)]);}catch(e){}
  setStatus('Проверка...');
@@ -901,14 +926,17 @@ async function bootSequence(){
   if(window.WError&&window.WError.blockLoad)WError.blockLoad('menu.js',e);
  }
 }
+
 async function startApp(){
  L('start-app','старт последовательности, build '+INDEX_VER,['startApp()']);
  PRELOAD.promise=preloadCritical();
  PRELOAD.promise.then(()=>{
   const il=$('img-l1');
   const u=PRELOAD.urls.get('menu_l1');
-  if(il&&u&&!il.complete&&!il.dataset.bp)bpSwap(il,u);
+  if(il&&u&&!il.complete&&!il.dataset.bp){il.src=u;}
  });
+ const qs=new URLSearchParams(location.search);
+ if(qs.get('rec')==='1'){sessionStorage.setItem('wm_boot_recovery','1');}
  if(sessionStorage.getItem('wm_boot_recovery')==='1'){
   sessionStorage.removeItem('wm_boot_recovery');
   activateScreen('screen-l1');

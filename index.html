@@ -32,7 +32,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .screen.active{opacity:1;visibility:visible;pointer-events:auto;}
 #screen-l1{background:#000;padding:0;z-index:200;transition:none;}
 .l-wrap{width:100%;height:100%;display:flex;align-items:center;justify-content:center;}
-.l-wrap.bp{filter:url(#wm-bp);}
 .l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:1;transition:none;}
 .l-image.visible{opacity:1;}
 
@@ -51,10 +50,9 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #install-btn,#install-skip{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
 
-/* ДИСКЛЕЙМЕР: картинка ИЛИ текстовый фолбэк + подсказка */
+/* ДИСКЛЕЙМЕР */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
 .disc-wrap{position:absolute;inset:0;}
-.disc-wrap.bp{filter:url(#wm-bp);}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease,transform .3s ease;}
 #disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
 @keyframes disc-in{0%{opacity:0;transform:scale(1.06);filter:blur(14px) brightness(2.0);}10%{opacity:.6;}16%{opacity:1;}60%{transform:scale(1.01);filter:blur(0) brightness(1.05);}100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1);}}
@@ -72,13 +70,13 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .disc-fallback[hidden]{display:none;}
 .df-title{font-size:clamp(20px,4vh,34px);letter-spacing:.3em;color:#ff6b6b;text-shadow:0 0 14px rgba(255,0,0,.6);}
 .df-text{font-size:clamp(12px,1.9vh,16px);line-height:1.6;color:#cfcfcf;max-width:560px;}
-.disc-hint{position:absolute;bottom:calc(10px + env(safe-area-inset-bottom));left:0;width:100%;text-align:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:11px;letter-spacing:.25em;color:#8a8a8a;animation:hint-pulse 2.2s ease-in-out infinite;z-index:4;}
-@keyframes hint-pulse{0%,100%{opacity:.25;}50%{opacity:.9;}}
+.disc-hint{position:absolute;bottom:calc(12px + env(safe-area-inset-bottom));left:0;width:100%;text-align:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:12px;font-weight:600;letter-spacing:.22em;color:#d6d6d6;text-shadow:0 1px 4px rgba(0,0,0,.9);animation:hint-pulse 1.8s ease-in-out infinite;z-index:4;}
+@keyframes hint-pulse{0%,100%{opacity:.45;}50%{opacity:1;}}
 
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;}
 
-/* ЗАГРУЗКА: низ справа, значок 38px, текст мелом из атласа */
+/* ЗАГРУЗКА */
 #loading-screen{background:#000;z-index:90;padding:0;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
 #loading-screen.active{opacity:1;}
 #load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,.45) 0%,rgba(28,0,0,.9) 100%);transition:opacity 1.2s ease;}
@@ -149,25 +147,40 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
 @media (prefers-reduced-motion:reduce){
   #disclaimer-screen.active #disclaimer-img,.disc-scan,.disc-hint{animation:none!important;}
+  #disclaimer-screen.active #disclaimer-img{opacity:1;transform:none;filter:none;}
 }
 </style>
 </head>
 <body>
 
-<!-- фильтр «чёрная точка»: всё темнее ~16% → строго #000 -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <filter id="wm-bp" color-interpolation-filters="sRGB">
-    <feComponentTransfer>
-      <feFuncR type="linear" slope="1.35" intercept="-0.22"/>
-      <feFuncG type="linear" slope="1.35" intercept="-0.22"/>
-      <feFuncB type="linear" slope="1.35" intercept="-0.22"/>
-    </feComponentTransfer>
-  </filter>
-</svg>
+<script>
+/* watchdog: если модуль index не поднялся — красный баннер с причиной вместо чёрной тишины */
+(function(){
+  var shown=false;
+  function banner(txt){
+    if(shown)return;shown=true;
+    var d=document.createElement('div');
+    d.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#200000;border-top:2px solid #f00;color:#ffb0b0;font:12px/1.4 system-ui,sans-serif;padding:10px 12px;white-space:pre-wrap;max-height:40vh;overflow:auto;';
+    d.textContent=txt;
+    document.body.appendChild(d);
+  }
+  window.addEventListener('error',function(e){
+    banner('ОШИБКА index: '+(e.message||'?')+'\nстрока '+(e.lineno||'?')+':'+(e.colno||'?'));
+  },true);
+  window.addEventListener('unhandledrejection',function(e){
+    banner('ОТКАЗ index: '+((e.reason&&e.reason.message)||e.reason||'?'));
+  });
+  setTimeout(function(){
+    if(!window.__WM_BOOTED){
+      banner('index.html НЕ ЗАПУСТИЛСЯ (модуль мёртв).\nФайл повреждён при загрузке: перезалей index.html целиком и обнови без кэша.');
+    }
+  },8000);
+})();
+</script>
 
 <div id="toast" role="status"></div>
 
-<section id="screen-l1" class="screen"><div class="l-wrap" id="l1-wrap"><img id="img-l1" class="l-image" src="./Текстуры/Логотип/L1-1.jpg" alt="L1" onerror="this.style.display='none';"></div></section>
+<section id="screen-l1" class="screen"><div class="l-wrap"><img id="img-l1" class="l-image" src="./Текстуры/Логотип/L1-1.jpg" alt="L1" onerror="this.style.display='none';"></div></section>
 
 <section id="install-screen" class="screen">
   <div class="install-content">
@@ -309,6 +322,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
 <script type="module">
 'use strict';
+window.__WM_BOOTED = true;
 const L=(a,m,c,e,lv)=>{try{if(!window.WLogs)return;(lv==='error'?WLogs.error:lv==='warn'?WLogs.warn:lv==='debug'?WLogs.debug:WLogs.info)('index',a,m,c,e);}catch(x){}};
 L('boot','запуск приложения',["'use strict'"]);
 const $=id=>document.getElementById(id);
@@ -336,15 +350,39 @@ function discShowFallback(why){
   if(f)f.hidden=false;
   L('disc-fallback','дисклеймер текстом: '+why,['discShowFallback()'],null,'warn');
 }
-/* фильтр «чёрная точка» вешаем ТОЛЬКО после успешной загрузки картинок */
-function bpOnLoad(imgId,wrapId){
-  const img=$(imgId),w=$(wrapId);if(!img||!w)return;
-  const apply=()=>w.classList.add('bp');
-  if(img.complete&&img.naturalWidth)apply();
-  else img.addEventListener('load',apply,{once:true});
+
+/* ★ «чёрная точка» через canvas (без CSS/SVG-фильтров): серый фон текстур → строго #000 ★ */
+const BP_LEVEL=0.14;
+function blackPointSrc(img){
+  const w=img.naturalWidth,h=img.naturalHeight;
+  if(!w||!h)return null;
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+  const cx=cv.getContext('2d',{willReadFrequently:true});
+  cx.drawImage(img,0,0);
+  const id=cx.getImageData(0,0,w,h);const p=id.data;
+  const lo=BP_LEVEL*255,range=255-lo;
+  for(let i=0;i<p.length;i+=4){
+    p[i]  =p[i]  <=lo?0:(p[i]  -lo)*255/range;
+    p[i+1]=p[i+1]<=lo?0:(p[i+1]-lo)*255/range;
+    p[i+2]=p[i+2]<=lo?0:(p[i+2]-lo)*255/range;
+  }
+  cx.putImageData(id,0,0);
+  return cv.toDataURL('image/jpeg',0.88);
 }
-bpOnLoad('img-l1','l1-wrap');
-bpOnLoad('disclaimer-img','disc-wrap');
+function bpOnLoad(imgId){
+  const img=$(imgId);if(!img)return;
+  const run=()=>{
+    if(img.dataset.bp)return;
+    try{
+      const url=blackPointSrc(img);
+      if(url){img.dataset.bp='1';img.src=url;L('bp-ok','чёрная точка применена: '+imgId,['bpOnLoad()']);}
+    }catch(e){L('bp-fail','чёрная точка не применена: '+imgId,[],e,'warn');}
+  };
+  if(img.complete&&img.naturalWidth)run();
+  else img.addEventListener('load',run,{once:true});
+}
+bpOnLoad('img-l1');
+bpOnLoad('disclaimer-img');
 
 /* i18n / установка */
 const translations={
@@ -824,14 +862,13 @@ async function bootSequence(){
  await sleep(1500);if(FROZEN)return;
 
  activateScreen('disclaimer-screen');
- /* watchdog: если картинка дисклеймера не загрузилась за 2.5 c — текстовый фолбэк */
+ L('disc-shown','дисклеймер показан (ждёт нажатие)',['bootSequence()']);
  setTimeout(()=>{const img=$('disclaimer-img');if(img&&(!img.complete||!img.naturalWidth))discShowFallback('таймаут 2.5 c');},2500);
  if(fade){fade.style.transition='opacity .6s ease';fade.style.opacity='0';}
  await sleep(300);await sleep(2400);if(FROZEN)return;
  const dEl=$('disclaimer-screen');if(dEl)dEl.classList.add('glitch-on');
  await sleep(400);
 
- /* закрытие только по нажатию */
  await new Promise(res=>{let done=false;const f=()=>{if(done)return;done=true;document.removeEventListener('pointerdown',f);document.removeEventListener('keydown',f);res();};document.addEventListener('pointerdown',f);document.addEventListener('keydown',f);});
  if(FROZEN)return;
  if(dEl)dEl.classList.remove('glitch-on');

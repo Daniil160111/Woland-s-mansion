@@ -21,7 +21,7 @@
 html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;touch-action:none;}
 img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
-/* ★ восстановительное меню и тосты — системным шрифтом телефона ★ */
+/* восстановительное меню и тосты — системным шрифтом телефона */
 #recovery-screen,#recovery-screen *{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;}
 #toast{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;}
 
@@ -31,14 +31,14 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .3s ease,visibility .3s ease;padding:20px;text-align:center;}
 .screen.active{opacity:1;visibility:visible;pointer-events:auto;}
 #screen-l1{background:#000;padding:0;z-index:200;transition:none;}
-.bp{filter:url(#wm-bp);}
 .l-wrap{width:100%;height:100%;display:flex;align-items:center;justify-content:center;}
+.l-wrap.bp{filter:url(#wm-bp);}
 .l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:1;transition:none;}
 .l-image.visible{opacity:1;}
 
 #install-screen{background:#000;overflow-y:auto;justify-content:flex-start;padding-top:5vh;z-index:110;}
 .install-content{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;max-width:600px;margin:auto 0;gap:15px;}
-#install-screen>.install-content>img{width:min(80vw,400px);max-height:20vh;object-fit:contain;filter:url(#wm-bp) drop-shadow(0 0 15px rgba(255,0,0,.5));}
+#install-screen>.install-content>img{width:min(80vw,400px);max-height:20vh;object-fit:contain;filter:drop-shadow(0 0 15px rgba(255,0,0,.5));}
 #install-screen p{color:#aaa;font-size:clamp(12px,1.8vh,16px);line-height:1.5;}
 .install-card{width:100%;padding:15px;border:1px solid #562323;border-radius:8px;background:rgba(255,255,255,.05);font-size:clamp(11px,1.6vh,14px);text-align:left;}
 .install-card strong{color:#ff7777;display:block;margin-bottom:4px;}
@@ -51,9 +51,10 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #install-btn,#install-skip{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
 
-/* ДИСКЛЕЙМЕР */
+/* ДИСКЛЕЙМЕР: картинка ИЛИ текстовый фолбэк + подсказка */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
 .disc-wrap{position:absolute;inset:0;}
+.disc-wrap.bp{filter:url(#wm-bp);}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease,transform .3s ease;}
 #disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
 @keyframes disc-in{0%{opacity:0;transform:scale(1.06);filter:blur(14px) brightness(2.0);}10%{opacity:.6;}16%{opacity:1;}60%{transform:scale(1.01);filter:blur(0) brightness(1.05);}100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1);}}
@@ -67,11 +68,17 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 @keyframes disc-scan{0%{transform:translateY(-3%);opacity:.3;}100%{transform:translateY(3%);opacity:.12;}}
 #disclaimer-screen.out #disclaimer-img{filter:blur(6px) brightness(1.5);transform:scale(1.04);}
 #disclaimer-screen.out .disc-scan{opacity:0!important;transition:opacity .2s ease;}
+.disc-fallback{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;}
+.disc-fallback[hidden]{display:none;}
+.df-title{font-size:clamp(20px,4vh,34px);letter-spacing:.3em;color:#ff6b6b;text-shadow:0 0 14px rgba(255,0,0,.6);}
+.df-text{font-size:clamp(12px,1.9vh,16px);line-height:1.6;color:#cfcfcf;max-width:560px;}
+.disc-hint{position:absolute;bottom:calc(10px + env(safe-area-inset-bottom));left:0;width:100%;text-align:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:11px;letter-spacing:.25em;color:#8a8a8a;animation:hint-pulse 2.2s ease-in-out infinite;z-index:4;}
+@keyframes hint-pulse{0%,100%{opacity:.25;}50%{opacity:.9;}}
 
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;}
 
-/* ЗАГРУЗКА: низ справа, значок 38px; текст — мелом из атласа */
+/* ЗАГРУЗКА: низ справа, значок 38px, текст мелом из атласа */
 #loading-screen{background:#000;z-index:90;padding:0;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
 #loading-screen.active{opacity:1;}
 #load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,.45) 0%,rgba(28,0,0,.9) 100%);transition:opacity 1.2s ease;}
@@ -141,13 +148,13 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #game-container.active{display:block;}
 
 @media (prefers-reduced-motion:reduce){
-  #disclaimer-screen.active #disclaimer-img,.disc-scan{animation:none!important;}
+  #disclaimer-screen.active #disclaimer-img,.disc-scan,.disc-hint{animation:none!important;}
 }
 </style>
 </head>
 <body>
 
-<!-- ★ фильтр «чёрная точка»: всё темнее ~16% становится строго #000 ★ -->
+<!-- фильтр «чёрная точка»: всё темнее ~16% → строго #000 -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <filter id="wm-bp" color-interpolation-filters="sRGB">
     <feComponentTransfer>
@@ -160,7 +167,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
 <div id="toast" role="status"></div>
 
-<section id="screen-l1" class="screen"><div class="bp l-wrap"><img id="img-l1" class="l-image" src="./Текстуры/Логотип/L1-1.jpg" alt="L1" onerror="this.style.display='none';"></div></section>
+<section id="screen-l1" class="screen"><div class="l-wrap" id="l1-wrap"><img id="img-l1" class="l-image" src="./Текстуры/Логотип/L1-1.jpg" alt="L1" onerror="this.style.display='none';"></div></section>
 
 <section id="install-screen" class="screen">
   <div class="install-content">
@@ -178,7 +185,15 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 </section>
 
 <section id="disclaimer-screen" class="screen">
-  <div class="bp disc-wrap"><img id="disclaimer-img" src="./Текстуры/Логотип/Дисклеймер.jpg" alt="Disclaimer" onerror="this.style.display='none';"></div>
+  <div class="disc-wrap" id="disc-wrap">
+    <img id="disclaimer-img" src="./Текстуры/Логотип/Дисклеймер.jpg" alt="Disclaimer"
+         onerror="window.__discNext && window.__discNext(this);">
+  </div>
+  <div class="disc-fallback" id="disc-fallback" hidden>
+    <div class="df-title">WOLAND'S MANSION</div>
+    <div class="df-text">Игра содержит хоррор-сцены, резкие звуки и вспышки света.<br>Не рекомендуется людям с эпилепсией и впечатлительным игрокам.<br>Всё происходящее — вымысел.</div>
+  </div>
+  <div class="disc-hint" id="disc-hint">НАЖМИТЕ, ЧТОБЫ ПРОДОЛЖИТЬ</div>
   <div class="disc-scan"></div>
 </section>
 
@@ -306,6 +321,31 @@ document.addEventListener('dragstart',e=>e.preventDefault());
 document.addEventListener('selectstart',e=>e.preventDefault());
 if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(e=>L('sw-register','SW не зарегистрирован',["register('./sw.js')"],e,'warn'));}
 
+/* ================= ДИСКЛЕЙМЕР: цепочка путей + фолбэк + watchdog ================= */
+const DISC_PATHS=['./Текстуры/Логотип/Дисклеймер.jpg','./Текстуры/Меню/Дисклеймер.jpg','./Текстуры/Дисклеймер.jpg'];
+let discI=0,discFailed=false;
+window.__discNext=(img)=>{
+  discI++;
+  if(discI<DISC_PATHS.length){img.src=DISC_PATHS[discI];L('disc-retry','пробую путь: '+DISC_PATHS[discI],['__discNext()'],null,'warn');}
+  else discShowFallback('404 по всем путям');
+};
+function discShowFallback(why){
+  if(discFailed)return;discFailed=true;
+  const w=$('disc-wrap'),f=$('disc-fallback');
+  if(w)w.style.display='none';
+  if(f)f.hidden=false;
+  L('disc-fallback','дисклеймер текстом: '+why,['discShowFallback()'],null,'warn');
+}
+/* фильтр «чёрная точка» вешаем ТОЛЬКО после успешной загрузки картинок */
+function bpOnLoad(imgId,wrapId){
+  const img=$(imgId),w=$(wrapId);if(!img||!w)return;
+  const apply=()=>w.classList.add('bp');
+  if(img.complete&&img.naturalWidth)apply();
+  else img.addEventListener('load',apply,{once:true});
+}
+bpOnLoad('img-l1','l1-wrap');
+bpOnLoad('disclaimer-img','disc-wrap');
+
 /* i18n / установка */
 const translations={
  ru:{install_hint:"Для комфортной игры на телефоне установите приложение.",ios_text:"Поделиться → На экран 'Домой'",android_text:"Меню (⋮) → Установить приложение",install_btn:"Установить приложение"},
@@ -347,7 +387,7 @@ async function safeInitAudio(){
   catch(e2){return false;}}
 }
 
-/* ================= IndexedDB v2 + зеркало MEM ================= */
+/* IndexedDB v2 + зеркало MEM */
 const DB_NAME='woland_assets',DB_VER=2,STORE='files';let db=null;const MEM=new Map();let IDB_OK=true;
 function initDB(){return new Promise((resolve)=>{if(db)return resolve();let rq;try{rq=indexedDB.open(DB_NAME,DB_VER);}catch(e){IDB_OK=false;return resolve();}
  rq.onupgradeneeded=e=>{const d=e.target.result;if(d.objectStoreNames.contains(STORE))d.deleteObjectStore(STORE);d.createObjectStore(STORE,{keyPath:'id'});};
@@ -405,7 +445,7 @@ async function fetchWithRetry(url,onBytes){
 }
 function classifyError(e){if(!e)return 'unknown';if(e.missing||/404/.test(e.message||''))return 'missing';if(!navigator.onLine||/network|Failed to fetch|Load failed/i.test(e.message||''))return 'offline';return 'storage';}
 
-/* ================= ★ МЕЛОВОЙ ШРИФТ для экрана загрузки ★ ================= */
+/* меловой шрифт для экрана загрузки */
 const CHALK={
  ready:false,img:null,map:new Map(),cache:new Map(),medH:40,brightBg:false,
  ROWS:['АБВГДЕЁЖЗИЙК','ЛМНОПРСТУФХЦ','ЧШЩЪЫЬЭЮЯ','0123456789','.!?:;-_()"\u2019/+=*%№'],
@@ -501,7 +541,7 @@ function setChalkLoad(el,str,opt){
  else{const s=document.createElement('span');s.className='load-fb';s.style.color=(opt&&opt.color)||'#fff';s.textContent=str;el.appendChild(s);}
 }
 
-/* пентаграмма: плавное вращение с инерцией */
+/* пентаграмма */
 const PENT={angle:0,v:0,target:95,raf:0,last:0,mode:'idle'};
 function pentLoop(now){
  const el=$('pent-svg');if(!el){PENT.raf=0;return;}
@@ -592,7 +632,7 @@ function stopLoadMusic(){
  LOAD_MUSIC.src=null;LOAD_MUSIC.gain=null;
 }
 
-/* ================= 5 ФАЗ ================= */
+/* 5 ФАЗ */
 async function runLoader(){
  await initDB();
  const queue=await buildQueue();
@@ -704,7 +744,7 @@ async function runLoader(){
  L('load-done','кэш готов: '+sndOk+'/'+sndTot+' звук, '+texOk+'/'+texTot+' текстур',['runLoader']);
 }
 
-/* ================= ВОССТАНОВЛЕНИЕ ================= */
+/* ВОССТАНОВЛЕНИЕ */
 function closeAllPanels(){document.querySelectorAll('.rec-panel').forEach(p=>p.classList.remove('show'));}
 document.querySelectorAll('.rec-back').forEach(b=>b.addEventListener('click',()=>{closeAllPanels();}));
 async function clearCaches(){try{if(window.caches){const k=await caches.keys();await Promise.all(k.map(x=>caches.delete(x)));}}catch(e){}}
@@ -771,7 +811,7 @@ $('lg-range-download-json').addEventListener('click',withBusy($('lg-range-downlo
 $('lg-range-errors-download').addEventListener('click',withBusy($('lg-range-errors-download'),()=>saveLogs(logRangeOpts(true),false,'wm.errors.range.txt')));
 $('lg-range-errors-download-json').addEventListener('click',withBusy($('lg-range-errors-download-json'),()=>saveLogs(logRangeOpts(true),true,'wm.errors.range.json')));
 
-/* ================= БУТ ================= */
+/* БУТ */
 let afterInstallPending=false;
 function runAfterInstall(){if(afterInstallPending)return;afterInstallPending=true;bootSequence();}
 function enterImmersive(){try{if(isMobile()&&isPWA()&&document.documentElement.requestFullscreen&&!document.fullscreenElement){document.documentElement.requestFullscreen().catch(()=>{});}}catch(e){}}
@@ -784,11 +824,14 @@ async function bootSequence(){
  await sleep(1500);if(FROZEN)return;
 
  activateScreen('disclaimer-screen');
+ /* watchdog: если картинка дисклеймера не загрузилась за 2.5 c — текстовый фолбэк */
+ setTimeout(()=>{const img=$('disclaimer-img');if(img&&(!img.complete||!img.naturalWidth))discShowFallback('таймаут 2.5 c');},2500);
  if(fade){fade.style.transition='opacity .6s ease';fade.style.opacity='0';}
  await sleep(300);await sleep(2400);if(FROZEN)return;
  const dEl=$('disclaimer-screen');if(dEl)dEl.classList.add('glitch-on');
  await sleep(400);
 
+ /* закрытие только по нажатию */
  await new Promise(res=>{let done=false;const f=()=>{if(done)return;done=true;document.removeEventListener('pointerdown',f);document.removeEventListener('keydown',f);res();};document.addEventListener('pointerdown',f);document.addEventListener('keydown',f);});
  if(FROZEN)return;
  if(dEl)dEl.classList.remove('glitch-on');

@@ -1,10 +1,14 @@
-// Блоки/menu.js · v31 «Press-FX & Thin Tunnel»
+// Блоки/menu.js · v32 «Flash on Menu-Play & Eternal Diff-FX»
 // ============================================================================
-// v31:
-// - Эффекты сложности (рябь+свечение) ТОЛЬКО пока кнопка зажата; выбранная = маркер+цвет
-// - Тоннели настроек тонкие (22–40px), blur<=4, узкая маска
-// - Воланд: 20%, весь экран, крик; 3 кадра @30–89Гц, 6 кадров @90–120Гц
-// - Кнопка ИГРАТЬ выше; запуск game.js (не game1.js) с выбранной сложностью
+// v32:
+// - Воланд-флеш (20%) срабатывает при нажатии ИГРАТЬ В ГЛАВНОМ МЕНЮ (переход в
+//   раздел сложностей), а не при запуске игры; длительность ровно 3 кадра
+//   @30–89Гц / 6 кадров @90–120Гц (счётчик учитывает реальные paint-кадры)
+// - Выбранная сложность: свечение + помехи БЕСКОНЕЧНЫ и активны сразу при входе
+//   в раздел «Играть» (без необходимости нажимать)
+// - Тоннели настроек подняты ровно на одну строку вверх/вниз: первая и последняя
+//   настройка в покое полностью читаемы; маска контейнера убрана
+// - Запуск game.js с выбранной сложностью; кнопка ИГРАТЬ выше; файловые крик/шипение
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -374,7 +378,7 @@ export const Menu = {
           .catch(() => L('scream-fail', 'крик не сыгран', [], null, 'warn'));
       });
   },
-  /* ★ 20%: 3 кадра @30–89Гц, 6 кадров @90–120Гц ★ */
+  /* ★ 20% при нажатии ИГРАТЬ в главном меню; ровно 3 кадра @30–89Гц / 6 @90–120Гц ★ */
   _volandFlash() {
     const roll = Math.random();
     const hz = (Settings.current && Number(Settings.current.refreshRate)) || 60;
@@ -385,16 +389,22 @@ export const Menu = {
     if (!img || !img.complete || !img.naturalWidth) { L('voland-skip', 'Воланд не готов к флешу', ['_volandFlash()'], null, 'warn'); return; }
     const el = document.createElement('img');
     el.src = img.src;
-    el.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;z-index:2147483647;pointer-events:none;';
+    el.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;z-index:2147483647;pointer-events:none;opacity:1;';
     document.body.appendChild(el);
     this._playScream();
-    let left = frames;
-    L('voland-show', 'Воланд-флеш: ' + frames + ' кадров @' + hz + 'Гц', ['_volandFlash()'], null, 'debug');
-    const tick = () => {
-      if (--left <= 0) { try { el.remove(); } catch (e) {} L('voland-hide', 'флеш скрыт', ['_volandFlash()'], null, 'debug'); }
-      else requestAnimationFrame(tick);
+    L('voland-show', 'Воланд-флеш: ' + frames + ' paint-кадров @' + hz + 'Гц', ['_volandFlash()'], null, 'debug');
+    const startCountdown = () => {
+      /* rAF-callback бежит ПЕРЕД paint: чтобы элемент прожил ровно N paint-кадров,
+         удаляем его в (N+1)-м callback */
+      let left = frames + 1;
+      const tick = () => {
+        if (--left <= 0) { try { el.remove(); } catch (e) {} L('voland-hide', 'флеш скрыт после ' + frames + ' кадров', ['_volandFlash()'], null, 'debug'); }
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+    if (el.decode) el.decode().then(startCountdown, startCountdown);
+    else startCountdown();
   },
 
   /* ================= ??? : шипение из файла (loop) ================= */
@@ -466,7 +476,7 @@ export const Menu = {
     } catch (e) { try { src.stop(); } catch (x) {} }
   },
 
-  /* ================= ПОМЕХИ (только пока зажата кнопка) ================= */
+  /* ================= ПОМЕХИ СЛОЖНОСТИ (бесконечны у выбранной) ================= */
   _startDiffFx(btn, secret) {
     this._stopDiffFx(btn);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -511,6 +521,11 @@ export const Menu = {
   },
   _stopDiffFx(btn) { const f = this._diffFx.get(btn); if (f) { f.stop(); this._diffFx.delete(btn); } },
   _stopAllDiffFx() { for (const [, f] of this._diffFx) f.stop(); this._diffFx.clear(); },
+  _syncDiffFx() {
+    this._stopAllDiffFx();
+    if (this.screen !== 'play' || !this.root) return;
+    this.root.querySelectorAll('.wm-btn.diff.sel').forEach(b => this._startDiffFx(b, b.classList.contains('secret')));
+  },
 
   /* ================= СТАРТ ================= */
   async start(mode = 'title', opts = {}) {
@@ -583,7 +598,7 @@ export const Menu = {
       }, 320);
     }, { passive: true });
 
-    L('menu-start', 'меню v31 смонтировано', ['Menu.start()']);
+    L('menu-start', 'меню v32 смонтировано', ['Menu.start()']);
   },
 
   /* ================= ФОН ================= */
@@ -679,7 +694,9 @@ export const Menu = {
         const corner = document.createElement('div'); corner.className = 'wm-corner wm-item';
         corner.appendChild(this._btn('НАЗАД', 'back-main', { small: true, size: SZ.back() }));
         box.appendChild(corner);
-        /* эффекты НЕ запускаются сами: только при нажатии кнопки */
+        /* эффекты выбранной сложности активны сразу и бесконечны */
+        if (this.diffSel === 'secret') this._startSecretHiss();
+        this._syncDiffFx();
       } else if (name === 'settings') {
         const title = document.createElement('div'); title.className = 'wm-title wm-item';
         setChalk(title, 'НАСТРОЙКИ', { size: SZ.title(), color: '#e6e6e6', tracking: 0.26, glow: 6 });
@@ -752,32 +769,19 @@ export const Menu = {
     };
     return b;
   },
-  /* ★ сложность: эффекты только пока зажата; выбранная = маркер + красный текст ★ */
+  /* ★ выбранная сложность: свечение+помехи всегда (без нажатия), маркер » ★ */
   _diffBtn(d) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'wm-btn diff' + (this.diffSel === d.id ? ' sel' : '') + (d.secret ? ' secret' : '');
     b.dataset.diff = d.id;
-    const paint = (on, press) => setChalk(b, d.label, {
+    const paint = (on) => setChalk(b, d.label, {
       size: SZ.diff(),
       color: on ? 'rgba(255,70,70,.95)' : (d.secret ? '#a9a9b8' : '#c9c9c9'),
-      glow: press ? 12 : 0,
+      glow: on ? 12 : 0,
       glowColor: 'rgba(255,30,30,.55)'
     });
-    paint(this.diffSel === d.id, false);
-    const pressOn = () => {
-      if (performance.now() < this._animLock) return;
-      paint(this.diffSel === d.id, true);
-      this._startDiffFx(b, !!d.secret);
-    };
-    const pressOff = () => {
-      this._stopDiffFx(b);
-      paint(this.diffSel === d.id, false);
-    };
-    b.addEventListener('pointerdown', pressOn);
-    b.addEventListener('pointerup', pressOff);
-    b.addEventListener('pointercancel', pressOff);
-    b.addEventListener('pointerleave', pressOff);
+    paint(this.diffSel === d.id);
     b.onclick = () => {
       if (performance.now() < this._animLock) return;
       this._vibrate(8); sfx('btn_select');
@@ -791,10 +795,12 @@ export const Menu = {
         setChalk(x, dd.label, {
           size: SZ.diff(),
           color: on ? 'rgba(255,70,70,.95)' : (dd.secret ? '#a9a9b8' : '#c9c9c9'),
-          glow: 0
+          glow: on ? 12 : 0,
+          glowColor: 'rgba(255,30,30,.55)'
         });
       });
       if (d.id === 'secret') this._startSecretHiss(); else this._stopSecretHiss();
+      this._syncDiffFx();
       this._fit();
     };
     return b;
@@ -823,21 +829,24 @@ export const Menu = {
     return wrap;
   },
 
-  /* ★ ТОННЕЛЬ: тонкая кромка (22–40px), blur<=4 ★ */
+  /* ★ ТОННЕЛЬ: границы сдвинуты ровно на 1 строку наружу — первая/последняя
+       настройка в покое полностью читаемы; blur только у уходящих строк ★ */
   _tunnel(sc) {
     const rows = [...sc.querySelectorAll('.wm-setrow')];
     const upd = () => {
       const st = sc.scrollTop, vh = sc.clientHeight;
-      const z = clamp(vh * 0.10, 22, 40);
+      const rowH = rows.length ? rows[0].offsetHeight : 40;
+      const z = clamp(vh * 0.08, 18, 30);
+      const topEdge = -rowH;
+      const botEdge = vh + rowH;
       for (const r of rows) {
         const top = r.offsetTop - st, bot = top + r.offsetHeight;
-        let d = 1;
-        if (top < z) d = Math.min(d, clamp(top / z, 0, 1));
-        if (bot > vh - z) d = Math.min(d, clamp((vh - bot) / z, 0, 1));
-        d = clamp(d, 0, 1);
+        const dTop = (top - topEdge) / z;
+        const dBot = (botEdge - bot) / z;
+        let d = clamp(Math.min(1, dTop, dBot), 0, 1);
         const e = d * d * (3 - 2 * d);
-        r.style.opacity = (0.12 + 0.88 * e).toFixed(3);
-        const bl = (1 - e) * 4;
+        r.style.opacity = (0.10 + 0.90 * e).toFixed(3);
+        const bl = (1 - e) * 5;
         r.style.filter = bl > 0.15 ? ('blur(' + bl.toFixed(2) + 'px)') : 'none';
       }
     };
@@ -905,7 +914,11 @@ export const Menu = {
 
   _action(act) {
     if (this._leaving) return;
-    if (act === 'play') this.renderScreen('play');
+    if (act === 'play') {
+      /* ★ Воланд-флеш именно здесь: нажатие ИГРАТЬ в главном меню ★ */
+      this._volandFlash();
+      this.renderScreen('play');
+    }
     else if (act === 'settings') this.renderScreen('settings');
     else if (act === 'back-main') this.renderScreen('main');
     else if (act === 'about') this._openAbout();
@@ -925,10 +938,9 @@ export const Menu = {
       }
     }, 700);
   },
-  /* ★ запуск game.js (НЕ game1.js) с выбранной сложностью ★ */
+  /* ★ запуск game.js (НЕ game1.js) с выбранной сложностью; флеша здесь нет ★ */
   async _startGame() {
     this._leaving = true;
-    this._volandFlash();
     this._stopSecretHiss(); this._stopAllDiffFx();
     sfx('transition');
     stopMenuMusic(1.0);
@@ -1012,12 +1024,10 @@ const CSS_TEXT = `
 .wm-playbar{position:absolute;bottom:calc(11vh + env(safe-area-inset-bottom));left:0;width:100%;display:flex;justify-content:center;}
 .wm-corner{position:absolute;bottom:calc(8vh + env(safe-area-inset-bottom));left:2vw;}
 
-/* ★ тонкие тоннели ★ */
+/* ★ тоннели без маски контейнера: растворение только у уходящих строк ★ */
 .wm-layout-settings{justify-content:flex-start;gap:clamp(6px,1.4vh,12px);padding-bottom:12vh;}
 .wm-scrollwrap{position:relative;width:100%;flex:1 1 auto;min-height:0;}
-.wm-scroll{position:absolute;top:0;bottom:0;left:0;right:16px;overflow-y:auto;overflow-x:hidden;padding:2px 6px 2px 4px;scrollbar-width:none;-ms-overflow-style:none;
-  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 7%,#000 93%,transparent 100%);
-  mask-image:linear-gradient(to bottom,transparent 0,#000 7%,#000 93%,transparent 100%);}
+.wm-scroll{position:absolute;top:0;bottom:0;left:0;right:16px;overflow-y:auto;overflow-x:hidden;padding:2px 6px 2px 4px;scrollbar-width:none;-ms-overflow-style:none;}
 .wm-scroll::-webkit-scrollbar{display:none;}
 .wm-scroll-inner{display:flex;flex-direction:column;gap:clamp(8px,1.6vh,14px);max-width:440px;margin:0 auto;padding:4px 0 8px;}
 .wm-setrow{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;transform:rotate(-.4deg);will-change:opacity,filter;}

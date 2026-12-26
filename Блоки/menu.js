@@ -1,11 +1,10 @@
-// Блоки/menu.js · v25 «Dense & Fixed»
+// Блоки/menu.js · v26 «Smooth & Clean»
 // ============================================================================
-// Меню: ГЛАВНОЕ / ИГРАТЬ / НАСТРОЙКИ. Шрифт: атлас Шрифт.jpg (авто-разбирение).
+// Меню: ГЛАВНОЕ / ИГРАТЬ / НАСТРОЙКИ. Шрифт: атлас Шрифт.jpg (авто-разбиение).
 // Футер + версия: системный шрифт телефона. Фон: слайдшоу Фон1..20 (рандом,
 // 1.5–2.5 c, без повторов ≥10 c), зерно/фликер/скан/виньетка.
 // Музыка: одна, цикл, затухание 2 c. Авто-подгон масштаба: ничего не налезает.
-// v25: кнопки −20% и ближе; ИГРАТЬ экран плотнее/выше/крупнее, ИГРАТЬ −30%;
-// настройки плотнее и крупнее; скроллбар — ровный CSS, всегда виден.
+// v26: чистый скроллбар, плавные анимации, dim 50%, generation-guard, _fit без мига.
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -41,7 +40,6 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ih = () => window.innerHeight || 720;
-/* ★ v25 размеры: главные −20%, ИГРАТЬ −30%, сложности/настройки крупнее ★ */
 const SZ = {
   main:  () => clamp(Math.round(ih() * 0.078), 22, 31),
   accent:() => clamp(Math.round(ih() * 0.080), 22, 32),
@@ -218,7 +216,7 @@ function noiseURL() {
   return c.toDataURL();
 }
 
-/* ================= МУЗЫКА: одна, цикл, затухание 2 c ================= */
+/* ================= МУЗЫКА ================= */
 const MM = { running: false, src: null, gain: null, buf: null };
 const MM_FADE = 2.0;
 function _mmVol() {
@@ -297,15 +295,21 @@ function sfx(id) {
 export const Menu = {
   isMounted: false, screen: 'main', diffSel: 'normal',
   _timers: [], _bgT: null, _fxT: null, _animLock: 0, _leaving: false, _hist: [], _rzT: null,
+  _renderGen: 0, _toastT: null,
 
   _later(fn, ms) { const t = setTimeout(() => { try { fn(); } catch (e) {} }, ms); this._timers.push(t); return t; },
-  _clearTimers() { this._timers.forEach(t => clearTimeout(t)); this._timers = []; if (this._bgT) { clearTimeout(this._bgT); this._bgT = null; } if (this._fxT) { clearInterval(this._fxT); this._fxT = null; } },
+  _clearTimers() {
+    this._timers.forEach(t => clearTimeout(t)); this._timers = [];
+    if (this._bgT) { clearTimeout(this._bgT); this._bgT = null; }
+    if (this._fxT) { clearInterval(this._fxT); this._fxT = null; }
+    if (this._toastT) { clearTimeout(this._toastT); this._toastT = null; }
+  },
   _vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) {} },
 
   /* ================= СТАРТ ================= */
   async start(mode = 'title', opts = {}) {
     this._clearTimers();
-    this.isMounted = true; this._leaving = false; this.screen = 'main'; this._hist = [];
+    this.isMounted = true; this._leaving = false; this.screen = 'main'; this._hist = []; this._renderGen = 0;
     try { this.diffSel = localStorage.getItem('wm_diff') || 'normal'; } catch (e) {}
     try { await Promise.race([CHALK.init(), sleep(4000)]); } catch (e) {}
 
@@ -369,11 +373,10 @@ export const Menu = {
       this._rzT = setTimeout(() => {
         if (!this.isMounted) return;
         if (!this._leaving) this.renderScreen(this.screen, false);
-        this._fit();
       }, 320);
     }, { passive: true });
 
-    L('menu-start', 'меню v25 смонтировано', ['Menu.start()']);
+    L('menu-start', 'меню v26 смонтировано', ['Menu.start()']);
   },
 
   /* ================= ФОН ================= */
@@ -434,15 +437,14 @@ export const Menu = {
     const wrap = this.root.querySelector('.wm-screen-wrap');
     const box = this.root.querySelector('#wm-content');
     if (!wrap || !box) return;
-    box.style.transform = '';
+    /* ★ scrollHeight НЕ зависит от CSS-трансформа, поэтому НЕ сбрасываем transform перед замером ★ */
     const avail = wrap.clientHeight;
     const need = box.scrollHeight;
-    if (avail > 40 && need > avail) {
-      const s = clamp(avail / need, 0.6, 1);
-      box.style.transformOrigin = 'top center';
-      box.style.transform = 'scale(' + s.toFixed(3) + ')';
-      L('menu-fit', 'контент уменьшен до ' + s.toFixed(2) + ' (нужно ' + need + ' из ' + avail + ')', ['_fit()'], null, 'debug');
-    }
+    let s = 1;
+    if (avail > 40 && need > avail) s = clamp(avail / need, 0.6, 1);
+    box.style.transformOrigin = 'top center';
+    box.style.transform = s < 0.999 ? ('scale(' + s.toFixed(3) + ')') : '';
+    if (s < 0.999) L('menu-fit', 'контент уменьшен до ' + s.toFixed(2) + ' (нужно ' + need + ' из ' + avail + ')', ['_fit()'], null, 'debug');
   },
 
   /* ================= ЭКРАНЫ ================= */
@@ -450,9 +452,12 @@ export const Menu = {
     if (!this.isMounted) return;
     const root = this.root, box = root.querySelector('#wm-content');
     if (!box) return;
+    const gen = ++this._renderGen;
     root.classList.toggle('dim', name === 'play' || name === 'settings');
     const old = [...box.querySelectorAll('.wm-item')];
+
     const build = () => {
+      if (gen !== this._renderGen) return;
       box.innerHTML = '';
       box.className = 'wm-content wm-layout-' + name;
       if (name === 'play') {
@@ -497,20 +502,31 @@ export const Menu = {
       }
       const items = [...box.querySelectorAll('.wm-item')];
       if (animateIn) {
-        items.forEach((el, i) => { el.style.transitionDelay = (i * 60) + 'ms'; el.classList.add('pre'); });
-        requestAnimationFrame(() => requestAnimationFrame(() => items.forEach(el => el.classList.remove('pre'))));
-        this._later(() => items.forEach(el => { el.style.transitionDelay = '0ms'; }), items.length * 60 + 560);
-        this._animLock = performance.now() + items.length * 60 + 520;
+        items.forEach((el, i) => { el.style.transitionDelay = (i * 70) + 'ms'; el.classList.add('pre'); });
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (gen !== this._renderGen) return;
+          items.forEach(el => el.classList.remove('pre'));
+        }));
+        this._later(() => {
+          if (gen !== this._renderGen) return;
+          items.forEach(el => { el.style.transitionDelay = '0ms'; });
+        }, items.length * 70 + 570);
+        this._animLock = performance.now() + items.length * 70 + 570;
       }
       this.screen = name;
-      requestAnimationFrame(() => this._fit());
-      this._later(() => this._fit(), 420);
+      requestAnimationFrame(() => { if (gen === this._renderGen) this._fit(); });
+      this._later(() => { if (gen === this._renderGen) this._fit(); }, 420);
       L('menu-screen', 'экран: ' + name, ['renderScreen()'], null, 'debug');
     };
+
     if (old.length && animateIn) {
-      this._animLock = performance.now() + old.length * 55 + 380;
-      old.forEach((el, i) => { el.style.transitionDelay = ((old.length - 1 - i) * 55) + 'ms'; el.classList.add('out'); });
-      this._later(() => { old.forEach(el => { el.style.transitionDelay = '0ms'; }); build(); }, old.length * 55 + 360);
+      this._animLock = performance.now() + old.length * 60 + 470 + 100;
+      old.forEach((el, i) => { el.style.transitionDelay = ((old.length - 1 - i) * 60) + 'ms'; el.classList.add('out'); });
+      this._later(() => {
+        if (gen !== this._renderGen) return;
+        old.forEach(el => { el.style.transitionDelay = '0ms'; });
+        build();
+      }, old.length * 60 + 470);
     } else build();
   },
 
@@ -567,7 +583,7 @@ export const Menu = {
     return wrap;
   },
 
-  /* ★ скроллбар: трек/бегунок ВНЕ скролл-слоя, ровный CSS, всегда виден ★ */
+  /* ★ скроллбар: чистый минималистичный, трек-подложка + аккуратный бегунок ★ */
   _bindScroll(sc, track, thumb) {
     const inner = sc.querySelector('.wm-scroll-inner');
     const update = () => {
@@ -687,7 +703,8 @@ const CSS_TEXT = `
 .wm-bg-flick{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;}
 .wm-bg-vign{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 40%,rgba(0,0,0,.74) 100%);pointer-events:none;}
 .wm-dim{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .6s ease;pointer-events:none;z-index:2;}
-#wm-root.dim .wm-dim{opacity:.3;}
+/* ★ ИСПРАВЛЕНО: dim 50% вместо 30% ★ */
+#wm-root.dim .wm-dim{opacity:.5;}
 
 .wm-stage{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top) + 2.5vh) 0 0;}
 .wm-logo-slot{flex:0 0 auto;width:min(92vw,975px);display:flex;justify-content:center;min-height:0;}
@@ -699,11 +716,11 @@ const CSS_TEXT = `
 .wm-title{margin-bottom:.2vh;animation:wm-flick 4s infinite;}
 @keyframes wm-flick{0%,100%{opacity:1;}92%{opacity:1;}93%{opacity:.55;}94%{opacity:1;}97%{opacity:.7;}98%{opacity:1;}}
 
-.wm-item{opacity:1;transform:none;transition:opacity .5s cubic-bezier(.22,.61,.36,1),transform .5s cubic-bezier(.22,.61,.36,1);}
-.wm-item.pre{opacity:0;transform:translateY(12px) scale(.985);}
-.wm-item.out{opacity:0;transform:translateY(10px) scale(.99);transition-duration:.34s,.34s;}
+/* ★ ИСПРАВЛЕНО: плавнее переходы (in .55s, out .45s, stagger 60/70ms) ★ */
+.wm-item{opacity:1;transform:none;transition:opacity .55s cubic-bezier(.22,.61,.36,1),transform .55s cubic-bezier(.22,.61,.36,1);}
+.wm-item.pre{opacity:0;transform:translateY(14px) scale(.985);}
+.wm-item.out{opacity:0;transform:translateY(8px) scale(.995);transition-duration:.45s,.45s;}
 
-/* ★ главные: −20% и вплотную друг к другу ★ */
 .wm-layout-main{justify-content:flex-start;padding-top:clamp(2px,1vh,10px);gap:clamp(0px,0.5vh,5px);}
 .wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:1px 8px;transition:transform .22s cubic-bezier(.22,.61,.36,1),filter .22s ease;transform:rotate(-1deg);}
 .wm-btn:nth-child(even){transform:rotate(.9deg);}
@@ -715,25 +732,23 @@ const CSS_TEXT = `
 .wm-btn.diff.secret{animation:wm-secret 2.6s ease-in-out infinite;}
 @keyframes wm-secret{0%,100%{opacity:1;}48%{opacity:1;}50%{opacity:.55;}52%{opacity:1;}70%{opacity:.75;}72%{opacity:1;}}
 
-/* ★ ИГРАТЬ: всё выше и плотнее, низ свободен для ИГРАТЬ/НАЗАД/футера ★ */
 .wm-layout-play{justify-content:flex-start;gap:clamp(6px,1.6vh,14px);padding-top:1vh;padding-bottom:24vh;}
 .wm-diffrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;column-gap:clamp(8px,1.8vw,18px);row-gap:clamp(4px,1vh,10px);max-width:520px;}
 .wm-playbar{position:absolute;bottom:calc(8.5vh + env(safe-area-inset-bottom));left:0;width:100%;display:flex;justify-content:center;}
 .wm-corner{position:absolute;bottom:calc(8vh + env(safe-area-inset-bottom));left:2vw;}
 
-/* ★ НАСТРОЙКИ: узкая колонка (лево/право близко), крупнее, плотнее ★ */
 .wm-layout-settings{justify-content:flex-start;gap:clamp(6px,1.4vh,12px);padding-bottom:12vh;}
 .wm-scrollwrap{position:relative;width:100%;flex:1 1 auto;min-height:0;}
 .wm-scroll{position:absolute;top:0;bottom:0;left:0;right:16px;overflow-y:auto;overflow-x:hidden;padding:2px 6px 2px 4px;scrollbar-width:none;-ms-overflow-style:none;}
 .wm-scroll::-webkit-scrollbar{display:none;}
 .wm-scroll-inner{display:flex;flex-direction:column;gap:clamp(8px,1.6vh,14px);max-width:440px;margin:0 auto;padding:4px 0 8px;}
-.wm-sb-track{position:absolute;top:2px;bottom:2px;right:0;width:10px;opacity:0;transition:opacity .3s;border-radius:5px;
-  background:repeating-linear-gradient(180deg,rgba(255,255,255,.5) 0 6px,transparent 6px 11px);}
-.wm-sb-thumb{position:absolute;right:0;width:10px;top:0;height:40px;border-radius:6px;
-  background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.85);
-  box-shadow:0 0 7px rgba(255,255,255,.3), inset 0 0 5px rgba(255,255,255,.25);
-  transition:top .06s linear;cursor:grab;}
-.wm-sb-thumb:active{cursor:grabbing;}
+
+/* ★ ИСПРАВЛЕНО: чистый минималистичный скроллбар (был «меловой» пунктир) ★ */
+.wm-sb-track{position:absolute;top:4px;bottom:4px;right:0;width:8px;opacity:0;transition:opacity .35s ease;border-radius:4px;background:rgba(255,255,255,.07);}
+.wm-sb-thumb{position:absolute;right:0;width:8px;top:0;height:40px;border-radius:4px;background:rgba(255,255,255,.5);box-shadow:0 0 6px rgba(255,255,255,.2);transition:top .05s linear,background .2s ease,box-shadow .2s ease;cursor:grab;}
+.wm-sb-thumb:hover{background:rgba(255,255,255,.72);box-shadow:0 0 10px rgba(255,255,255,.4);}
+.wm-sb-thumb:active{cursor:grabbing;background:rgba(255,255,255,.85);box-shadow:0 0 12px rgba(255,255,255,.55);}
+
 .wm-setrow{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;transform:rotate(-.4deg);}
 .wm-setrow:nth-child(even){transform:rotate(.4deg);}
 .wm-setctl{display:flex;align-items:center;gap:9px;}
@@ -741,7 +756,6 @@ const CSS_TEXT = `
 .wm-arrow:hover{transform:scale(1.25);filter:brightness(1.7) drop-shadow(0 0 6px rgba(255,255,255,.5));}
 .wm-setval{min-width:6.5ch;display:flex;justify-content:center;}
 
-/* футер: обе строки системным шрифтом телефона */
 .wm-footer{position:absolute;bottom:calc(6px + env(safe-area-inset-bottom));left:0;width:100%;display:flex;flex-direction:column;align-items:center;gap:2px;z-index:6;pointer-events:none;}
 #wm-foot-line{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:12px;font-weight:600;color:#8f8f8f;letter-spacing:.06em;text-shadow:0 1px 3px rgba(0,0,0,.8);}
 .wm-ver{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:11px;line-height:1.2;color:#9a9a9a;letter-spacing:.02em;text-shadow:0 1px 3px rgba(0,0,0,.8);}

@@ -7,33 +7,26 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Woland's Mansion</title>
-
 <script src="./Фон/logs.js"></script>
 <script src="./Фон/Error.js"></script>
-
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./icon/icon.jpg" type="image/jpeg">
 <link rel="apple-touch-icon" href="./icon/icon.jpg">
-
 <style>
 @font-face{font-family:'WolandFont';src:url('./supermario286rusbylyajka.otf') format('opentype');font-display:swap;}
 *{box-sizing:border-box;margin:0;padding:0;font-family:'WolandFont','Courier New',monospace;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;}
 html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;touch-action:none;}
 img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
-
 #recovery-screen,#recovery-screen *{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;}
 #toast{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;}
-
 #toast{position:fixed;left:50%;bottom:calc(52px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(16px);z-index:9999;max-width:min(86vw,480px);background:rgba(42,42,46,.94);color:#f2f2f4;padding:13px 24px;border-radius:26px;font-size:14px;line-height:1.35;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.5);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s cubic-bezier(.4,0,.2,1),transform .25s cubic-bezier(.4,0,.2,1),visibility .25s;}
 #toast.show{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0);}
-
 .screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .3s ease,visibility .3s ease;padding:20px;text-align:center;}
 .screen.active{opacity:1;visibility:visible;pointer-events:auto;}
 #screen-l1{background:#000;padding:0;z-index:200;transition:none;}
 .l-wrap{width:100%;height:100%;display:flex;align-items:center;justify-content:center;}
 .l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:1;transition:none;}
 .l-image.visible{opacity:1;}
-
 #install-screen{background:#000;overflow-y:auto;justify-content:flex-start;padding-top:5vh;z-index:110;}
 .install-content{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;max-width:600px;margin:auto 0;gap:15px;}
 #install-screen>.install-content>img{width:min(80vw,400px);max-height:20vh;object-fit:contain;filter:drop-shadow(0 0 15px rgba(255,0,0,.5));}
@@ -48,7 +41,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #footer-credit{position:absolute;bottom:15px;width:100%;text-align:center;font-size:12px;color:#555;}
 #install-btn,#install-skip{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
-
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
 .disc-wrap{position:absolute;inset:0;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease,transform .3s ease;}
@@ -70,10 +62,8 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .df-text{font-size:clamp(12px,1.9vh,16px);line-height:1.6;color:#cfcfcf;max-width:560px;}
 .disc-hint{position:absolute;bottom:calc(12px + env(safe-area-inset-bottom));left:0;width:100%;text-align:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:12px;font-weight:600;letter-spacing:.22em;color:#d6d6d6;text-shadow:0 1px 4px rgba(0,0,0,.9);animation:hint-pulse 1.8s ease-in-out infinite;z-index:4;}
 @keyframes hint-pulse{0%,100%{opacity:.45;}50%{opacity:1;}}
-
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;}
-
 #loading-screen{background:#000;z-index:90;padding:0;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
 #loading-screen.active{opacity:1;}
 #load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,.45) 0%,rgba(28,0,0,.9) 100%);transition:opacity 1.2s ease;}
@@ -94,7 +84,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #load-retry{background:rgba(120,0,0,.8);border:2px solid #ff3333;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:13px;font-weight:bold;letter-spacing:1px;pointer-events:auto;}
 #load-retry:active{transform:scale(.96);}
 .load-fb{font-family:inherit;font-weight:bold;font-size:13px;}
-
 #recovery-screen{background:#000;z-index:9500;justify-content:flex-start;padding:0;overflow:hidden;}
 .rec-head{width:100%;padding:calc(16px + env(safe-area-inset-top)) 20px 12px;background:linear-gradient(180deg,rgba(60,0,0,.6),transparent);border-bottom:1px solid #4a1515;flex-shrink:0;}
 .rec-title{font-size:19px;color:#ff7777;letter-spacing:3px;text-shadow:0 0 14px rgba(255,0,0,.6);}
@@ -122,8 +111,9 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .media-row.ok{border-left:3px solid #2a8a3a;}
 .media-row.no{border-left:3px solid #8a2a2a;}
 .media-name{flex:1;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.media-size{color:#888;font-size:10.5px;min-width:62px;text-align:right;}
-.media-state{font-size:10px;min-width:52px;text-align:right;font-weight:bold;}
+.media-fmt{color:#88ccff;font-size:10px;min-width:64px;text-align:right;}
+.media-size{color:#888;font-size:10.5px;min-width:76px;text-align:right;}
+.media-state{font-size:10px;min-width:64px;text-align:right;font-weight:bold;}
 .media-row.ok .media-state{color:#5ad06a;}
 .media-row.no .media-state{color:#ff6b6b;}
 .media-summary{font-size:12px;color:#aaa;padding:8px 0 12px;border-bottom:1px solid #3a1414;margin-bottom:10px;}
@@ -137,18 +127,12 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .log-actions button{flex:1;min-width:150px;padding:11px;background:rgba(255,40,40,.14);border:1px solid #a03030;color:#fff;border-radius:9px;cursor:pointer;font-family:inherit;font-size:12.5px;transition:background .18s;}
 .log-actions button:hover{background:rgba(255,40,40,.26);}
 .log-actions button:disabled{opacity:.5;cursor:wait;}
-
 #game-container{position:fixed;inset:0;z-index:10;display:none;background:#000;}
 #game-container.active{display:block;}
-
-@media (prefers-reduced-motion:reduce){
-  #disclaimer-screen.active #disclaimer-img,.disc-scan,.disc-hint{animation:none!important;}
-  #disclaimer-screen.active #disclaimer-img{opacity:1;transform:none;filter:none;}
-}
+@media (prefers-reduced-motion:reduce){#disclaimer-screen.active #disclaimer-img,.disc-scan,.disc-hint{animation:none!important;}#disclaimer-screen.active #disclaimer-img{opacity:1;transform:none;filter:none;}}
 </style>
 </head>
 <body>
-
 <script>
 (function(){
   var shown=false;
@@ -159,24 +143,13 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
     d.textContent=txt;
     document.body.appendChild(d);
   }
-  window.addEventListener('error',function(e){
-    banner('ОШИБКА index: '+(e.message||'?')+'\nстрока '+(e.lineno||'?')+':'+(e.colno||'?'));
-  },true);
-  window.addEventListener('unhandledrejection',function(e){
-    banner('ОТКАЗ index: '+((e.reason&&e.reason.message)||e.reason||'?'));
-  });
-  setTimeout(function(){
-    if(!window.__WM_BOOTED){
-      banner('index.html НЕ ЗАПУСТИЛСЯ (модуль мёртв).\nФайл повреждён при загрузке: перезалей index.html целиком и обнови без кэша.');
-    }
-  },8000);
+  window.addEventListener('error',function(e){banner('ОШИБКА index: '+(e.message||'?')+'\nстрока '+(e.lineno||'?')+':'+(e.colno||'?'));},true);
+  window.addEventListener('unhandledrejection',function(e){banner('ОТКАЗ index: '+((e.reason&&e.reason.message)||e.reason||'?'));});
+  setTimeout(function(){if(!window.__WM_BOOTED){banner('index.html НЕ ЗАПУСТИЛСЯ (модуль мёртв).\nФайл повреждён при загрузке: перезалей index.html целиком и обнови без кэша.');}},8000);
 })();
 </script>
-
 <div id="toast" role="status"></div>
-
-<section id="screen-l1" class="screen"><div class="l-wrap"><img id="img-l1" class="l-image" src="./Текстуры/Логотип/L1-1.jpg" alt="L1" onerror="this.style.display='none';"></div></section>
-
+<section id="screen-l1" class="screen"><div class="l-wrap"><img id="img-l1" class="l-image" src="./Текстуры/Логотип/L1-1.jpg" alt="L1" onerror="window.__l1Next && window.__l1Next(this);"></div></section>
 <section id="install-screen" class="screen">
   <div class="install-content">
     <img src="./Текстуры/Меню/Название.png" alt="Woland's Mansion" onerror="this.hidden=true">
@@ -191,11 +164,9 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
   </div>
   <div id="footer-credit">HTML Gaming 2026</div>
 </section>
-
 <section id="disclaimer-screen" class="screen">
   <div class="disc-wrap" id="disc-wrap">
-    <img id="disclaimer-img" src="./Текстуры/Логотип/Дисклеймер.jpg" alt="Disclaimer"
-         onerror="window.__discNext && window.__discNext(this);">
+    <img id="disclaimer-img" src="./Текстуры/Логотип/Дисклеймер.jpg" alt="Disclaimer" onerror="window.__discNext && window.__discNext(this);">
   </div>
   <div class="disc-fallback" id="disc-fallback" hidden>
     <div class="df-title">WOLAND'S MANSION</div>
@@ -204,35 +175,17 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
   <div class="disc-hint" id="disc-hint">НАЖМИТЕ, ЧТОБЫ ПРОДОЛЖИТЬ</div>
   <div class="disc-scan"></div>
 </section>
-
 <section id="loading-screen" class="screen">
   <div id="load-redveil"></div>
   <div id="load-panel">
     <div id="pent-wrap">
       <svg id="pent-svg" viewBox="0 0 100 100" aria-hidden="true">
-        <defs>
-          <filter id="crayon" x="-20%" y="-20%" width="140%" height="140%">
-            <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/>
-            <feDisplacementMap in="SourceGraphic" in2="n" scale="2.6"/>
-          </filter>
-        </defs>
+        <defs><filter id="crayon" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.6"/></filter></defs>
         <g filter="url(#crayon)" fill="none" stroke="#a40000" stroke-linecap="round" stroke-linejoin="round">
           <path stroke-width="4.4" d="M50 9 C71 6,92 25,91 48 C90 72,73 92,49 91 C26 90,8 73,9 49 C10 26,29 12,50 9 Z"/>
           <path stroke-width="2.2" opacity=".55" d="M52 11 C70 9,90 27,89 49 C88 71,71 90,50 89 C28 88,10 71,11 50 C12 28,31 13,52 11 Z"/>
-          <g stroke-width="4.2">
-            <path d="M51 3 Q58 44 78 89"/>
-            <path d="M78 89 Q42 63 5 38"/>
-            <path d="M5 38 Q50 40 95 36"/>
-            <path d="M95 36 Q60 62 23 90"/>
-            <path d="M23 90 Q37 46 51 3"/>
-          </g>
-          <g stroke-width="2" opacity=".5">
-            <path d="M52 5 Q59 45 77 87"/>
-            <path d="M77 87 Q43 64 7 39"/>
-            <path d="M7 37 Q50 41 93 37"/>
-            <path d="M93 37 Q61 61 25 88"/>
-            <path d="M25 88 Q38 47 52 5"/>
-          </g>
+          <g stroke-width="4.2"><path d="M51 3 Q58 44 78 89"/><path d="M78 89 Q42 63 5 38"/><path d="M5 38 Q50 40 95 36"/><path d="M95 36 Q60 62 23 90"/><path d="M23 90 Q37 46 51 3"/></g>
+          <g stroke-width="2" opacity=".5"><path d="M52 5 Q59 45 77 87"/><path d="M77 87 Q43 64 7 39"/><path d="M7 37 Q50 41 93 37"/><path d="M93 37 Q61 61 25 88"/><path d="M25 88 Q38 47 52 5"/></g>
         </g>
       </svg>
     </div>
@@ -243,11 +196,10 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
     <span id="load-retry-wrap"><button id="load-retry" type="button">Повторить</button></span>
   </div>
 </section>
-
 <section id="recovery-screen" class="screen">
   <div class="rec-head">
     <div class="rec-title">ВОССТАНОВЛЕНИЕ</div>
-    <div class="rec-sub">Системное меню восстановления Woland's Mansion</div>
+    <div class="rec-sub" id="rec-sub">Системное меню восстановления Woland's Mansion</div>
   </div>
   <div class="rec-body">
     <button class="rec-btn" data-rec="restart-boot">🔄 Перезагрузиться на экран запуска</button>
@@ -263,66 +215,50 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
     <button class="rec-btn warn" data-rec="wipe-media">🧹 Очистить кэш медиа (логи сохранятся)</button>
     <button class="rec-btn warn" data-rec="wipe-saves">💾 Очистить сохранения (логи сохранятся)</button>
   </div>
-
   <div class="rec-panel" id="panel-media">
     <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Проверка медиа-данных</div></div>
     <div class="rec-panel-body" id="media-list"><div class="media-summary">Загрузка списка...</div></div>
   </div>
-
   <div class="rec-panel" id="panel-logs-all">
     <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Вся история логов</div></div>
-    <div class="rec-panel-body">
-      <div class="log-form">
-        <div class="log-info" id="lg-all-count">Записей: —</div>
-        <div class="log-actions"><button id="lg-all-download">Всё (.txt)</button><button id="lg-all-download-json">Всё (.json)</button></div>
-        <div class="log-actions"><button id="lg-all-errors-download">Только ошибки (.txt)</button><button id="lg-all-errors-download-json">Только ошибки (.json)</button></div>
-      </div>
-    </div>
+    <div class="rec-panel-body"><div class="log-form">
+      <div class="log-info" id="lg-all-count">Записей: —</div>
+      <div class="log-actions"><button id="lg-all-download">Всё (.txt)</button><button id="lg-all-download-json">Всё (.json)</button></div>
+      <div class="log-actions"><button id="lg-all-errors-download">Только ошибки (.txt)</button><button id="lg-all-errors-download-json">Только ошибки (.json)</button></div>
+    </div></div>
   </div>
-
   <div class="rec-panel" id="panel-logs-session">
     <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Логи текущей сессии</div></div>
-    <div class="rec-panel-body">
-      <div class="log-form">
-        <div class="log-info" id="lg-session-count">Записей: —</div>
-        <div class="log-actions"><button id="lg-session-download">Всё (.txt)</button><button id="lg-session-download-json">Всё (.json)</button></div>
-        <div class="log-actions"><button id="lg-session-errors-download">Только ошибки (.txt)</button><button id="lg-session-errors-download-json">Только ошибки (.json)</button></div>
-      </div>
-    </div>
+    <div class="rec-panel-body"><div class="log-form">
+      <div class="log-info" id="lg-session-count">Записей: —</div>
+      <div class="log-actions"><button id="lg-session-download">Всё (.txt)</button><button id="lg-session-download-json">Всё (.json)</button></div>
+      <div class="log-actions"><button id="lg-session-errors-download">Только ошибки (.txt)</button><button id="lg-session-errors-download-json">Только ошибки (.json)</button></div>
+    </div></div>
   </div>
-
   <div class="rec-panel" id="panel-logs-range">
     <div class="rec-panel-head"><button class="rec-back" data-back="1">‹ назад</button><div class="rec-panel-title">Логи с выбором времени</div></div>
-    <div class="rec-panel-body">
-      <div class="log-form">
-        <div class="log-row">
-          <div class="log-field"><label>От (дата)</label><input type="date" id="lg-range-from-date"></div>
-          <div class="log-field"><label>От (время)</label><input type="time" id="lg-range-from-time" value="00:00"></div>
-        </div>
-        <div class="log-row">
-          <div class="log-field"><label>До (дата)</label><input type="date" id="lg-range-to-date"></div>
-          <div class="log-field"><label>До (время)</label><input type="time" id="lg-range-to-time" value="23:59"></div>
-        </div>
-        <div class="log-info" id="lg-range-count">Записей: —</div>
-        <div class="log-actions"><button id="lg-range-download">Всё (.txt)</button><button id="lg-range-download-json">Всё (.json)</button></div>
-        <div class="log-actions"><button id="lg-range-errors-download">Только ошибки (.txt)</button><button id="lg-range-errors-download-json">Только ошибки (.json)</button></div>
-      </div>
-    </div>
+    <div class="rec-panel-body"><div class="log-form">
+      <div class="log-row"><div class="log-field"><label>От (дата)</label><input type="date" id="lg-range-from-date"></div><div class="log-field"><label>От (время)</label><input type="time" id="lg-range-from-time" value="00:00"></div></div>
+      <div class="log-row"><div class="log-field"><label>До (дата)</label><input type="date" id="lg-range-to-date"></div><div class="log-field"><label>До (время)</label><input type="time" id="lg-range-to-time" value="23:59"></div></div>
+      <div class="log-info" id="lg-range-count">Записей: —</div>
+      <div class="log-actions"><button id="lg-range-download">Всё (.txt)</button><button id="lg-range-download-json">Всё (.json)</button></div>
+      <div class="log-actions"><button id="lg-range-errors-download">Только ошибки (.txt)</button><button id="lg-range-errors-download-json">Только ошибки (.json)</button></div>
+    </div></div>
   </div>
 </section>
-
 <div id="game-container"></div>
 <div id="fade-overlay"></div>
 <div id="white-overlay"></div>
-
 <script type="module">
 'use strict';
 window.__WM_BOOTED = true;
+const INDEX_VER = '26.12.26-r3';
 const L=(a,m,c,e,lv)=>{try{if(!window.WLogs)return;(lv==='error'?WLogs.error:lv==='warn'?WLogs.warn:lv==='debug'?WLogs.debug:WLogs.info)('index',a,m,c,e);}catch(x){}};
-L('boot','запуск приложения',["'use strict'"]);
+L('boot','запуск приложения, build '+INDEX_VER,["'use strict'"]);
 const $=id=>document.getElementById(id);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+{const rs=$('rec-sub');if(rs)rs.textContent+=' · build '+INDEX_VER;}
 let toastTimer=null;
 function showToast(t,ms=1600){const e=$('toast');if(!e)return;e.textContent=t;e.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>e.classList.remove('show'),ms);L('toast',t,['showToast'],null,'debug');}
 document.addEventListener('contextmenu',e=>e.preventDefault());
@@ -330,8 +266,17 @@ document.addEventListener('dragstart',e=>e.preventDefault());
 document.addEventListener('selectstart',e=>e.preventDefault());
 if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(e=>L('sw-register','SW не зарегистрирован',["register('./sw.js')"],e,'warn'));}
 
-/* ================= ДИСКЛЕЙМЕР: пути + фолбэк ================= */
-const DISC_PATHS=['./Текстуры/Логотип/Дисклеймер.jpg','./Текстуры/Меню/Дисклеймер.jpg','./Текстуры/Дисклеймер.jpg'];
+/* ★ запасные пути для проблемных файлов (регистр/расширение/старые папки) ★ */
+const ALTS={
+ pain:['./Звуки/Игрок/Больно.ogg','./Звуки/Игрок/Больно.OGG','./Звуки/Игрок/Больно.mp3','./Звуки/Игрок/Больно.wav'],
+ breath:['./Звуки/Игрок/Дыхание.ogg','./Звуки/Игрок/Дыхание.OGG','./Звуки/Игрок/Дыхание.mp3','./Звуки/Игрок/Дыхание.wav'],
+ menu_font:['./Текстуры/Меню/Шрифт.jpg','./Текстуры/Меню/Шрифт.JPG','./Текстуры/Меню/Шрифт.png','./Текстуры/Шрифт.jpg'],
+ load_theme:['./Звуки/Меню/Загрузка.mp3','./Звуки/Меню/Загрузка.MP3','./Звуки/Меню/Загрузка.ogg','./Звуки/Меню/Загрузка.wav'],
+ menu_theme:['./Звуки/Меню/Меню.mp3','./Звуки/Меню/Меню.MP3','./Звуки/Меню/Меню.ogg','./Звуки/Меню/Меню.opus'],
+ menu_disclaimer:['./Текстуры/Логотип/Дисклеймер.jpg','./Текстуры/Меню/Дисклеймер.jpg','./Текстуры/Дисклеймер.jpg'],
+ menu_l1:['./Текстуры/Логотип/L1-1.jpg','./Текстуры/Меню/L1-1.jpg','./Текстуры/L1-1.jpg']
+};
+const DISC_PATHS=ALTS.menu_disclaimer;
 let discI=0,discFailed=false;
 window.__discNext=(img)=>{
   discI++;
@@ -345,16 +290,23 @@ function discShowFallback(why){
   if(f)f.hidden=false;
   L('disc-fallback','дисклеймер текстом: '+why,['discShowFallback()'],null,'warn');
 }
+let l1I=0;
+window.__l1Next=(img)=>{
+  l1I++;
+  const P=ALTS.menu_l1;
+  if(l1I<P.length){img.src=P[l1I];L('l1-retry','пробую путь: '+P[l1I],['__l1Next()'],null,'warn');}
+  else L('l1-missing','L1 не найден ни по одному пути',['__l1Next()'],null,'warn');
+};
 
-/* ================= ★ ПРЕДЗАГРУЗКА критичных медиа ПРИ ВХОДЕ ★ ================= */
+/* предзагрузка критичных медиа при входе (с запасными путями) */
 const PRELOAD={blobs:new Map(),urls:new Map(),promise:null};
 const CRITICAL=[
-  {id:'logo_l1',   paths:['./Текстуры/Логотип/L1-1.jpg']},
-  {id:'disclaimer',paths:DISC_PATHS},
-  {id:'font_atlas',paths:['./Текстуры/Меню/Шрифт.jpg']},
-  {id:'load_music',paths:['./Звуки/Меню/Загрузка.mp3']},
-  {id:'menu_music',paths:['./Звуки/Меню/Меню.mp3']},
-  {id:'menu_logo', paths:['./Текстуры/Меню/Название.png']}
+ {id:'menu_l1',paths:ALTS.menu_l1},
+ {id:'menu_disclaimer',paths:ALTS.menu_disclaimer},
+ {id:'menu_font',paths:ALTS.menu_font},
+ {id:'load_theme',paths:ALTS.load_theme},
+ {id:'menu_theme',paths:ALTS.menu_theme},
+ {id:'menu_logo',paths:['./Текстуры/Меню/Название.png']}
 ];
 function preloadCritical(){
   L('preload-start','предзагрузка критичных медиа при входе: '+CRITICAL.length,['preloadCritical()']);
@@ -369,20 +321,19 @@ function preloadCritical(){
         L('preload-ok',c.id+' ← '+p+' ('+Math.round(b.size/1024)+' КБ)',['preloadCritical()'],null,'debug');
         try{
           const eng=window.SoundsEngine;
-          if(eng&&eng.ctx&&(c.id==='load_music'||c.id==='menu_music')){
+          if(eng&&eng.ctx&&(c.id==='load_theme'||c.id==='menu_theme')){
             eng.loadedBuffers=eng.loadedBuffers||{};
-            const key=c.id==='load_music'?'load_theme':'menu_theme';
-            if(!eng.loadedBuffers[key])eng.loadedBuffers[key]=await eng.ctx.decodeAudioData(await b.arrayBuffer());
+            if(!eng.loadedBuffers[c.id])eng.loadedBuffers[c.id]=await eng.ctx.decodeAudioData(await b.arrayBuffer());
           }
         }catch(e){}
         return;
       }catch(e){}
     }
-    L('preload-fail',c.id+' не предзагружен',['preloadCritical()'],null,'warn');
+    L('preload-fail',c.id+' не предзагружен ни по одному пути: '+c.paths.join(', '),['preloadCritical()'],null,'warn');
   }));
 }
 
-/* ================= «чёрная точка» через canvas ================= */
+/* «чёрная точка» через canvas */
 const BP_LEVEL=0.14;
 function blackPointSrc(img){
   const w=img.naturalWidth,h=img.naturalHeight;
@@ -408,18 +359,8 @@ async function bpSwap(imgEl,url){
     imgEl.dataset.bp='1';
     imgEl.src=data||url;
     L('bp-ok','чёрная точка применена: '+imgEl.id,['bpSwap()']);
-  }catch(e){
-    imgEl.src=url;
-    L('bp-fail','чёрная точка не применена: '+imgEl.id,[],e,'warn');
-  }
+  }catch(e){imgEl.src=url;L('bp-fail','чёрная точка не применена: '+imgEl.id,[],e,'warn');}
 }
-function bpOnLoad(imgId){
-  const img=$(imgId);if(!img)return;
-  const run=()=>{if(img.dataset.bp||String(img.src).startsWith('data:'))return;bpSwap(img,img.src);};
-  if(img.complete&&img.naturalWidth)run();
-  else img.addEventListener('load',run,{once:true});
-}
-bpOnLoad('img-l1');
 
 /* i18n / установка */
 const translations={
@@ -502,32 +443,38 @@ function encodeWAV(buf){
  for(let i=0;i<len;i++)for(let c=0;c<nCh;c++){const s=clamp(chans[c][i],-1,1);v.setInt16(off,s<0?s*0x8000:s*0x7FFF,true);off+=2;}
  return new Blob([ab],{type:'audio/wav'});}
 
-/* fetch с повторами */
+/* fetch с повторами + запасные пути */
 const MAX_RETRY=3;
-async function fetchWithRetry(url,onBytes){
+async function fetchWithRetry(url,onBytes,alts){
+ const list=[url,...(alts||[])];
  let lastErr=null;
- for(let a=0;a<MAX_RETRY;a++){
-  try{
-   const res=await fetch(url,{cache:'no-store'});
-   if(!res.ok){if(res.status===404){const e=new Error('404');e.missing=true;throw e;}lastErr=new Error('HTTP '+res.status);await sleep(400*(a+1));continue;}
-   if(!res.body){const b=await res.blob();if(onBytes)onBytes(b.size);return b;}
-   const rd=res.body.getReader(),chunks=[];let got=0;
-   for(;;){const{done,value}=await rd.read();if(done)break;chunks.push(value);got+=value.length;if(onBytes)onBytes(value.length);}
-   return new Blob(chunks);
-  }catch(e){lastErr=e;if(e.missing)throw e;await sleep(400*(a+1));}
+ for(const u of list){
+  for(let a=0;a<MAX_RETRY;a++){
+   try{
+    const res=await fetch(u,{cache:'no-store'});
+    if(!res.ok){if(res.status===404){lastErr=new Error('404 '+u);break;}lastErr=new Error('HTTP '+res.status);await sleep(400*(a+1));continue;}
+    if(!res.body){const b=await res.blob();if(onBytes)onBytes(b.size);if(u!==url)L('alt-ok','взято с запасного пути: '+u,['fetchWithRetry()'],null,'warn');return b;}
+    const rd=res.body.getReader(),chunks=[];let got=0;
+    for(;;){const{done,value}=await rd.read();if(done)break;chunks.push(value);got+=value.length;if(onBytes)onBytes(value.length);}
+    if(u!==url)L('alt-ok','взято с запасного пути: '+u,['fetchWithRetry()'],null,'warn');
+    return new Blob(chunks);
+   }catch(e){lastErr=e;if(/404/.test(e.message||''))break;await sleep(400*(a+1));}
+  }
  }
- throw lastErr||new Error('fetch fail');
+ const e=lastErr||new Error('fetch fail');
+ if(/404/.test(e.message||''))e.missing=true;
+ throw e;
 }
 function classifyError(e){if(!e)return 'unknown';if(e.missing||/404/.test(e.message||''))return 'missing';if(!navigator.onLine||/network|Failed to fetch|Load failed/i.test(e.message||''))return 'offline';return 'storage';}
 
-/* меловой шрифт загрузки (атлас берём из предзагрузки) */
+/* меловой шрифт загрузки */
 const CHALK={
  ready:false,img:null,map:new Map(),cache:new Map(),medH:40,brightBg:false,
  ROWS:['АБВГДЕЁЖЗИЙК','ЛМНОПРСТУФХЦ','ЧШЩЪЫЬЭЮЯ','0123456789','.!?:;-_()"\u2019/+=*%№'],
  norm(s){return String(s).toUpperCase().replace(/,/g,'.').replace(/[–—]/g,'-').replace(/[«»]/g,'"').replace(/\u2018/g,'\u2019');},
  async init(){
   if(this.ready)return true;
-  const url=PRELOAD.urls.get('font_atlas')||(window.GameAssets&&window.GameAssets.menu_font)||'./Текстуры/Меню/Шрифт.jpg';
+  const url=PRELOAD.urls.get('menu_font')||(window.GameAssets&&window.GameAssets.menu_font)||'./Текстуры/Меню/Шрифт.jpg';
   const img=new Image();
   try{await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=url;});}
   catch(e){L('chalk-fail','атлас не загружен',[],e,'warn');return false;}
@@ -651,7 +598,7 @@ $('load-retry').addEventListener('click',()=>{L('load-retry','повтор',["lo
 window.addEventListener('offline',()=>{L('net-offline','сеть потеряна',[],null,'warn');if($('loading-screen').classList.contains('active')&&!LOAD_FAILED){LOAD_PAUSED=true;setStatus('Нет соединения...');pentStopSmooth();}});
 window.addEventListener('online',()=>{L('net-online','сеть восстановлена');if($('loading-screen').classList.contains('active')&&LOAD_PAUSED&&!LOAD_FAILED){LOAD_PAUSED=false;setStatus('Продолжаем...');pentStart();}});
 
-/* музыка загрузки: цикл, фейд 1.5 с */
+/* музыка загрузки */
 const LOAD_MUSIC={running:false,src:null,gain:null,buf:null};
 const LM_FADE=1.5;
 async function startLoadMusic(){
@@ -660,16 +607,18 @@ async function startLoadMusic(){
  if(!eng||!eng.ctx){L('load-music-fail','нет AudioContext',[],null,'warn');return;}
  let buf=(eng.loadedBuffers&&eng.loadedBuffers['load_theme'])||null;
  if(!buf){
-  const pb=PRELOAD.blobs.get('load_music');
+  const pb=PRELOAD.blobs.get('load_theme');
   if(pb){try{buf=await eng.ctx.decodeAudioData(await pb.arrayBuffer());eng.loadedBuffers=eng.loadedBuffers||{};eng.loadedBuffers['load_theme']=buf;}catch(e){}}
  }
  if(!buf){
   try{
-   const r=await fetch('./Звуки/Меню/Загрузка.mp3',{cache:'default'});
-   if(!r.ok)throw new Error('HTTP '+r.status);
+   let r=null,used='';
+   for(const p of ALTS.load_theme){const q=await fetch(p,{cache:'default'});if(q.ok){r=q;used=p;break;}}
+   if(!r)throw new Error('404 all');
    buf=await eng.ctx.decodeAudioData(await r.arrayBuffer());
    eng.loadedBuffers=eng.loadedBuffers||{};eng.loadedBuffers['load_theme']=buf;
-  }catch(e){L('load-music-fail','Загрузка.mp3 не получена',[],e,'warn');return;}
+   L('load-music-src','музыка загрузки взята: '+used,['startLoadMusic()']);
+  }catch(e){L('load-music-fail','Загрузка.mp3 не получена ни по одному пути',[],e,'warn');return;}
  }
  LOAD_MUSIC.buf=buf;LOAD_MUSIC.running=true;
  const playOnce=()=>{
@@ -718,7 +667,6 @@ async function runLoader(){
  const sndTot=queue.filter(i=>i.kind==='audio').length,texTot=queue.length-sndTot;
  let sndDone=0,texDone=0;
  const bump=it=>{if(it.kind==='audio')sndDone++;else texDone++;setCounts(sndDone,sndTot,texDone,texTot);};
-
  setStatus('Проверка...');setCounts(0,sndTot,0,texTot);setMB(0,0);
  const needDownload=[];
  for(const it of queue){
@@ -737,7 +685,6 @@ async function runLoader(){
   }
  }
  L('phase-check','из кэша: '+(sndDone+texDone)+', докачать: '+needDownload.length,['runLoader']);
-
  if(needDownload.length){
   const sessionTotal=needDownload.reduce((s,i)=>s+(i.size||0),0);
   let sessionBytes=0;
@@ -748,14 +695,13 @@ async function runLoader(){
    const it=needDownload[i];
    setStatus('Скачивание ['+(i+1)+'/'+needDownload.length+'] '+it.type);
    let blob=null;
-   try{blob=await fetchWithRetry(it.url,n=>{sessionBytes+=n;setMB(sessionBytes,sessionTotal);});}
-   catch(e){const k=classifyError(e);if(k==='missing'){MISSING.push(it.url);L('file-404','нет файла: '+it.url,[],e,'warn');continue;}showLoadError(k,it.url);return;}
+   try{blob=await fetchWithRetry(it.url,n=>{sessionBytes+=n;setMB(sessionBytes,sessionTotal);},ALTS[it.id]);}
+   catch(e){const k=classifyError(e);if(k==='missing'){MISSING.push(it.url);L('file-404','нет файла ни по одному пути: '+[it.url,...(ALTS[it.id]||[])].join(', '),[],e,'warn');continue;}showLoadError(k,it.url);return;}
    await putAsset({id:it.id,url:it.url,kind:it.kind,srcSize:blob.size,blob,blobIsWav:it.kind==='audio'?isWavUrl(it.url):true,t:Date.now()});
    bump(it);setMB(sessionBytes,sessionTotal);
   }
   setMB(0,0);
  }
-
  if(!window.SoundsEngine||!window.SoundsEngine.ctx)await safeInitAudio();
  const eng=window.SoundsEngine;
  const toDecode=[];
@@ -778,7 +724,6 @@ async function runLoader(){
    await sleep(0);
   }
  }
-
  setStatus('Сохранение...');
  try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist();}catch(e){}
  try{
@@ -786,7 +731,6 @@ async function runLoader(){
   for(const it of queue){const r=await getAsset(it.id);if(r)map[it.id]={src:r.srcSize||0,wav:r.wavSize||0,fmt:r.blobIsWav?'wav':'orig'};}
   await putAsset({id:'__sizes__',map,t:Date.now(),blob:new Blob([JSON.stringify(map)],{type:'application/json'})});
  }catch(e){}
-
  setStatus('Проверка...');
  let sndOk=0,texOk=0;
  for(const it of queue){
@@ -802,7 +746,6 @@ async function runLoader(){
   }else texOk++;
  }
  setCounts(sndOk,sndTot,texOk,texTot);
-
  setStatus('Подготовка...');
  window.GameAssets=window.GameAssets||{};
  window.WM_MISSING=MISSING;
@@ -818,9 +761,9 @@ async function runLoader(){
   }
   await sleep(0);
  }
- if(MISSING.length){setStatus('Готово · нет на сервере: '+MISSING.length);L('load-missing','отсутствуют: '+MISSING.join(', '),['runLoader'],null,'warn');}
+ if(MISSING.length){setStatus('Готово · нет на сервере: '+MISSING.length);L('load-missing','отсутствуют по всем путям: '+MISSING.join(', '),['runLoader'],null,'warn');}
  else setStatus('Готово!');
- L('load-done','кэш готов: '+sndOk+'/'+sndTot+' звук, '+texOk+'/'+texTot+' текстур',['runLoader']);
+ L('load-done','кэш готов: '+sndOk+'/'+sndTot+' звук, '+texOk+'/'+texTot+' текстур, build '+INDEX_VER,['runLoader']);
 }
 
 /* ВОССТАНОВЛЕНИЕ */
@@ -843,28 +786,35 @@ async function recAction(act){
  else if(act==='save-logs-range')openLogsPanelRange();
 }
 document.querySelectorAll('.rec-btn').forEach(b=>{if(b.dataset.rec)b.addEventListener('click',()=>recAction(b.dataset.rec));});
+/* ★ медиа-панель: сначала открываем IDB, показываем формат + вес из манифеста + вес в кэше ★ */
 async function renderMediaList(){
  const host=$('media-list');host.innerHTML='<div class="media-summary">Чтение load.json и кэша...</div>';
  try{
+  await initDB();
   const queue=await buildQueue();const recs=await allRecords();const m=new Map(recs.map(r=>[r.id,r]));
-  let sndReady=0,sndTotal=0,texReady=0,texTotal=0,bytes=0;const folders={};
+  let sndReady=0,sndTotal=0,texReady=0,texTotal=0,bytes=0,wavCount=0;const folders={};
   for(const it of queue){
    const rec=m.get(it.id);const has=!!rec&&!!rec.blob&&rec.blob.size>16;
-   if(has)bytes+=rec.blob.size;
+   if(has){bytes+=rec.blob.size;if(rec.blobIsWav)wavCount++;}
    if(it.kind==='audio'){sndTotal++;if(has)sndReady++;}else{texTotal++;if(has)texReady++;}
    const parts=it.url.replace(/^\.\//,'').split('/');const f=parts.slice(0,-1).join('/')||'корень';
-   (folders[f]=folders[f]||[]).push({name:parts[parts.length-1],has,wav:!!(rec&&rec.blobIsWav),cached:rec?rec.blob.size:0});
+   (folders[f]=folders[f]||[]).push({name:parts[parts.length-1],ext:(parts[parts.length-1].split('.').pop()||'').toUpperCase(),has,wav:!!(rec&&rec.blobIsWav),msize:it.size,csize:rec&&rec.blob?rec.blob.size:0});
   }
-  let html='<div class="media-summary"><b style="color:#88ccff">🔊 Звуки:</b> '+sndReady+'/'+sndTotal+' · <b style="color:#ffcc88">🖼 Текстуры:</b> '+texReady+'/'+texTotal+'<br><span style="color:#888">Кэш (WAV): '+(bytes/1048576).toFixed(1)+' МБ</span></div>';
+  const fmtB=b=>{const kb=b/1024;return kb>=1024?(kb/1024).toFixed(2)+' МБ':kb.toFixed(0)+' КБ';};
+  let html='<div class="media-summary"><b style="color:#88ccff">🔊 Звуки:</b> '+sndReady+'/'+sndTotal+' · <b style="color:#ffcc88">🖼 Текстуры:</b> '+texReady+'/'+texTotal+' · WAV: '+wavCount+'<br><span style="color:#888">В кэше: '+fmtB(bytes)+(bytes===0?' (кэш пуст: медиа ещё не загружались или очищены)':'')+'</span><br><span style="color:#666">build '+INDEX_VER+'</span></div>';
   for(const f of Object.keys(folders).sort()){
    html+='<div class="media-folder"><div class="media-folder-name">📁 '+f+' ('+folders[f].length+')</div>';
    for(const mm of folders[f]){
-    const kb=mm.cached/1024;const sz=kb>=1024?(kb/1024).toFixed(2)+' МБ':kb.toFixed(0)+' КБ';
-    html+='<div class="media-row '+(mm.has?'ok':'no')+'"><span class="media-name">'+mm.name+(mm.wav?' [wav]':'')+'</span><span class="media-size">'+(mm.has?sz:'—')+'</span><span class="media-state">'+(mm.has?'✓ есть':'✕ нет')+'</span></div>';
+    html+='<div class="media-row '+(mm.has?'ok':'no')+'">'
+     +'<span class="media-name">'+mm.name+'</span>'
+     +'<span class="media-fmt">'+mm.ext+(mm.wav?'→WAV':'')+'</span>'
+     +'<span class="media-size">'+(mm.has?fmtB(mm.csize):fmtB(mm.msize)+' (ман.)')+'</span>'
+     +'<span class="media-state">'+(mm.has?(mm.wav?'✓ кэш WAV':'✓ кэш'):'✕ нет')+'</span></div>';
    }
    html+='</div>';
   }
   host.innerHTML=html;
+  L('media-list','панель медиа: кэш '+fmtB(bytes)+', звуков '+sndReady+'/'+sndTotal+', текстур '+texReady+'/'+texTotal,['renderMediaList()']);
  }catch(e){host.innerHTML='<div class="media-summary" style="color:#ff6b6b">Ошибка: '+(e.message||e)+'</div>';}
 }
 
@@ -894,35 +844,32 @@ $('lg-range-errors-download-json').addEventListener('click',withBusy($('lg-range
 let afterInstallPending=false;
 function runAfterInstall(){if(afterInstallPending)return;afterInstallPending=true;bootSequence();}
 function enterImmersive(){try{if(isMobile()&&isPWA()&&document.documentElement.requestFullscreen&&!document.fullscreenElement){document.documentElement.requestFullscreen().catch(()=>{});}}catch(e){}}
-
 async function bootSequence(){
  const fade=$('fade-overlay');
  enterImmersive();safeInitAudio().catch(()=>{});
-
  if(fade){fade.style.transition='opacity 1.5s ease-in-out';fade.style.opacity='1';}
  await sleep(1500);if(FROZEN)return;
-
- /* ★ ждём предзагрузку (макс 3.5 c) и подставляем готовый дисклеймер ДО показа ★ */
  try{await Promise.race([PRELOAD.promise,sleep(3500)]);}catch(e){}
  const dImg=$('disclaimer-img');
- const dUrl=PRELOAD.urls.get('disclaimer');
+ const dUrl=PRELOAD.urls.get('menu_disclaimer');
  if(dImg&&dUrl&&!dImg.dataset.bp){
   try{await Promise.race([bpSwap(dImg,dUrl),sleep(1200)]);}catch(e){}
  }
  activateScreen('disclaimer-screen');
- L('disc-shown','дисклеймер показан: src='+(dImg?String(dImg.src).slice(0,26):'?')+' complete='+(dImg?dImg.complete:'?')+' nw='+(dImg?dImg.naturalWidth:'?')+' preload='+(dUrl?'да':'нет'],['bootSequence()']);
- setTimeout(()=>{const img=$('disclaimer-img');if(img&&(!img.complete||!img.naturalWidth))discShowFallback('таймаут 2.5 c');},2500);
+ L('disc-shown','дисклеймер показан: src='+(dImg?String(dImg.src).slice(0,26):'?')+' complete='+(dImg?dImg.complete:'?')+' nw='+(dImg?dImg.naturalWidth:'?')+' preload='+(dUrl?'да':'нет')+' build='+INDEX_VER,['bootSequence()']);
+ setTimeout(()=>{
+  const img=$('disclaimer-img');
+  if(img&&(!img.complete||!img.naturalWidth||img.style.display==='none'))discShowFallback('таймаут 2.5 c / невидим');
+ },2500);
  if(fade){fade.style.transition='opacity .6s ease';fade.style.opacity='0';}
  await sleep(300);await sleep(2400);if(FROZEN)return;
  const dEl=$('disclaimer-screen');if(dEl)dEl.classList.add('glitch-on');
  await sleep(400);
-
  await new Promise(res=>{let done=false;const f=()=>{if(done)return;done=true;document.removeEventListener('pointerdown',f);document.removeEventListener('keydown',f);res();};document.addEventListener('pointerdown',f);document.addEventListener('keydown',f);});
  if(FROZEN)return;
  if(dEl)dEl.classList.remove('glitch-on');
  if(dEl)dEl.classList.add('out');
  await sleep(350);
-
  activateScreen('loading-screen');
  try{await Promise.race([CHALK.init(),sleep(3000)]);}catch(e){}
  setStatus('Проверка...');
@@ -931,20 +878,16 @@ async function bootSequence(){
  try{await runLoader();}
  catch(e){L('load-fatal','фатальная ошибка загрузки',['runLoader()'],e,'error');showLoadError(classifyError(e));return;}
  if(LOAD_FAILED)return;
-
  await sleep(600);
  stopLoadMusic();
  pentStopSmooth();
  await sleep(900);
-
  if(fade){fade.style.display='block';fade.style.transition='opacity 1.5s ease-in-out';fade.style.opacity='1';}
  L('finish-black','экран плавно чернеет 1.5с',['fade-overlay.opacity = 1']);
  await sleep(1500);
-
  activateScreen(null);
  const gc=$('game-container');if(gc)gc.classList.add('active');
  L('boot-complete','загрузка завершена, передаём управление меню');
-
  try{
   const mod=await import('./Блоки/menu.js');
   if(mod&&mod.Menu){
@@ -958,14 +901,12 @@ async function bootSequence(){
   if(window.WError&&window.WError.blockLoad)WError.blockLoad('menu.js',e);
  }
 }
-
 async function startApp(){
- L('start-app','старт последовательности',['startApp()']);
- /* ★ предзагрузка стартует СРАЗУ при входе, параллельно L1 ★ */
+ L('start-app','старт последовательности, build '+INDEX_VER,['startApp()']);
  PRELOAD.promise=preloadCritical();
  PRELOAD.promise.then(()=>{
   const il=$('img-l1');
-  const u=PRELOAD.urls.get('logo_l1');
+  const u=PRELOAD.urls.get('menu_l1');
   if(il&&u&&!il.complete&&!il.dataset.bp)bpSwap(il,u);
  });
  if(sessionStorage.getItem('wm_boot_recovery')==='1'){

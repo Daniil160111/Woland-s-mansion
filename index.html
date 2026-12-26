@@ -41,7 +41,8 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #footer-credit{position:absolute;bottom:15px;width:100%;text-align:center;font-size:12px;color:#555;}
 #install-btn,#install-skip{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
-#disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
+/* ★ ИСПРАВЛЕНО: position:fixed (было position:relative) — иначе #disclaimer-screen схлопывался в 0×0 и давал чёрный экран ★ */
+#disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:fixed;transition:opacity .3s ease,visibility .3s ease;}
 .disc-wrap{position:absolute;inset:0;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;}
 #disclaimer-screen.glitch-on::before{content:'';position:absolute;inset:0;z-index:2;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.09) 0 1px,transparent 1px 3px);opacity:.55;animation:disc-scanlines .18s steps(2) infinite;mix-blend-mode:overlay;}
@@ -248,7 +249,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 <script type="module">
 'use strict';
 window.__WM_BOOTED = true;
-const INDEX_VER = '26.12.26-r4';
+const INDEX_VER = '26.12.26-r5';
 const L=(a,m,c,e,lv)=>{try{if(!window.WLogs)return;(lv==='error'?WLogs.error:lv==='warn'?WLogs.warn:lv==='debug'?WLogs.debug:WLogs.info)('index',a,m,c,e);}catch(x){}};
 L('boot','запуск приложения, build '+INDEX_VER,["'use strict'"]);
 const $=id=>document.getElementById(id);
@@ -683,7 +684,8 @@ async function runLoader(){
   if(it.kind==='audio'){
    if(fmt==='other'){await deleteAsset(it.id);needDownload.push(it);continue;}
    if(rec.blobIsWav&&fmt==='wav'&&sizeOk(rec.srcSize||rec.blob.size,it.size)){bump(it);continue;}
-   if(!rec.blobIsWav&&(fmt==='mp3'||fmt==='ogg'||fmt==='opus'))continue;
+   /* ★ ИСПРАВЛЕНО: было `continue` без bump(it) → счётчик «Звуки 0/N» в фазе Проверки ★ */
+   if(!rec.blobIsWav&&(fmt==='mp3'||fmt==='ogg'||fmt==='opus')){bump(it);continue;}
    await deleteAsset(it.id);needDownload.push(it);
   }else{
    if((fmt==='jpg'||fmt==='png')&&sizeOk(rec.blob.size,it.size)){bump(it);continue;}

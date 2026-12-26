@@ -1,10 +1,12 @@
-// Блоки/menu.js · v26 «Smooth & Clean»
+// Блоки/menu.js · v27 «Mystical Glitch»
 // ============================================================================
-// Меню: ГЛАВНОЕ / ИГРАТЬ / НАСТРОЙКИ. Шрифт: атлас Шрифт.jpg (авто-разбиение).
-// Футер + версия: системный шрифт телефона. Фон: слайдшоу Фон1..20 (рандом,
-// 1.5–2.5 c, без повторов ≥10 c), зерно/фликер/скан/виньетка.
-// Музыка: одна, цикл, затухание 2 c. Авто-подгон масштаба: ничего не налезает.
-// v26: чистый скроллбар, плавные анимации, dim 50%, generation-guard, _fit без мига.
+// v27: 
+// - Анимации через @keyframes (не transition) + reflow → надёжно работают
+// - Буферы +100мс → ничего не «замерзает» и не пропадает резко
+// - Тоннельный эффект в настройках (backdrop-filter + mask)
+// - Глитч + красное свечение на выбранной сложности
+// - Voland-flash 20% при нажатии ИГРАТЬ (~16мс, 1 кадр @60Hz)
+// - Импорт game.js с fallback game1.js
 // ============================================================================
 import { Settings } from '../Фон/settings-manager.js';
 
@@ -17,6 +19,14 @@ const T_FADE = 550;
 const SLIDE_MIN = 1500;
 const SLIDE_MAX = 2500;
 const NO_REPEAT = 6;
+
+/* ★ Тайминги анимаций (мс) — согласованы с @keyframes в CSS ★ */
+const ANIM = {
+  OUT_DUR: 450, OUT_STAGGER: 45, OUT_BUF: 90,
+  IN_DUR: 600,  IN_STAGGER: 50,  IN_BUF: 130
+};
+const VOLAND_FLASH_CHANCE = 0.2; // 20%
+const VOLAND_FLASH_MS = 16;      // ~1 кадр @60Hz, 2 кадра @120Hz
 
 const DIFFS = [
   { id: 'easy',     label: 'ЛЁГКИЙ' },
@@ -56,9 +66,7 @@ const L = (a, m, c, e, lv) => {
   } catch (x) {}
 };
 
-/* ============================================================================
-   ★ МЕЛОВОЙ ШРИФТ из атласа
-============================================================================ */
+/* ================= МЕЛОВОЙ ШРИФТ ================= */
 const CHALK = {
   ready: false, img: null, map: new Map(), cache: new Map(), medH: 40, brightBg: false,
   ROWS: ['АБВГДЕЁЖЗИЙК', 'ЛМНОПРСТУФХЦ', 'ЧШЩЪЫЬЭЮЯ', '0123456789', '.!?:;-_()"\u2019/+=*%№'],
@@ -371,12 +379,12 @@ export const Menu = {
     window.addEventListener('resize', this._onRz = () => {
       clearTimeout(this._rzT);
       this._rzT = setTimeout(() => {
-        if (!this.isMounted) return;
-        if (!this._leaving) this.renderScreen(this.screen, false);
+        if (!this.isMounted || this._leaving) return;
+        this.renderScreen(this.screen, false);
       }, 320);
     }, { passive: true });
 
-    L('menu-start', 'меню v26 смонтировано', ['Menu.start()']);
+    L('menu-start', 'меню v27 смонтировано', ['Menu.start()']);
   },
 
   /* ================= ФОН ================= */
@@ -431,20 +439,17 @@ export const Menu = {
     }, 110);
   },
 
-  /* ★ авто-подгон: контент не влезает → плавно масштабируем целиком ★ */
   _fit() {
     if (!this.isMounted || !this.root) return;
     const wrap = this.root.querySelector('.wm-screen-wrap');
     const box = this.root.querySelector('#wm-content');
     if (!wrap || !box) return;
-    /* ★ scrollHeight НЕ зависит от CSS-трансформа, поэтому НЕ сбрасываем transform перед замером ★ */
     const avail = wrap.clientHeight;
     const need = box.scrollHeight;
     let s = 1;
     if (avail > 40 && need > avail) s = clamp(avail / need, 0.6, 1);
     box.style.transformOrigin = 'top center';
     box.style.transform = s < 0.999 ? ('scale(' + s.toFixed(3) + ')') : '';
-    if (s < 0.999) L('menu-fit', 'контент уменьшен до ' + s.toFixed(2) + ' (нужно ' + need + ' из ' + avail + ')', ['_fit()'], null, 'debug');
   },
 
   /* ================= ЭКРАНЫ ================= */
@@ -500,33 +505,38 @@ export const Menu = {
           box.appendChild(wrap);
         });
       }
+
       const items = [...box.querySelectorAll('.wm-item')];
-      if (animateIn) {
-        items.forEach((el, i) => { el.style.transitionDelay = (i * 70) + 'ms'; el.classList.add('pre'); });
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          if (gen !== this._renderGen) return;
-          items.forEach(el => el.classList.remove('pre'));
-        }));
+      if (animateIn && items.length) {
+        /* ★ Надёжная IN-анимация через @keyframes + reflow ★ */
+        this._fit(); // подгон до анимации (базовая раскладка)
+        items.forEach((el, i) => { el.style.animationDelay = (i * ANIM.IN_STAGGER) + 'ms'; el.classList.add('enter'); });
+        void box.offsetHeight; // принудительный reflow → анимация точно стартует
+        const totalIn = items.length * ANIM.IN_STAGGER + ANIM.IN_DUR + ANIM.IN_BUF;
         this._later(() => {
           if (gen !== this._renderGen) return;
-          items.forEach(el => { el.style.transitionDelay = '0ms'; });
-        }, items.length * 70 + 570);
-        this._animLock = performance.now() + items.length * 70 + 570;
+          items.forEach(el => { el.classList.remove('enter'); el.style.animationDelay = ''; });
+          this._fit();
+        }, totalIn);
+        this._animLock = performance.now() + totalIn + 80;
       }
       this.screen = name;
-      requestAnimationFrame(() => { if (gen === this._renderGen) this._fit(); });
-      this._later(() => { if (gen === this._renderGen) this._fit(); }, 420);
       L('menu-screen', 'экран: ' + name, ['renderScreen()'], null, 'debug');
     };
 
     if (old.length && animateIn) {
-      this._animLock = performance.now() + old.length * 60 + 470 + 100;
-      old.forEach((el, i) => { el.style.transitionDelay = ((old.length - 1 - i) * 60) + 'ms'; el.classList.add('out'); });
+      /* ★ Надёжная OUT-анимация: увеличенный буфер → ничего не «замерзает» ★ */
+      const outTotal = (old.length - 1) * ANIM.OUT_STAGGER + ANIM.OUT_DUR + ANIM.OUT_BUF;
+      this._animLock = performance.now() + outTotal + 100;
+      old.forEach((el, i) => {
+        el.style.animationDelay = ((old.length - 1 - i) * ANIM.OUT_STAGGER) + 'ms';
+        el.classList.add('out');
+      });
       this._later(() => {
         if (gen !== this._renderGen) return;
-        old.forEach(el => { el.style.transitionDelay = '0ms'; });
+        old.forEach(el => { el.classList.remove('out'); el.style.animationDelay = ''; });
         build();
-      }, old.length * 60 + 470);
+      }, outTotal);
     } else build();
   },
 
@@ -534,8 +544,15 @@ export const Menu = {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'wm-btn' + (opt.accent ? ' accent' : '') + (opt.small ? ' small' : '');
-    setChalk(b, text, { size: opt.size || 20, color: opt.accent ? '#ffd9d9' : opt.small ? '#b9b9b9' : '#d6d6d6', glow: opt.accent ? 8 : 4 });
-    b.onclick = () => { if (performance.now() < this._animLock || this._leaving) return; this._vibrate(8); sfx('btn_click'); this._action(act); };
+    setChalk(b, text, {
+      size: opt.size || 20,
+      color: opt.accent ? '#ffd9d9' : opt.small ? '#b9b9b9' : '#d6d6d6',
+      glow: opt.accent ? 8 : 4
+    });
+    b.onclick = () => {
+      if (performance.now() < this._animLock || this._leaving) return;
+      this._vibrate(8); sfx('btn_click'); this._action(act);
+    };
     return b;
   },
   _diffBtn(d) {
@@ -543,7 +560,13 @@ export const Menu = {
     b.type = 'button';
     b.className = 'wm-btn diff' + (this.diffSel === d.id ? ' sel' : '') + (d.secret ? ' secret' : '');
     b.dataset.diff = d.id;
-    setChalk(b, d.label, { size: SZ.diff(), color: this.diffSel === d.id ? '#ffffff' : d.secret ? '#a9a9b8' : '#c9c9c9', glow: this.diffSel === d.id ? 9 : 3 });
+    const paint = (on) => setChalk(b, d.label, {
+      size: SZ.diff(),
+      color: on ? '#ff3333' : (d.secret ? '#a9a9b8' : '#c9c9c9'),
+      glow: on ? 16 : 3,
+      glowColor: on ? 'rgba(255,30,30,.95)' : 'rgba(255,255,255,.4)'
+    });
+    paint(this.diffSel === d.id);
     b.onclick = () => {
       if (performance.now() < this._animLock) return;
       this._vibrate(8); sfx('btn_select');
@@ -553,7 +576,12 @@ export const Menu = {
         const on = x.dataset.diff === d.id;
         x.classList.toggle('sel', on);
         const dd = DIFFS.find(q => q.id === x.dataset.diff);
-        setChalk(x, dd.label, { size: SZ.diff(), color: on ? '#ffffff' : dd.secret ? '#a9a9b8' : '#c9c9c9', glow: on ? 9 : 3 });
+        setChalk(x, dd.label, {
+          size: SZ.diff(),
+          color: on ? '#ff3333' : (dd.secret ? '#a9a9b8' : '#c9c9c9'),
+          glow: on ? 16 : 3,
+          glowColor: on ? 'rgba(255,30,30,.95)' : 'rgba(255,255,255,.4)'
+        });
       });
       this._fit();
     };
@@ -583,7 +611,6 @@ export const Menu = {
     return wrap;
   },
 
-  /* ★ скроллбар: чистый минималистичный, трек-подложка + аккуратный бегунок ★ */
   _bindScroll(sc, track, thumb) {
     const inner = sc.querySelector('.wm-scroll-inner');
     const update = () => {
@@ -642,6 +669,22 @@ export const Menu = {
     this._toastT = setTimeout(() => t.classList.remove('show'), 2400);
   },
 
+  /* ★ Voland-flash: 20% шанс, ~16мс (1 кадр @60Hz / 2 кадра @120Hz) ★ */
+  _volandFlash() {
+    if (Math.random() > VOLAND_FLASH_CHANCE) return;
+    const src = (window.GameAssets && window.GameAssets.voland_portrait) || './Текстуры/Воланд/Воланд.png';
+    const flash = document.createElement('div');
+    flash.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#000;pointer-events:none;overflow:hidden;';
+    const img = document.createElement('img');
+    img.src = src;
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
+    img.onerror = () => { /* нет картинки — тихо пропускаем */ flash.remove(); };
+    flash.appendChild(img);
+    document.body.appendChild(flash);
+    setTimeout(() => { try { flash.remove(); } catch (e) {} }, VOLAND_FLASH_MS);
+    L('voland-flash', 'Воланд-флеш показан (' + VOLAND_FLASH_MS + 'мс)', ['_volandFlash()'], null, 'debug');
+  },
+
   _action(act) {
     if (this._leaving) return;
     if (act === 'play') this.renderScreen('play');
@@ -655,7 +698,7 @@ export const Menu = {
     this._later(async () => {
       try {
         const mod = await import('./about.js');
-        if (mod && mod.About) { this.isMounted = false; mod.About.start(); return; }
+        if (mod && (mod.About || mod.default)) { this.isMounted = false; (mod.About || mod.default).start(); return; }
         throw new Error('no About');
       } catch (e) {
         L('about-missing', 'блок about.js ещё не создан', [], e, 'warn');
@@ -665,22 +708,36 @@ export const Menu = {
     }, 700);
   },
   async _startGame() {
-    this._leaving = true; sfx('transition'); stopMenuMusic(1.0); this._fadeOutRoot();
+    this._leaving = true;
+    /* ★ 20% шанс на «скример» Воланда, ~16мс (1 кадр) ★ */
+    this._volandFlash();
+    sfx('transition'); stopMenuMusic(1.0); this._fadeOutRoot();
     this._later(async () => {
       try {
-        const mod = await import('./game1.js');
-        if (mod && mod.Game1) {
-          this.isMounted = false; this._clearTimers();
-          try { window.removeEventListener('resize', this._onRz); } catch (e) {}
-          await mod.Game1.start({ difficulty: this.diffSel, seed: (Date.now() ^ (Math.random() * 1e9)) >>> 0, variant: 'classic' });
-          L('menu-to-game', 'запуск game1.js: ' + this.diffSel, ["Game1.start()"]);
-          return;
+        /* ★ Грузим game.js (fallback на game1.js если не найден) ★ */
+        let mod;
+        try {
+          mod = await import('./game.js');
+          L('game-loaded', 'game.js загружен', ["import('./game.js')"]);
+        } catch (e1) {
+          L('game-js-fail', 'game.js не найден, пробую game1.js', [], e1, 'warn');
+          mod = await import('./game1.js');
+          L('game1-loaded', 'game1.js загружен (fallback)', ["import('./game1.js')"]);
         }
-        throw new Error('no Game1');
+        const Game = mod && (mod.Game || mod.Game1) || null;
+        if (!Game) throw new Error('no Game/Game1 export');
+        this.isMounted = false; this._clearTimers();
+        try { window.removeEventListener('resize', this._onRz); } catch (e) {}
+        await Game.start({
+          difficulty: this.diffSel,
+          seed: (Date.now() ^ (Math.random() * 1e9)) >>> 0,
+          variant: 'classic'
+        });
+        L('menu-to-game', 'запуск игры: ' + this.diffSel, ["Game.start()"]);
       } catch (e) {
-        L('game-missing', 'game1.js не стартовал', [], e, 'error');
+        L('game-missing', 'игра не стартовала', [], e, 'error');
         this._leaving = false; this.root.style.opacity = '1'; startMenuMusic();
-        if (window.WError && window.WError.blockLoad) WError.blockLoad('game1.js', e);
+        if (window.WError && window.WError.blockLoad) WError.blockLoad('game.js', e);
       }
     }, 700);
   },
@@ -703,7 +760,6 @@ const CSS_TEXT = `
 .wm-bg-flick{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;}
 .wm-bg-vign{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 40%,rgba(0,0,0,.74) 100%);pointer-events:none;}
 .wm-dim{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .6s ease;pointer-events:none;z-index:2;}
-/* ★ ИСПРАВЛЕНО: dim 50% вместо 30% ★ */
 #wm-root.dim .wm-dim{opacity:.5;}
 
 .wm-stage{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top) + 2.5vh) 0 0;}
@@ -716,18 +772,42 @@ const CSS_TEXT = `
 .wm-title{margin-bottom:.2vh;animation:wm-flick 4s infinite;}
 @keyframes wm-flick{0%,100%{opacity:1;}92%{opacity:1;}93%{opacity:.55;}94%{opacity:1;}97%{opacity:.7;}98%{opacity:1;}}
 
-/* ★ ИСПРАВЛЕНО: плавнее переходы (in .55s, out .45s, stagger 60/70ms) ★ */
-.wm-item{opacity:1;transform:none;transition:opacity .55s cubic-bezier(.22,.61,.36,1),transform .55s cubic-bezier(.22,.61,.36,1);}
-.wm-item.pre{opacity:0;transform:translateY(14px) scale(.985);}
-.wm-item.out{opacity:0;transform:translateY(8px) scale(.995);transition-duration:.45s,.45s;}
+/* ★ ПЛАВНЫЕ МИСТИЧЕСКИЕ АНИМАЦИИ ЧЕРЕЗ @keyframes ★ */
+.wm-item{opacity:1;transform:none;filter:blur(0);}
+.wm-item.enter{animation:wm-enter 600ms cubic-bezier(.25,.1,.25,1) both;}
+@keyframes wm-enter{
+  0%{opacity:0;transform:translateY(22px) scale(.95) rotate(-1.6deg);filter:blur(7px);}
+  55%{opacity:.88;transform:translateY(3px) scale(1.005) rotate(.4deg);filter:blur(1.5px);}
+  100%{opacity:1;transform:none;filter:blur(0);}
+}
+.wm-item.out{animation:wm-out 450ms cubic-bezier(.4,0,.6,1) both;}
+@keyframes wm-out{
+  0%{opacity:1;transform:none;filter:blur(0);}
+  30%{opacity:.85;transform:translateY(-3px) scale(1.01) rotate(.3deg);filter:blur(1px);}
+  100%{opacity:0;transform:translateY(14px) scale(.96) rotate(-1deg);filter:blur(6px);}
+}
 
 .wm-layout-main{justify-content:flex-start;padding-top:clamp(2px,1vh,10px);gap:clamp(0px,0.5vh,5px);}
-.wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:1px 8px;transition:transform .22s cubic-bezier(.22,.61,.36,1),filter .22s ease;transform:rotate(-1deg);}
-.wm-btn:nth-child(even){transform:rotate(.9deg);}
-.wm-btn:hover{transform:rotate(0deg) scale(1.06);filter:brightness(1.6) drop-shadow(0 0 10px rgba(255,255,255,.45));}
+.wm-btn{position:relative;background:none;border:0;cursor:pointer;padding:1px 8px;transition:transform .22s cubic-bezier(.22,.61,.36,1),filter .22s ease;}
+.wm-btn:hover{transform:scale(1.06);filter:brightness(1.6) drop-shadow(0 0 10px rgba(255,255,255,.45));}
 .wm-btn:active{transform:scale(.97);}
 .wm-btn.accent:hover{filter:brightness(1.4) drop-shadow(0 0 12px rgba(255,60,60,.6));}
-.wm-btn.diff.sel{filter:brightness(1.5) drop-shadow(0 0 9px rgba(255,70,70,.55));}
+
+/* ★ ГЛИТЧ + КРАСНОЕ СВЕЧЕНИЕ выбранной сложности ★ */
+.wm-btn.diff.sel{animation:wm-glitch 2.5s steps(1) infinite, wm-redpulse 2s ease-in-out infinite;}
+@keyframes wm-glitch{
+  0%, 78%, 100%{transform:translate(0,0);}
+  79%{transform:translate(-3px,1px);}
+  80%{transform:translate(3px,-1px);}
+  81%{transform:translate(-2px,0);}
+  82%{transform:translate(2px,1px);}
+  83%{transform:translate(-1px,-1px);}
+  84%{transform:translate(0,0);}
+}
+@keyframes wm-redpulse{
+  0%, 100%{filter:brightness(1.6) drop-shadow(0 0 12px rgba(255,40,40,.8));}
+  50%{filter:brightness(1.9) drop-shadow(0 0 20px rgba(255,20,20,1));}
+}
 .wm-btn.diff.sel::before{content:'»';position:absolute;left:-1.1em;top:50%;transform:translateY(-50%);color:#ff5555;font-weight:bold;text-shadow:0 0 8px rgba(255,0,0,.8);}
 .wm-btn.diff.secret{animation:wm-secret 2.6s ease-in-out infinite;}
 @keyframes wm-secret{0%,100%{opacity:1;}48%{opacity:1;}50%{opacity:.55;}52%{opacity:1;}70%{opacity:.75;}72%{opacity:1;}}
@@ -737,13 +817,21 @@ const CSS_TEXT = `
 .wm-playbar{position:absolute;bottom:calc(8.5vh + env(safe-area-inset-bottom));left:0;width:100%;display:flex;justify-content:center;}
 .wm-corner{position:absolute;bottom:calc(8vh + env(safe-area-inset-bottom));left:2vw;}
 
+/* ★ ТОННЕЛЬНЫЙ ЭФФЕКТ НА НАСТРОЙКАХ: blur + fade у краёв ★ */
 .wm-layout-settings{justify-content:flex-start;gap:clamp(6px,1.4vh,12px);padding-bottom:12vh;}
 .wm-scrollwrap{position:relative;width:100%;flex:1 1 auto;min-height:0;}
+.wm-scrollwrap::before, .wm-scrollwrap::after{
+  content:'';position:absolute;left:0;right:16px;height:70px;z-index:3;pointer-events:none;
+  -webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);
+  -webkit-mask-image:linear-gradient(to bottom, black 20%, transparent 100%);
+  mask-image:linear-gradient(to bottom, black 20%, transparent 100%);
+}
+.wm-scrollwrap::before{top:0;}
+.wm-scrollwrap::after{bottom:0;transform:scaleY(-1);}
 .wm-scroll{position:absolute;top:0;bottom:0;left:0;right:16px;overflow-y:auto;overflow-x:hidden;padding:2px 6px 2px 4px;scrollbar-width:none;-ms-overflow-style:none;}
 .wm-scroll::-webkit-scrollbar{display:none;}
 .wm-scroll-inner{display:flex;flex-direction:column;gap:clamp(8px,1.6vh,14px);max-width:440px;margin:0 auto;padding:4px 0 8px;}
 
-/* ★ ИСПРАВЛЕНО: чистый минималистичный скроллбар (был «меловой» пунктир) ★ */
 .wm-sb-track{position:absolute;top:4px;bottom:4px;right:0;width:8px;opacity:0;transition:opacity .35s ease;border-radius:4px;background:rgba(255,255,255,.07);}
 .wm-sb-thumb{position:absolute;right:0;width:8px;top:0;height:40px;border-radius:4px;background:rgba(255,255,255,.5);box-shadow:0 0 6px rgba(255,255,255,.2);transition:top .05s linear,background .2s ease,box-shadow .2s ease;cursor:grab;}
 .wm-sb-thumb:hover{background:rgba(255,255,255,.72);box-shadow:0 0 10px rgba(255,255,255,.4);}
@@ -763,7 +851,10 @@ const CSS_TEXT = `
 .wm-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 .wm-veil{position:absolute;inset:0;z-index:50;pointer-events:none;opacity:1;}
 
-@media (prefers-reduced-motion:reduce){.wm-bg-slide,.wm-logo-unroll,.wm-btn,.wm-item,.wm-bg-grain,.wm-bg-scan,.wm-bg-flick{transition-duration:.001s!important;animation:none!important;}}
+@media (prefers-reduced-motion:reduce){
+  .wm-bg-slide,.wm-logo-unroll,.wm-btn,.wm-item,.wm-bg-grain,.wm-bg-scan,.wm-bg-flick{transition-duration:.001s!important;animation:none!important;}
+  .wm-btn.diff.sel{animation:none;filter:brightness(1.5) drop-shadow(0 0 12px rgba(255,60,60,.7));}
+}
 `;
 
 window.Menu = Menu;

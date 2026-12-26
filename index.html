@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#0a0616">
+<meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Woland's Mansion</title>
@@ -18,8 +18,12 @@
 <style>
 @font-face{font-family:'WolandFont';src:url('./supermario286rusbylyajka.otf') format('opentype');font-display:swap;}
 *{box-sizing:border-box;margin:0;padding:0;font-family:'WolandFont','Courier New',monospace;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;}
-html,body{width:100%;height:100%;overflow:hidden;background:#050407;color:#fff;touch-action:none;}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;touch-action:none;}
 img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
+
+/* ★ восстановительное меню и тосты — системным шрифтом телефона ★ */
+#recovery-screen,#recovery-screen *{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;}
+#toast{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;}
 
 #toast{position:fixed;left:50%;bottom:calc(52px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(16px);z-index:9999;max-width:min(86vw,480px);background:rgba(42,42,46,.94);color:#f2f2f4;padding:13px 24px;border-radius:26px;font-size:14px;line-height:1.35;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.5);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s cubic-bezier(.4,0,.2,1),transform .25s cubic-bezier(.4,0,.2,1),visibility .25s;}
 #toast.show{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0);}
@@ -27,12 +31,14 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .3s ease,visibility .3s ease;padding:20px;text-align:center;}
 .screen.active{opacity:1;visibility:visible;pointer-events:auto;}
 #screen-l1{background:#000;padding:0;z-index:200;transition:none;}
+.bp{filter:url(#wm-bp);}
+.l-wrap{width:100%;height:100%;display:flex;align-items:center;justify-content:center;}
 .l-image{width:80vw;max-width:800px;max-height:80vh;object-fit:contain;opacity:1;transition:none;}
 .l-image.visible{opacity:1;}
 
-#install-screen{background:radial-gradient(ellipse at center,#201020,#050407 75%);overflow-y:auto;justify-content:flex-start;padding-top:5vh;z-index:110;}
+#install-screen{background:#000;overflow-y:auto;justify-content:flex-start;padding-top:5vh;z-index:110;}
 .install-content{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;max-width:600px;margin:auto 0;gap:15px;}
-#install-screen>.install-content>img{width:min(80vw,400px);max-height:20vh;object-fit:contain;filter:drop-shadow(0 0 15px rgba(255,0,0,.5));}
+#install-screen>.install-content>img{width:min(80vw,400px);max-height:20vh;object-fit:contain;filter:url(#wm-bp) drop-shadow(0 0 15px rgba(255,0,0,.5));}
 #install-screen p{color:#aaa;font-size:clamp(12px,1.8vh,16px);line-height:1.5;}
 .install-card{width:100%;padding:15px;border:1px solid #562323;border-radius:8px;background:rgba(255,255,255,.05);font-size:clamp(11px,1.6vh,14px);text-align:left;}
 .install-card strong{color:#ff7777;display:block;margin-bottom:4px;}
@@ -45,8 +51,9 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #install-btn,#install-skip{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
 
-/* ДИСКЛЕЙМЕР (уходит только по нажатию) */
+/* ДИСКЛЕЙМЕР */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
+.disc-wrap{position:absolute;inset:0;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease,transform .3s ease;}
 #disclaimer-screen.active #disclaimer-img{animation:disc-in 2.4s cubic-bezier(.2,.7,.2,1) both;}
 @keyframes disc-in{0%{opacity:0;transform:scale(1.06);filter:blur(14px) brightness(2.0);}10%{opacity:.6;}16%{opacity:1;}60%{transform:scale(1.01);filter:blur(0) brightness(1.05);}100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1);}}
@@ -64,7 +71,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;}
 
-/* ★ ЗАГРУЗКА: блок в НИЖНЕМ правом углу, значок 38px, «рисунок ребёнка» ★ */
+/* ЗАГРУЗКА: низ справа, значок 38px; текст — мелом из атласа */
 #loading-screen{background:#000;z-index:90;padding:0;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
 #loading-screen.active{opacity:1;}
 #load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,.45) 0%,rgba(28,0,0,.9) 100%);transition:opacity 1.2s ease;}
@@ -73,20 +80,21 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #pent-wrap{width:38px;height:38px;filter:drop-shadow(0 0 7px rgba(160,0,0,.55));}
 #pent-wrap.err{filter:drop-shadow(0 0 10px rgba(255,0,0,.85));}
 #pent-svg{width:100%;height:100%;transform-origin:50% 50%;will-change:transform;display:block;}
-#load-line1{font-size:13px;font-weight:bold;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.95);}
-#load-line2{font-size:11px;color:#cbb6dd;text-shadow:0 2px 6px rgba(0,0,0,.95);}
-#load-line3{display:none;font-size:11px;color:#88ccff;font-weight:bold;text-shadow:0 2px 6px rgba(0,0,0,.95);}
-#load-line3.on{display:block;}
-#load-line4{display:none;font-size:11px;color:#ff5555;font-weight:bold;}
-#loading-screen.err #load-line4{display:block;}
-#loading-screen.err #load-line1{color:#ff6b6b;}
+#load-line1,#load-line2,#load-line3,#load-line4{display:flex;justify-content:flex-end;min-height:1em;}
+#load-line1 canvas,#load-line2 canvas,#load-line3 canvas,#load-line4 canvas{margin-left:auto;}
+#load-line3{display:none;}
+#load-line3.on{display:flex;}
+#load-line4{display:none;}
+#loading-screen.err #load-line4{display:flex;}
+#loading-screen.err #load-line1{filter:brightness(1.4) sepia(1) hue-rotate(-50deg) saturate(4);}
 #load-retry-wrap{display:none;margin-top:4px;}
 #loading-screen.err #load-retry-wrap{display:block;}
 #load-retry{background:rgba(120,0,0,.8);border:2px solid #ff3333;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:13px;font-weight:bold;letter-spacing:1px;pointer-events:auto;}
 #load-retry:active{transform:scale(.96);}
+.load-fb{font-family:inherit;font-weight:bold;font-size:13px;}
 
 /* ВОССТАНОВЛЕНИЕ */
-#recovery-screen{background:rgba(5,4,7,.985);z-index:9500;justify-content:flex-start;padding:0;overflow:hidden;}
+#recovery-screen{background:#000;z-index:9500;justify-content:flex-start;padding:0;overflow:hidden;}
 .rec-head{width:100%;padding:calc(16px + env(safe-area-inset-top)) 20px 12px;background:linear-gradient(180deg,rgba(60,0,0,.6),transparent);border-bottom:1px solid #4a1515;flex-shrink:0;}
 .rec-title{font-size:19px;color:#ff7777;letter-spacing:3px;text-shadow:0 0 14px rgba(255,0,0,.6);}
 .rec-sub{font-size:11px;color:#8a7a7a;margin-top:4px;}
@@ -99,7 +107,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .rec-btn.danger{border-color:#8a2020;color:#ffb0b0;}
 .rec-btn.warn{border-color:#7a5a18;color:#ffd9a0;}
 .rec-btn.section{background:rgba(40,10,10,.55);border-color:#7a2a2a;color:#ffd0d0;font-size:12px;letter-spacing:1px;text-transform:uppercase;cursor:default;pointer-events:none;}
-.rec-panel{position:absolute;inset:0;background:rgba(5,4,7,.99);z-index:2;display:none;flex-direction:column;}
+.rec-panel{position:absolute;inset:0;background:#000;z-index:2;display:none;flex-direction:column;}
 .rec-panel.show{display:flex;}
 .rec-panel-head{padding:calc(14px + env(safe-area-inset-top)) 18px 14px;border-bottom:1px solid #4a1515;display:flex;align-items:center;gap:12px;flex-shrink:0;}
 .rec-back{background:none;border:1px solid #562323;color:#ffaaaa;padding:6px 14px;border-radius:8px;cursor:pointer;font-family:inherit;font-size:12px;}
@@ -129,7 +137,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .log-actions button:hover{background:rgba(255,40,40,.26);}
 .log-actions button:disabled{opacity:.5;cursor:wait;}
 
-#game-container{position:fixed;inset:0;z-index:10;display:none;}
+#game-container{position:fixed;inset:0;z-index:10;display:none;background:#000;}
 #game-container.active{display:block;}
 
 @media (prefers-reduced-motion:reduce){
@@ -139,9 +147,20 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 </head>
 <body>
 
+<!-- ★ фильтр «чёрная точка»: всё темнее ~16% становится строго #000 ★ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="wm-bp" color-interpolation-filters="sRGB">
+    <feComponentTransfer>
+      <feFuncR type="linear" slope="1.35" intercept="-0.22"/>
+      <feFuncG type="linear" slope="1.35" intercept="-0.22"/>
+      <feFuncB type="linear" slope="1.35" intercept="-0.22"/>
+    </feComponentTransfer>
+  </filter>
+</svg>
+
 <div id="toast" role="status"></div>
 
-<section id="screen-l1" class="screen"><img id="img-l1" class="l-image" src="./Текстуры/Логотип/L1-1.jpg" alt="L1" onerror="this.style.display='none';"></section>
+<section id="screen-l1" class="screen"><div class="bp l-wrap"><img id="img-l1" class="l-image" src="./Текстуры/Логотип/L1-1.jpg" alt="L1" onerror="this.style.display='none';"></div></section>
 
 <section id="install-screen" class="screen">
   <div class="install-content">
@@ -159,7 +178,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 </section>
 
 <section id="disclaimer-screen" class="screen">
-  <img id="disclaimer-img" src="./Текстуры/Логотип/Дисклеймер.jpg" alt="Disclaimer" onerror="this.style.display='none';">
+  <div class="bp disc-wrap"><img id="disclaimer-img" src="./Текстуры/Логотип/Дисклеймер.jpg" alt="Disclaimer" onerror="this.style.display='none';"></div>
   <div class="disc-scan"></div>
 </section>
 
@@ -167,7 +186,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
   <div id="load-redveil"></div>
   <div id="load-panel">
     <div id="pent-wrap">
-      <!-- ★ пентаграмма «нарисованная ребёнком»: кривой двойной круг, штрихи с перехлёстами ★ -->
       <svg id="pent-svg" viewBox="0 0 100 100" aria-hidden="true">
         <defs>
           <filter id="crayon" x="-20%" y="-20%" width="140%" height="140%">
@@ -195,7 +213,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
         </g>
       </svg>
     </div>
-    <span id="load-line1">Проверка...</span>
+    <span id="load-line1"></span>
     <span id="load-line2"></span>
     <span id="load-line3"></span>
     <span id="load-line4"></span>
@@ -276,8 +294,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
 <script type="module">
 'use strict';
-
-/* ================= утилиты ================= */
 const L=(a,m,c,e,lv)=>{try{if(!window.WLogs)return;(lv==='error'?WLogs.error:lv==='warn'?WLogs.warn:lv==='debug'?WLogs.debug:WLogs.info)('index',a,m,c,e);}catch(x){}};
 L('boot','запуск приложения',["'use strict'"]);
 const $=id=>document.getElementById(id);
@@ -290,7 +306,7 @@ document.addEventListener('dragstart',e=>e.preventDefault());
 document.addEventListener('selectstart',e=>e.preventDefault());
 if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(e=>L('sw-register','SW не зарегистрирован',["register('./sw.js')"],e,'warn'));}
 
-/* ================= i18n / установка ================= */
+/* i18n / установка */
 const translations={
  ru:{install_hint:"Для комфортной игры на телефоне установите приложение.",ios_text:"Поделиться → На экран 'Домой'",android_text:"Меню (⋮) → Установить приложение",install_btn:"Установить приложение"},
  en:{install_hint:"For the best experience on mobile, install the app.",ios_text:"Share → Add to Home Screen",android_text:"Menu (⋮) → Install app",install_btn:"Install App"},
@@ -310,14 +326,13 @@ let installPromptTimer=null;
 function continueAfterInstall(){if(installPromptTimer){clearTimeout(installPromptTimer);installPromptTimer=null;}activateScreen(null);runAfterInstall();}
 const activateScreen=id=>{document.querySelectorAll('.screen').forEach(el=>el.classList.remove('active'));if(id)$(id).classList.add('active');L('activate-screen','экран: '+(id||'none'),['activateScreen(id)']);};
 
-/* ================= заморозка + 7 тапов ================= */
+/* 7 тапов */
 const DEV_TAPS=7;let devTapCount=0,devTapTimer=null,FROZEN=false,recoveryReturnScreen='screen-l1';
-function freezeApp(){FROZEN=true;L('freeze','приложение заморожено');}
-function unfreezeApp(){FROZEN=false;L('unfreeze','приложение разморожено');}
+function freezeApp(){FROZEN=true;}function unfreezeApp(){FROZEN=false;}
 function openRecovery(){freezeApp();const cur=document.querySelector('.screen.active');recoveryReturnScreen=cur?cur.id:'screen-l1';activateScreen('recovery-screen');closeAllPanels();showToast('Меню восстановления открыто!',2000);L('recovery-open','открыто (7 тапов)');}
-function registerDevTap(){devTapCount++;clearTimeout(devTapTimer);devTapTimer=setTimeout(()=>{devTapCount=0;},1000);const left=DEV_TAPS-devTapCount;if(devTapCount>=3&&left>0)showToast('Осталось нажатий: '+left,1100);L('dev-tap','тап: '+devTapCount+'/'+DEV_TAPS);if(devTapCount>=DEV_TAPS){devTapCount=0;clearTimeout(devTapTimer);openRecovery();}}
+function registerDevTap(){devTapCount++;clearTimeout(devTapTimer);devTapTimer=setTimeout(()=>{devTapCount=0;},1000);const left=DEV_TAPS-devTapCount;if(devTapCount>=3&&left>0)showToast('Осталось нажатий: '+left,1100);if(devTapCount>=DEV_TAPS){devTapCount=0;clearTimeout(devTapTimer);openRecovery();}}
 
-/* ================= настройки + звук ================= */
+/* настройки + звук */
 let SettingsModule=null;
 try{const mod=await import('./Фон/settings-manager.js');SettingsModule=mod.Settings;SettingsModule.init();L('settings-init','менеджер настроек инициализирован');}
 catch(e){L('settings-init','менеджер не загружен',[],e,'error');if(window.WError)WError.blockLoad('settings-manager.js',e);}
@@ -332,26 +347,25 @@ async function safeInitAudio(){
   catch(e2){return false;}}
 }
 
-/* ================= IndexedDB v2 + зеркало в памяти (устойчивость) ================= */
+/* ================= IndexedDB v2 + зеркало MEM ================= */
 const DB_NAME='woland_assets',DB_VER=2,STORE='files';let db=null;const MEM=new Map();let IDB_OK=true;
-function initDB(){return new Promise((resolve)=>{if(db)return resolve();let rq;try{rq=indexedDB.open(DB_NAME,DB_VER);}catch(e){IDB_OK=false;L('idb-fail','IndexedDB недоступна — режим памяти',[],e,'warn');return resolve();}
+function initDB(){return new Promise((resolve)=>{if(db)return resolve();let rq;try{rq=indexedDB.open(DB_NAME,DB_VER);}catch(e){IDB_OK=false;return resolve();}
  rq.onupgradeneeded=e=>{const d=e.target.result;if(d.objectStoreNames.contains(STORE))d.deleteObjectStore(STORE);d.createObjectStore(STORE,{keyPath:'id'});};
  rq.onsuccess=()=>{db=rq.result;db.onversionchange=()=>{try{db.close();}catch(e){}db=null;};resolve();};
- rq.onerror=()=>{IDB_OK=false;L('idb-fail','IndexedDB ошибка — режим памяти',[rq.error&&rq.error.message],null,'warn');resolve();};
- rq.onblocked=()=>{IDB_OK=false;resolve();};});}
+ rq.onerror=()=>{IDB_OK=false;resolve();};rq.onblocked=()=>{IDB_OK=false;resolve();};});}
 function getAsset(id){return new Promise(res=>{if(MEM.has(id))return res(MEM.get(id));if(!db)return res(null);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).get(id);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null);}catch(e){res(null);}});}
-function putAsset(rec){MEM.set(rec.id,rec);return new Promise((res)=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(rec);tx.oncomplete=()=>res(true);tx.onerror=()=>{L('idb-put','запись не удалась: '+rec.id,[],tx.error,'warn');res(false);};tx.onabort=()=>res(false);}catch(e){res(false);}});}
+function putAsset(rec){MEM.set(rec.id,rec);return new Promise((res)=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(rec);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);tx.onabort=()=>res(false);}catch(e){res(false);}});}
 function deleteAsset(id){MEM.delete(id);return new Promise(res=>{if(!db)return res(false);try{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(id);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);}catch(e){res(false);}});}
 function allRecords(){return new Promise(res=>{const mem=[...MEM.values()];if(!db)return res(mem);try{const q=db.transaction(STORE,'readonly').objectStore(STORE).getAll();q.onsuccess=()=>{const rows=q.result||[];const ids=new Set(rows.map(r=>r.id));res(rows.concat(mem.filter(r=>!ids.has(r.id))));};q.onerror=()=>res(mem);}catch(e){res(mem);}});}
 
-/* ================= манифест ================= */
+/* манифест */
 let MANIFEST=null;
 async function fetchManifest(){if(MANIFEST)return MANIFEST;const r=await fetch('./load.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);MANIFEST=await r.json();return MANIFEST;}
 async function buildQueue(){const m=await fetchManifest();return [
  ...Object.entries(m.sounds||{}).map(([id,d])=>({id,url:d.url,size:d.size||0,type:'Звуки',kind:'audio'})),
  ...Object.entries(m.textures||{}).map(([id,d])=>({id,url:d.url,size:d.size||0,type:'Текстуры',kind:'image'}))];}
 
-/* ================= форматы / WAV ================= */
+/* форматы / WAV */
 async function sniff(blob){try{const u=new Uint8Array(await blob.slice(0,12).arrayBuffer());const s4=String.fromCharCode(u[0],u[1],u[2],u[3]);
  if(s4==='RIFF'&&String.fromCharCode(u[8],u[9],u[10],u[11])==='WAVE')return 'wav';
  if(s4==='OggS')return 'ogg';
@@ -373,7 +387,7 @@ function encodeWAV(buf){
  for(let i=0;i<len;i++)for(let c=0;c<nCh;c++){const s=clamp(chans[c][i],-1,1);v.setInt16(off,s<0?s*0x8000:s*0x7FFF,true);off+=2;}
  return new Blob([ab],{type:'audio/wav'});}
 
-/* ================= fetch с повторами ================= */
+/* fetch с повторами */
 const MAX_RETRY=3;
 async function fetchWithRetry(url,onBytes){
  let lastErr=null;
@@ -391,7 +405,103 @@ async function fetchWithRetry(url,onBytes){
 }
 function classifyError(e){if(!e)return 'unknown';if(e.missing||/404/.test(e.message||''))return 'missing';if(!navigator.onLine||/network|Failed to fetch|Load failed/i.test(e.message||''))return 'offline';return 'storage';}
 
-/* ================= ★ ПЕНТАГРАММА: плавное вращение с инерцией ★ ================= */
+/* ================= ★ МЕЛОВОЙ ШРИФТ для экрана загрузки ★ ================= */
+const CHALK={
+ ready:false,img:null,map:new Map(),cache:new Map(),medH:40,brightBg:false,
+ ROWS:['АБВГДЕЁЖЗИЙК','ЛМНОПРСТУФХЦ','ЧШЩЪЫЬЭЮЯ','0123456789','.!?:;-_()"\u2019/+=*%№'],
+ norm(s){return String(s).toUpperCase().replace(/,/g,'.').replace(/[–—]/g,'-').replace(/[«»]/g,'"').replace(/\u2018/g,'\u2019');},
+ async init(){
+  if(this.ready)return true;
+  const url=(window.GameAssets&&window.GameAssets.menu_font)||'./Текстуры/Меню/Шрифт.jpg';
+  const img=new Image();
+  try{await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=url;});}
+  catch(e){L('chalk-fail','атлас не загружен',[],e,'warn');return false;}
+  const w=img.naturalWidth,h=img.naturalHeight;
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+  const cx=cv.getContext('2d',{willReadFrequently:true});cx.drawImage(img,0,0);
+  const d=cx.getImageData(0,0,w,h).data;
+  const lumAt=(x,y)=>{const i=(y*w+x)*4;return (d[i]+d[i+1]+d[i+2])/3;};
+  const corner=(lumAt(2,2)+lumAt(w-3,2)+lumAt(2,h-3)+lumAt(w-3,h-3))/4;
+  this.brightBg=corner>128;
+  const ink=(x,y)=>{const l=lumAt(x,y);return this.brightBg?l<150:l>110;};
+  const rowInk=new Array(h).fill(0);
+  for(let y=0;y<h;y++){let c=0;for(let x=0;x<w;x+=2)if(ink(x,y))c++;rowInk[y]=c;}
+  const bands=[];let s=-1;
+  for(let y=0;y<h;y++){const on=rowInk[y]>Math.max(2,w*0.004);if(on&&s<0)s=y;if(!on&&s>=0){bands.push([s,y]);s=-1;}}
+  if(s>=0)bands.push([s,h]);
+  const merged=[];
+  for(const b of bands){if(merged.length&&b[0]-merged[merged.length-1][1]<10)merged[merged.length-1][1]=b[1];else merged.push(b.slice());}
+  while(merged.length>5){let gi=1,gd=1e9;for(let i=1;i<merged.length;i++){const g=merged[i][0]-merged[i-1][1];if(g<gd){gd=g;gi=i;}}merged[gi-1][1]=merged[gi][1];merged.splice(gi,1);}
+  const gapMerge=Math.max(6,Math.round(w*0.012));
+  merged.forEach((band,ri)=>{
+   const chars=this.ROWS[ri]||'';
+   const colInk=new Array(w).fill(0);
+   for(let x=0;x<w;x++){let c=0;for(let y=band[0];y<band[1];y+=2)if(ink(x,y))c++;colInk[x]=c;}
+   let boxes=[];let bs=-1;
+   for(let x=0;x<w;x++){const on=colInk[x]>0;if(on&&bs<0)bs=x;if(!on&&bs>=0){boxes.push([bs,x]);bs=-1;}}
+   if(bs>=0)boxes.push([bs,w]);
+   boxes=boxes.filter(b=>b[1]-b[0]>3);
+   const mg=[];
+   for(const b of boxes){if(mg.length&&b[0]-mg[mg.length-1][1]<gapMerge)mg[mg.length-1][1]=b[1];else mg.push(b.slice());}
+   while(mg.length>chars.length){let gi=1,gd=1e9;for(let i=1;i<mg.length;i++){const g=mg[i][0]-mg[i-1][1];if(g<gd){gd=g;gi=i;}}mg[gi-1][1]=mg[gi][1];mg.splice(gi,1);}
+   for(let i=0;i<Math.min(mg.length,chars.length);i++){this.map.set(chars[i],{x:mg[i][0],y:band[0],w:mg[i][1]-mg[i][0],h:band[1]-band[0]});}
+  });
+  const A=this.map.get('А');this.medH=A?A.h:40;
+  this.img=img;this.ready=this.map.size>10;
+  L('chalk-ready','атлас загрузки разбит: '+this.map.size,['CHALK.init()']);
+  return this.ready;
+ },
+ charCanvas(ch,color){
+  const key=ch+'|'+color;if(this.cache.has(key))return this.cache.get(key);
+  const r=this.map.get(ch);if(!r)return null;
+  const c=document.createElement('canvas');c.width=Math.max(2,r.w);c.height=Math.max(2,r.h);
+  const cx=c.getContext('2d');
+  cx.drawImage(this.img,r.x,r.y,r.w,r.h,0,0,r.w,r.h);
+  const id=cx.getImageData(0,0,r.w,r.h);const p=id.data;
+  for(let i=0;i<p.length;i+=4){const l=(p[i]+p[i+1]+p[i+2])/3;const a=this.brightBg?255-l:l;p[i]=p[i+1]=p[i+2]=255;p[i+3]=clamp(a*1.7,0,255);}
+  cx.putImageData(id,0,0);
+  cx.globalCompositeOperation='source-in';cx.fillStyle=color;cx.fillRect(0,0,r.w,r.h);
+  this.cache.set(key,c);return c;
+ },
+ canvas(str,opt={}){
+  if(!this.ready)return null;
+  const size=opt.size||14,color=opt.color||'#ffffff',tracking=opt.tracking!=null?opt.tracking:0.12;
+  str=this.norm(str);
+  const scale=size/this.medH,sp=size*tracking;
+  const chars=[...str];
+  const widths=chars.map(ch=>ch===' '?size*0.5:(this.map.get(ch)?this.map.get(ch).w*scale:0));
+  const total=widths.reduce((a,b)=>a+b,0)+sp*Math.max(0,chars.length-1);
+  const cv=document.createElement('canvas');
+  cv.width=Math.max(2,Math.ceil(total+2));cv.height=Math.ceil(size*1.45);
+  const cx=cv.getContext('2d');
+  const hsh=t=>{let x=0;for(const c of t)x=(x*31+c.charCodeAt(0))|0;return x;};
+  let x=1;
+  for(let i=0;i<chars.length;i++){
+   const ch=chars[i];
+   if(ch===' '){x+=widths[i]+sp;continue;}
+   const cc=this.charCanvas(ch,color);
+   if(!cc){x+=widths[i]+sp;continue;}
+   const ww=cc.width*scale,hh=cc.height*scale;
+   const seed=hsh(ch+':'+i);
+   const jy=(((seed&7)-3.5)*size*0.012),jr=((((seed>>3)&7)-3.5)*0.012);
+   cx.save();cx.translate(x+ww/2,cv.height/2+jy);cx.rotate(jr);
+   if(opt.glow){cx.shadowColor=opt.glowColor||'rgba(255,255,255,.45)';cx.shadowBlur=opt.glow;}
+   cx.drawImage(cc,-ww/2,-hh/2,ww,hh);cx.restore();
+   x+=ww+sp;
+  }
+  cv.style.height=size+'px';cv.style.width='auto';cv.style.display='block';
+  return cv;
+ }
+};
+function setChalkLoad(el,str,opt){
+ if(!el)return;
+ el.textContent='';
+ const cv=CHALK.canvas(str,opt);
+ if(cv)el.appendChild(cv);
+ else{const s=document.createElement('span');s.className='load-fb';s.style.color=(opt&&opt.color)||'#fff';s.textContent=str;el.appendChild(s);}
+}
+
+/* пентаграмма: плавное вращение с инерцией */
 const PENT={angle:0,v:0,target:95,raf:0,last:0,mode:'idle'};
 function pentLoop(now){
  const el=$('pent-svg');if(!el){PENT.raf=0;return;}
@@ -401,49 +511,38 @@ function pentLoop(now){
  PENT.angle=(PENT.angle+PENT.v*dt)%360;
  el.style.transform='rotate('+PENT.angle.toFixed(2)+'deg)';
  if(PENT.mode==='spin'||PENT.v>0){PENT.raf=requestAnimationFrame(pentLoop);}
- else{PENT.raf=0;L('pent-stop','колесо плавно остановилось на '+PENT.angle.toFixed(0)+'°',['pentLoop']);}
+ else{PENT.raf=0;L('pent-stop','колесо плавно остановилось',['pentLoop']);}
 }
 function pentStart(){const el=$('pent-svg');if(!el)return;PENT.mode='spin';PENT.last=performance.now();if(!PENT.raf)PENT.raf=requestAnimationFrame(pentLoop);}
 function pentStopSmooth(){PENT.mode='stop';PENT.last=performance.now();if(!PENT.raf)PENT.raf=requestAnimationFrame(pentLoop);}
 
-/* ================= UI загрузки ================= */
+/* UI загрузки (мелом) */
 let LOAD_FAILED=false,LOAD_PAUSED=false;
 const MISSING=[];
-const pentWrap=()=>$('pent-wrap');
-function setStatus(t){const e=$('load-line1');if(e)e.textContent=t;}
-function setCounts(s,sT,t,tT){const e=$('load-line2');if(e)e.textContent='Звуки '+s+'/'+sT+' · Текстуры '+t+'/'+tT;}
-function setMB(cur,tot){const e=$('load-line3');if(!e)return;if(tot<=0){e.classList.remove('on');e.textContent='';return;}e.classList.add('on');e.textContent='Скачано '+(cur/1048576).toFixed(1)+' МБ / '+(tot/1048576).toFixed(1)+' МБ';}
+function setStatus(t){setChalkLoad($('load-line1'),t,{size:14,color:'#ffffff',glow:4});}
+function setCounts(s,sT,t,tT){setChalkLoad($('load-line2'),'Звуки '+s+'/'+sT+' · Текстуры '+t+'/'+tT,{size:11,color:'#cbb6dd'});}
+function setMB(cur,tot){const e=$('load-line3');if(!e)return;if(tot<=0){e.classList.remove('on');e.textContent='';return;}e.classList.add('on');setChalkLoad(e,'Скачано '+(cur/1048576).toFixed(1)+' МБ / '+(tot/1048576).toFixed(1)+' МБ',{size:11,color:'#88ccff'});}
 function showLoadError(kind,url){
  LOAD_FAILED=true;LOAD_PAUSED=true;
  const ls=$('loading-screen');if(ls)ls.classList.add('err');
- const p=pentWrap();if(p)p.classList.add('err');
+ const p=$('pent-wrap');if(p)p.classList.add('err');
  pentStopSmooth();
  const msgs={offline:'Нет соединения с сетью',storage:'Хранилище недоступно',missing:'Файл не найден на сервере',unknown:'Ошибка загрузки'};
  setStatus(msgs[kind]||msgs.unknown);
- const l4=$('load-line4');if(l4)l4.textContent=(url?('Файл: '+url):'')+(kind==='missing'?'':' · Проверьте интернет и повторите');
+ setChalkLoad($('load-line4'),(url?('Файл: '+url):'')+(kind==='missing'?'':' · Проверьте интернет'),{size:11,color:'#ff5555'});
  L('load-error',kind+' | '+(url||''),['showLoadError'],null,'error');
 }
 $('load-retry').addEventListener('click',()=>{L('load-retry','повтор',["location.reload()"]);location.reload();});
 window.addEventListener('offline',()=>{L('net-offline','сеть потеряна',[],null,'warn');if($('loading-screen').classList.contains('active')&&!LOAD_FAILED){LOAD_PAUSED=true;setStatus('Нет соединения...');pentStopSmooth();}});
 window.addEventListener('online',()=>{L('net-online','сеть восстановлена');if($('loading-screen').classList.contains('active')&&LOAD_PAUSED&&!LOAD_FAILED){LOAD_PAUSED=false;setStatus('Продолжаем...');pentStart();}});
 
-/* ================= ★ МУЗЫКА ЗАГРУЗКИ: цикл + затухание за 1.5 с до конца ★ ================= */
-const LOAD_MUSIC={running:false,src:null,gain:null,buf:null,vol:.8};
+/* музыка загрузки: цикл, фейд 1.5 с до конца */
+const LOAD_MUSIC={running:false,src:null,gain:null,buf:null};
 const LM_FADE=1.5;
-function _lmBusVol(){
- try{
-  const S=(SettingsModule&&SettingsModule.current)||{};
-  const mv=typeof S.masterVolume==='number'?S.masterVolume:100;
-  const lin=mv<=100?mv/100:Math.pow(10,0.12*(mv-100)/20);
-  const base=(SettingsModule&&SettingsModule.bases&&typeof SettingsModule.bases.music==='number')?SettingsModule.bases.music:0.85;
-  return Math.max(0.0001,base*lin);
- }catch(e){return 0.8;}
-}
 async function startLoadMusic(){
- const eng=window.SoundsEngine;if(!eng)return;
+ const eng=window.SoundsEngine;if(!eng||LOAD_MUSIC.running)return;
  try{await safeInitAudio();}catch(e){}
- if(!eng||!eng.ctx){L('load-music-fail','нет AudioContext для музыки загрузки',[],null,'warn');return;}
- if(LOAD_MUSIC.running)return;
+ if(!eng||!eng.ctx){L('load-music-fail','нет AudioContext',[],null,'warn');return;}
  let buf=(eng.loadedBuffers&&eng.loadedBuffers['load_theme'])||null;
  if(!buf){
   try{
@@ -460,19 +559,18 @@ async function startLoadMusic(){
    const ctx=eng.ctx,t0=ctx.currentTime,dur=buf.duration;
    const src=ctx.createBufferSource();src.buffer=buf;
    const g=ctx.createGain();
-   const vol=_lmBusVol();LOAD_MUSIC.vol=vol;
    const fadeIn=Math.min(0.4,dur*0.2);
    const fadeAt=Math.max(fadeIn,dur-LM_FADE);
    g.gain.setValueAtTime(0.0001,t0);
-   g.gain.linearRampToValueAtTime(vol,t0+fadeIn);
-   g.gain.setValueAtTime(vol,t0+fadeAt);
+   g.gain.linearRampToValueAtTime(0.8,t0+fadeIn);
+   g.gain.setValueAtTime(0.8,t0+fadeAt);
    g.gain.linearRampToValueAtTime(0.0001,t0+dur-0.02);
    const out=eng.masterMusic||eng.masterOut||ctx.destination;
    src.connect(g);g.connect(out);
    src.onended=()=>{try{g.disconnect();}catch(e){}if(LOAD_MUSIC.running)playOnce();};
    src.start(t0);
    LOAD_MUSIC.src=src;LOAD_MUSIC.gain=g;
-   L('load-music-loop','круг: '+dur.toFixed(1)+' с, затухание с '+fadeAt.toFixed(1)+' с (1.5 с)',['playOnce()']);
+   L('load-music-loop','круг: '+dur.toFixed(1)+' с, фейд с '+fadeAt.toFixed(1)+' с',['playOnce()']);
   }catch(e){L('load-music-fail','круг не запущен',[],e,'warn');}
  };
  playOnce();
@@ -492,10 +590,9 @@ function stopLoadMusic(){
   if(s)setTimeout(()=>{try{s.stop();}catch(e){}},560);
  }catch(e){}
  LOAD_MUSIC.src=null;LOAD_MUSIC.gain=null;
- L('load-music-stop','музыка загрузки остановлена с фейдом 0.5 с',['stopLoadMusic()']);
 }
 
-/* ================= ★ 5 ФАЗ ЗАГРУЗКИ ★ ================= */
+/* ================= 5 ФАЗ ================= */
 async function runLoader(){
  await initDB();
  const queue=await buildQueue();
@@ -503,7 +600,6 @@ async function runLoader(){
  let sndDone=0,texDone=0;
  const bump=it=>{if(it.kind==='audio')sndDone++;else texDone++;setCounts(sndDone,sndTot,texDone,texTot);};
 
- /* ФАЗА 1: ПРОВЕРКА */
  setStatus('Проверка...');setCounts(0,sndTot,0,texTot);setMB(0,0);
  const needDownload=[];
  for(const it of queue){
@@ -523,7 +619,6 @@ async function runLoader(){
  }
  L('phase-check','из кэша: '+(sndDone+texDone)+', докачать: '+needDownload.length,['runLoader']);
 
- /* ФАЗА 2: СКАЧИВАНИЕ (404 пропускаются и считаются) */
  if(needDownload.length){
   const sessionTotal=needDownload.reduce((s,i)=>s+(i.size||0),0);
   let sessionBytes=0;
@@ -536,16 +631,12 @@ async function runLoader(){
    let blob=null;
    try{blob=await fetchWithRetry(it.url,n=>{sessionBytes+=n;setMB(sessionBytes,sessionTotal);});}
    catch(e){const k=classifyError(e);if(k==='missing'){MISSING.push(it.url);L('file-404','нет файла: '+it.url,[],e,'warn');continue;}showLoadError(k,it.url);return;}
-   const fmt=await sniff(blob);
-   if(it.kind==='audio'&&fmt==='other')L('bad-format','странный формат: '+it.id,['sniff'],null,'warn');
-   if(it.kind==='image'&&fmt!=='jpg'&&fmt!=='png')L('bad-format','странный формат: '+it.id,['sniff'],null,'warn');
    await putAsset({id:it.id,url:it.url,kind:it.kind,srcSize:blob.size,blob,blobIsWav:it.kind==='audio'?isWavUrl(it.url):true,t:Date.now()});
    bump(it);setMB(sessionBytes,sessionTotal);
   }
   setMB(0,0);
  }
 
- /* ФАЗА 3: ДЕКОДИРОВАНИЕ (mp3/ogg/opus → WAV; .wav пропускаются) */
  if(!window.SoundsEngine||!window.SoundsEngine.ctx)await safeInitAudio();
  const eng=window.SoundsEngine;
  const toDecode=[];
@@ -557,30 +648,26 @@ async function runLoader(){
  if(toDecode.length&&eng&&eng.ctx){
   for(let i=0;i<toDecode.length;i++){
    if(LOAD_FAILED)return;
-   const it=toDecode[i];
    setStatus('Декодирование ['+(i+1)+'/'+toDecode.length+'] WAV');
-   const rec=await getAsset(it.id);
+   const rec=await getAsset(toDecode[i].id);
    if(!rec)continue;
    try{
     const buf=await eng.ctx.decodeAudioData(await rec.blob.arrayBuffer());
     rec.blob=encodeWAV(buf);rec.blobIsWav=true;rec.wavSize=rec.blob.size;rec.t=Date.now();
     await putAsset(rec);
-   }catch(e){L('decode-fail','не декодировано (останется исходник): '+it.id,['decodeAudioData'],e,'warn');}
+   }catch(e){L('decode-fail','не декодировано: '+toDecode[i].id,['decodeAudioData'],e,'warn');}
    await sleep(0);
   }
  }
 
- /* ФАЗА 4: СОХРАНЕНИЕ */
  setStatus('Сохранение...');
  try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist();}catch(e){}
  try{
   const map={};
   for(const it of queue){const r=await getAsset(it.id);if(r)map[it.id]={src:r.srcSize||0,wav:r.wavSize||0,fmt:r.blobIsWav?'wav':'orig'};}
   await putAsset({id:'__sizes__',map,t:Date.now(),blob:new Blob([JSON.stringify(map)],{type:'application/json'})});
-  L('phase-save','карта размеров сохранена ('+Object.keys(map).length+')',['putAsset(__sizes__)']);
- }catch(e){L('save-sizes','карта размеров не сохранена',[],e,'warn');}
+ }catch(e){}
 
- /* ФАЗА 5: ПРОВЕРКА (мягкая: недостающее не роняет загрузку) */
  setStatus('Проверка...');
  let sndOk=0,texOk=0;
  for(const it of queue){
@@ -597,7 +684,6 @@ async function runLoader(){
  }
  setCounts(sndOk,sndTot,texOk,texTot);
 
- /* прогрев */
  setStatus('Подготовка...');
  window.GameAssets=window.GameAssets||{};
  window.WM_MISSING=MISSING;
@@ -609,36 +695,35 @@ async function runLoader(){
    try{
     eng.loadedBuffers=eng.loadedBuffers||{};eng.normGain=eng.normGain||{};
     if(!eng.loadedBuffers[it.id]){eng.loadedBuffers[it.id]=await eng.ctx.decodeAudioData(await rec.blob.arrayBuffer());eng.normGain[it.id]=1;}
-   }catch(e){L('warm-fail','буфер не создан: '+it.id,[],e,'warn');}
+   }catch(e){}
   }
   await sleep(0);
  }
  if(MISSING.length){setStatus('Готово · нет на сервере: '+MISSING.length);L('load-missing','отсутствуют: '+MISSING.join(', '),['runLoader'],null,'warn');}
  else setStatus('Готово!');
- L('load-done','кэш готов: звуков '+sndOk+'/'+sndTot+', текстур '+texOk+'/'+texTot,['runLoader']);
+ L('load-done','кэш готов: '+sndOk+'/'+sndTot+' звук, '+texOk+'/'+texTot+' текстур',['runLoader']);
 }
 
 /* ================= ВОССТАНОВЛЕНИЕ ================= */
 function closeAllPanels(){document.querySelectorAll('.rec-panel').forEach(p=>p.classList.remove('show'));}
-document.querySelectorAll('.rec-back').forEach(b=>b.addEventListener('click',()=>{closeAllPanels();L('rec-panel-back','возврат в меню восстановления');}));
+document.querySelectorAll('.rec-back').forEach(b=>b.addEventListener('click',()=>{closeAllPanels();}));
 async function clearCaches(){try{if(window.caches){const k=await caches.keys();await Promise.all(k.map(x=>caches.delete(x)));}}catch(e){}}
-async function clearTempData(){await clearCaches();try{if('serviceWorker'in navigator){const regs=await navigator.serviceWorker.getRegistrations();await Promise.all(regs.map(r=>r.unregister().catch(()=>false)));}}catch(e){}try{localStorage.removeItem('woland_version');Object.keys(localStorage).forEach(k=>{if(/temp|cache|block|ver|etag|route/i.test(k))localStorage.removeItem(k);});}catch(e){}try{sessionStorage.clear();}catch(e){}L('wipe-temp-done','временные данные очищены');}
+async function clearTempData(){await clearCaches();try{if('serviceWorker'in navigator){const regs=await navigator.serviceWorker.getRegistrations();await Promise.all(regs.map(r=>r.unregister().catch(()=>false)));}}catch(e){}try{localStorage.removeItem('woland_version');Object.keys(localStorage).forEach(k=>{if(/temp|cache|block|ver|etag|route/i.test(k))localStorage.removeItem(k);});}catch(e){}try{sessionStorage.clear();}catch(e){}}
 function deleteDB(name){return new Promise(res=>{try{const rq=indexedDB.deleteDatabase(name);rq.onsuccess=()=>res(true);rq.onerror=()=>res(false);rq.onblocked=()=>res(false);setTimeout(()=>res(false),2500);}catch(e){res(false);}});}
 async function recAction(act){
  L('rec-action','действие: '+act,['recAction(act)']);
  if(act==='restart-boot'){sessionStorage.removeItem('wm_boot_recovery');location.reload();}
  else if(act==='restart-recovery'){sessionStorage.setItem('wm_boot_recovery','1');location.reload();}
  else if(act==='check-media'){$('panel-media').classList.add('show');await renderMediaList();}
- else if(act==='wipe-all'){if(!confirm('Очистить ВСЕ данные: кэш, настройки, прогресс и ЛОГИ? Приложение перезапустится.'))return;await clearTempData();await deleteDB('woland_db');await deleteDB('woland_logs');await deleteDB('woland_assets');MEM.clear();try{localStorage.clear();sessionStorage.clear();}catch(e){}location.reload();}
- else if(act==='wipe-temp'){if(!confirm('Очистить временные данные? Медиа и логи сохранятся.'))return;await clearTempData();location.reload();}
- else if(act==='wipe-media'){if(!confirm('Очистить кэш медиа? Логи сохранятся.'))return;await clearCaches();await deleteDB('woland_assets');MEM.clear();location.reload();}
+ else if(act==='wipe-all'){if(!confirm('Очистить ВСЕ данные?'))return;await clearTempData();await deleteDB('woland_db');await deleteDB('woland_logs');await deleteDB('woland_assets');MEM.clear();try{localStorage.clear();sessionStorage.clear();}catch(e){}location.reload();}
+ else if(act==='wipe-temp'){if(!confirm('Очистить временные данные?'))return;await clearTempData();location.reload();}
+ else if(act==='wipe-media'){if(!confirm('Очистить кэш медиа?'))return;await clearCaches();await deleteDB('woland_assets');MEM.clear();location.reload();}
  else if(act==='wipe-saves'){if(!confirm('Очистить настройки и прогресс?'))return;try{Object.keys(localStorage).forEach(k=>{if(k!=='woland_version')localStorage.removeItem(k);});sessionStorage.clear();}catch(e){}location.reload();}
  else if(act==='save-logs-all')openLogsPanelAll();
  else if(act==='save-logs-session')openLogsPanelSession();
  else if(act==='save-logs-range')openLogsPanelRange();
 }
 document.querySelectorAll('.rec-btn').forEach(b=>{if(b.dataset.rec)b.addEventListener('click',()=>recAction(b.dataset.rec));});
-
 async function renderMediaList(){
  const host=$('media-list');host.innerHTML='<div class="media-summary">Чтение load.json и кэша...</div>';
  try{
@@ -664,7 +749,7 @@ async function renderMediaList(){
  }catch(e){host.innerHTML='<div class="media-summary" style="color:#ff6b6b">Ошибка: '+(e.message||e)+'</div>';}
 }
 
-/* ================= логи ================= */
+/* логи */
 function openLogsPanelAll(){$('panel-logs-all').classList.add('show');(async()=>{try{const s=await WLogs.stats();$('lg-all-count').textContent='Записей в истории: '+s.db;}catch(e){$('lg-all-count').textContent='Записей: —';}})();}
 function openLogsPanelSession(){$('panel-logs-session').classList.add('show');(async()=>{try{const r=await WLogs.queryAsync({session:WLogs.sessionId});$('lg-session-count').textContent='Записей в сессии: '+r.length;}catch(e){$('lg-session-count').textContent='Записей: —';}})();}
 function openLogsPanelRange(){const t=new Date().toISOString().slice(0,10);$('lg-range-from-date').value=t;$('lg-range-to-date').value=t;$('lg-range-from-time').value='00:00';$('lg-range-to-time').value='23:59';$('panel-logs-range').classList.add('show');updateLogRangeCount();}
@@ -704,7 +789,6 @@ async function bootSequence(){
  const dEl=$('disclaimer-screen');if(dEl)dEl.classList.add('glitch-on');
  await sleep(400);
 
- /* дисклеймер уходит ТОЛЬКО по нажатию */
  await new Promise(res=>{let done=false;const f=()=>{if(done)return;done=true;document.removeEventListener('pointerdown',f);document.removeEventListener('keydown',f);res();};document.addEventListener('pointerdown',f);document.addEventListener('keydown',f);});
  if(FROZEN)return;
  if(dEl)dEl.classList.remove('glitch-on');
@@ -712,6 +796,8 @@ async function bootSequence(){
  await sleep(350);
 
  activateScreen('loading-screen');
+ try{await Promise.race([CHALK.init(),sleep(3000)]);}catch(e){}
+ setStatus('Проверка...');
  pentStart();
  startLoadMusic();
  try{await runLoader();}
@@ -723,7 +809,6 @@ async function bootSequence(){
  pentStopSmooth();
  await sleep(900);
 
- /* финал: плавно чернеем → menu.js */
  if(fade){fade.style.display='block';fade.style.transition='opacity 1.5s ease-in-out';fade.style.opacity='1';}
  L('finish-black','экран плавно чернеет 1.5с',['fade-overlay.opacity = 1']);
  await sleep(1500);

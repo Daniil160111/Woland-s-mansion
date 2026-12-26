@@ -21,7 +21,6 @@
 html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;touch-action:none;}
 img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 
-/* восстановительное меню и тосты — системным шрифтом телефона */
 #recovery-screen,#recovery-screen *{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;}
 #toast{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;}
 
@@ -50,7 +49,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #install-btn,#install-skip{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
 
-/* ДИСКЛЕЙМЕР */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:relative;transition:opacity .3s ease,visibility .3s ease;}
 .disc-wrap{position:absolute;inset:0;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;transition:filter .3s ease,transform .3s ease;}
@@ -76,7 +74,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;}
 
-/* ЗАГРУЗКА */
 #loading-screen{background:#000;z-index:90;padding:0;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
 #loading-screen.active{opacity:1;}
 #load-redveil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,.45) 0%,rgba(28,0,0,.9) 100%);transition:opacity 1.2s ease;}
@@ -98,7 +95,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #load-retry:active{transform:scale(.96);}
 .load-fb{font-family:inherit;font-weight:bold;font-size:13px;}
 
-/* ВОССТАНОВЛЕНИЕ */
 #recovery-screen{background:#000;z-index:9500;justify-content:flex-start;padding:0;overflow:hidden;}
 .rec-head{width:100%;padding:calc(16px + env(safe-area-inset-top)) 20px 12px;background:linear-gradient(180deg,rgba(60,0,0,.6),transparent);border-bottom:1px solid #4a1515;flex-shrink:0;}
 .rec-title{font-size:19px;color:#ff7777;letter-spacing:3px;text-shadow:0 0 14px rgba(255,0,0,.6);}
@@ -154,7 +150,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 <body>
 
 <script>
-/* watchdog: если модуль index не поднялся — красный баннер с причиной вместо чёрной тишины */
 (function(){
   var shown=false;
   function banner(txt){
@@ -335,7 +330,7 @@ document.addEventListener('dragstart',e=>e.preventDefault());
 document.addEventListener('selectstart',e=>e.preventDefault());
 if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(e=>L('sw-register','SW не зарегистрирован',["register('./sw.js')"],e,'warn'));}
 
-/* ================= ДИСКЛЕЙМЕР: цепочка путей + фолбэк + watchdog ================= */
+/* ================= ДИСКЛЕЙМЕР: пути + фолбэк ================= */
 const DISC_PATHS=['./Текстуры/Логотип/Дисклеймер.jpg','./Текстуры/Меню/Дисклеймер.jpg','./Текстуры/Дисклеймер.jpg'];
 let discI=0,discFailed=false;
 window.__discNext=(img)=>{
@@ -351,7 +346,43 @@ function discShowFallback(why){
   L('disc-fallback','дисклеймер текстом: '+why,['discShowFallback()'],null,'warn');
 }
 
-/* ★ «чёрная точка» через canvas (без CSS/SVG-фильтров): серый фон текстур → строго #000 ★ */
+/* ================= ★ ПРЕДЗАГРУЗКА критичных медиа ПРИ ВХОДЕ ★ ================= */
+const PRELOAD={blobs:new Map(),urls:new Map(),promise:null};
+const CRITICAL=[
+  {id:'logo_l1',   paths:['./Текстуры/Логотип/L1-1.jpg']},
+  {id:'disclaimer',paths:DISC_PATHS},
+  {id:'font_atlas',paths:['./Текстуры/Меню/Шрифт.jpg']},
+  {id:'load_music',paths:['./Звуки/Меню/Загрузка.mp3']},
+  {id:'menu_music',paths:['./Звуки/Меню/Меню.mp3']},
+  {id:'menu_logo', paths:['./Текстуры/Меню/Название.png']}
+];
+function preloadCritical(){
+  L('preload-start','предзагрузка критичных медиа при входе: '+CRITICAL.length,['preloadCritical()']);
+  return Promise.all(CRITICAL.map(async(c)=>{
+    for(const p of c.paths){
+      try{
+        const r=await fetch(p,{cache:'default'});
+        if(!r.ok)continue;
+        const b=await r.blob();
+        PRELOAD.blobs.set(c.id,b);
+        PRELOAD.urls.set(c.id,URL.createObjectURL(b));
+        L('preload-ok',c.id+' ← '+p+' ('+Math.round(b.size/1024)+' КБ)',['preloadCritical()'],null,'debug');
+        try{
+          const eng=window.SoundsEngine;
+          if(eng&&eng.ctx&&(c.id==='load_music'||c.id==='menu_music')){
+            eng.loadedBuffers=eng.loadedBuffers||{};
+            const key=c.id==='load_music'?'load_theme':'menu_theme';
+            if(!eng.loadedBuffers[key])eng.loadedBuffers[key]=await eng.ctx.decodeAudioData(await b.arrayBuffer());
+          }
+        }catch(e){}
+        return;
+      }catch(e){}
+    }
+    L('preload-fail',c.id+' не предзагружен',['preloadCritical()'],null,'warn');
+  }));
+}
+
+/* ================= «чёрная точка» через canvas ================= */
 const BP_LEVEL=0.14;
 function blackPointSrc(img){
   const w=img.naturalWidth,h=img.naturalHeight;
@@ -369,20 +400,26 @@ function blackPointSrc(img){
   cx.putImageData(id,0,0);
   return cv.toDataURL('image/jpeg',0.88);
 }
+function imgFromURL(url){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url;});}
+async function bpSwap(imgEl,url){
+  try{
+    const im=await imgFromURL(url);
+    const data=blackPointSrc(im);
+    imgEl.dataset.bp='1';
+    imgEl.src=data||url;
+    L('bp-ok','чёрная точка применена: '+imgEl.id,['bpSwap()']);
+  }catch(e){
+    imgEl.src=url;
+    L('bp-fail','чёрная точка не применена: '+imgEl.id,[],e,'warn');
+  }
+}
 function bpOnLoad(imgId){
   const img=$(imgId);if(!img)return;
-  const run=()=>{
-    if(img.dataset.bp)return;
-    try{
-      const url=blackPointSrc(img);
-      if(url){img.dataset.bp='1';img.src=url;L('bp-ok','чёрная точка применена: '+imgId,['bpOnLoad()']);}
-    }catch(e){L('bp-fail','чёрная точка не применена: '+imgId,[],e,'warn');}
-  };
+  const run=()=>{if(img.dataset.bp||String(img.src).startsWith('data:'))return;bpSwap(img,img.src);};
   if(img.complete&&img.naturalWidth)run();
   else img.addEventListener('load',run,{once:true});
 }
 bpOnLoad('img-l1');
-bpOnLoad('disclaimer-img');
 
 /* i18n / установка */
 const translations={
@@ -425,7 +462,7 @@ async function safeInitAudio(){
   catch(e2){return false;}}
 }
 
-/* IndexedDB v2 + зеркало MEM */
+/* IndexedDB v2 + MEM */
 const DB_NAME='woland_assets',DB_VER=2,STORE='files';let db=null;const MEM=new Map();let IDB_OK=true;
 function initDB(){return new Promise((resolve)=>{if(db)return resolve();let rq;try{rq=indexedDB.open(DB_NAME,DB_VER);}catch(e){IDB_OK=false;return resolve();}
  rq.onupgradeneeded=e=>{const d=e.target.result;if(d.objectStoreNames.contains(STORE))d.deleteObjectStore(STORE);d.createObjectStore(STORE,{keyPath:'id'});};
@@ -483,14 +520,14 @@ async function fetchWithRetry(url,onBytes){
 }
 function classifyError(e){if(!e)return 'unknown';if(e.missing||/404/.test(e.message||''))return 'missing';if(!navigator.onLine||/network|Failed to fetch|Load failed/i.test(e.message||''))return 'offline';return 'storage';}
 
-/* меловой шрифт для экрана загрузки */
+/* меловой шрифт загрузки (атлас берём из предзагрузки) */
 const CHALK={
  ready:false,img:null,map:new Map(),cache:new Map(),medH:40,brightBg:false,
  ROWS:['АБВГДЕЁЖЗИЙК','ЛМНОПРСТУФХЦ','ЧШЩЪЫЬЭЮЯ','0123456789','.!?:;-_()"\u2019/+=*%№'],
  norm(s){return String(s).toUpperCase().replace(/,/g,'.').replace(/[–—]/g,'-').replace(/[«»]/g,'"').replace(/\u2018/g,'\u2019');},
  async init(){
   if(this.ready)return true;
-  const url=(window.GameAssets&&window.GameAssets.menu_font)||'./Текстуры/Меню/Шрифт.jpg';
+  const url=PRELOAD.urls.get('font_atlas')||(window.GameAssets&&window.GameAssets.menu_font)||'./Текстуры/Меню/Шрифт.jpg';
   const img=new Image();
   try{await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=url;});}
   catch(e){L('chalk-fail','атлас не загружен',[],e,'warn');return false;}
@@ -594,7 +631,7 @@ function pentLoop(now){
 function pentStart(){const el=$('pent-svg');if(!el)return;PENT.mode='spin';PENT.last=performance.now();if(!PENT.raf)PENT.raf=requestAnimationFrame(pentLoop);}
 function pentStopSmooth(){PENT.mode='stop';PENT.last=performance.now();if(!PENT.raf)PENT.raf=requestAnimationFrame(pentLoop);}
 
-/* UI загрузки (мелом) */
+/* UI загрузки */
 let LOAD_FAILED=false,LOAD_PAUSED=false;
 const MISSING=[];
 function setStatus(t){setChalkLoad($('load-line1'),t,{size:14,color:'#ffffff',glow:4});}
@@ -614,7 +651,7 @@ $('load-retry').addEventListener('click',()=>{L('load-retry','повтор',["lo
 window.addEventListener('offline',()=>{L('net-offline','сеть потеряна',[],null,'warn');if($('loading-screen').classList.contains('active')&&!LOAD_FAILED){LOAD_PAUSED=true;setStatus('Нет соединения...');pentStopSmooth();}});
 window.addEventListener('online',()=>{L('net-online','сеть восстановлена');if($('loading-screen').classList.contains('active')&&LOAD_PAUSED&&!LOAD_FAILED){LOAD_PAUSED=false;setStatus('Продолжаем...');pentStart();}});
 
-/* музыка загрузки: цикл, фейд 1.5 с до конца */
+/* музыка загрузки: цикл, фейд 1.5 с */
 const LOAD_MUSIC={running:false,src:null,gain:null,buf:null};
 const LM_FADE=1.5;
 async function startLoadMusic(){
@@ -622,6 +659,10 @@ async function startLoadMusic(){
  try{await safeInitAudio();}catch(e){}
  if(!eng||!eng.ctx){L('load-music-fail','нет AudioContext',[],null,'warn');return;}
  let buf=(eng.loadedBuffers&&eng.loadedBuffers['load_theme'])||null;
+ if(!buf){
+  const pb=PRELOAD.blobs.get('load_music');
+  if(pb){try{buf=await eng.ctx.decodeAudioData(await pb.arrayBuffer());eng.loadedBuffers=eng.loadedBuffers||{};eng.loadedBuffers['load_theme']=buf;}catch(e){}}
+ }
  if(!buf){
   try{
    const r=await fetch('./Звуки/Меню/Загрузка.mp3',{cache:'default'});
@@ -861,8 +902,15 @@ async function bootSequence(){
  if(fade){fade.style.transition='opacity 1.5s ease-in-out';fade.style.opacity='1';}
  await sleep(1500);if(FROZEN)return;
 
+ /* ★ ждём предзагрузку (макс 3.5 c) и подставляем готовый дисклеймер ДО показа ★ */
+ try{await Promise.race([PRELOAD.promise,sleep(3500)]);}catch(e){}
+ const dImg=$('disclaimer-img');
+ const dUrl=PRELOAD.urls.get('disclaimer');
+ if(dImg&&dUrl&&!dImg.dataset.bp){
+  try{await Promise.race([bpSwap(dImg,dUrl),sleep(1200)]);}catch(e){}
+ }
  activateScreen('disclaimer-screen');
- L('disc-shown','дисклеймер показан (ждёт нажатие)',['bootSequence()']);
+ L('disc-shown','дисклеймер показан: src='+(dImg?String(dImg.src).slice(0,26):'?')+' complete='+(dImg?dImg.complete:'?')+' nw='+(dImg?dImg.naturalWidth:'?')+' preload='+(dUrl?'да':'нет'],['bootSequence()']);
  setTimeout(()=>{const img=$('disclaimer-img');if(img&&(!img.complete||!img.naturalWidth))discShowFallback('таймаут 2.5 c');},2500);
  if(fade){fade.style.transition='opacity .6s ease';fade.style.opacity='0';}
  await sleep(300);await sleep(2400);if(FROZEN)return;
@@ -913,6 +961,13 @@ async function bootSequence(){
 
 async function startApp(){
  L('start-app','старт последовательности',['startApp()']);
+ /* ★ предзагрузка стартует СРАЗУ при входе, параллельно L1 ★ */
+ PRELOAD.promise=preloadCritical();
+ PRELOAD.promise.then(()=>{
+  const il=$('img-l1');
+  const u=PRELOAD.urls.get('logo_l1');
+  if(il&&u&&!il.complete&&!il.dataset.bp)bpSwap(il,u);
+ });
  if(sessionStorage.getItem('wm_boot_recovery')==='1'){
   sessionStorage.removeItem('wm_boot_recovery');
   activateScreen('screen-l1');

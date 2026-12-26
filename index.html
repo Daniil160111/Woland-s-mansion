@@ -41,7 +41,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 #footer-credit{position:absolute;bottom:15px;width:100%;text-align:center;font-size:12px;color:#555;}
 #install-btn,#install-skip{display:none;}
 [data-i18n]{transition:opacity .25s ease;}
-/* ★ ИСПРАВЛЕНО: position:fixed (было position:relative) — иначе #disclaimer-screen схлопывался в 0×0 и давал чёрный экран ★ */
 #disclaimer-screen{background:#000;cursor:pointer;z-index:100;padding:0;overflow:hidden;position:fixed;transition:opacity .3s ease,visibility .3s ease;}
 .disc-wrap{position:absolute;inset:0;}
 #disclaimer-img{width:100vw;height:100vh;object-fit:cover;display:block;}
@@ -57,8 +56,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .disc-fallback[hidden]{display:none;}
 .df-title{font-size:clamp(20px,4vh,34px);letter-spacing:.3em;color:#ff6b6b;text-shadow:0 0 14px rgba(255,0,0,.6);}
 .df-text{font-size:clamp(12px,1.9vh,16px);line-height:1.6;color:#cfcfcf;max-width:560px;}
-.disc-hint{position:absolute;bottom:calc(12px + env(safe-area-inset-bottom));left:0;width:100%;text-align:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:12px;font-weight:600;letter-spacing:.22em;color:#d6d6d6;text-shadow:0 1px 4px rgba(0,0,0,.9);animation:hint-pulse 1.8s ease-in-out infinite;z-index:4;}
-@keyframes hint-pulse{0%,100%{opacity:.45;}50%{opacity:1;}}
 #fade-overlay{position:fixed;inset:0;background:#000;z-index:50;pointer-events:none;opacity:0;transition:opacity 1.5s ease-in-out;}
 #white-overlay{position:fixed;inset:0;background:#fff;z-index:8500;pointer-events:none;opacity:0;}
 #loading-screen{background:#000;z-index:90;padding:0;opacity:0;transition:opacity .5s ease,visibility .5s ease;}
@@ -126,7 +123,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 .log-actions button:disabled{opacity:.5;cursor:wait;}
 #game-container{position:fixed;inset:0;z-index:10;display:none;background:#000;}
 #game-container.active{display:block;}
-@media (prefers-reduced-motion:reduce){.disc-scan,.disc-hint{animation:none!important;}}
+@media (prefers-reduced-motion:reduce){.disc-scan{animation:none!important;}}
 </style>
 </head>
 <body>
@@ -169,7 +166,6 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
     <div class="df-title">WOLAND'S MANSION</div>
     <div class="df-text">Игра содержит хоррор-сцены, резкие звуки и вспышки света.<br>Не рекомендуется людям с эпилепсией и впечатлительным игрокам.<br>Всё происходящее — вымысел.</div>
   </div>
-  <div class="disc-hint" id="disc-hint">НАЖМИТЕ, ЧТОБЫ ПРОДОЛЖИТЬ</div>
   <div class="disc-scan"></div>
 </section>
 <section id="loading-screen" class="screen">
@@ -249,7 +245,7 @@ img,canvas,video{pointer-events:none;-webkit-user-drag:none;}
 <script type="module">
 'use strict';
 window.__WM_BOOTED = true;
-const INDEX_VER = '26.12.26-r5';
+const INDEX_VER = '26.12.26-r6';
 const L=(a,m,c,e,lv)=>{try{if(!window.WLogs)return;(lv==='error'?WLogs.error:lv==='warn'?WLogs.warn:lv==='debug'?WLogs.debug:WLogs.info)('index',a,m,c,e);}catch(x){}};
 L('boot','запуск приложения, build '+INDEX_VER,["'use strict'"]);
 const $=id=>document.getElementById(id);
@@ -684,7 +680,6 @@ async function runLoader(){
   if(it.kind==='audio'){
    if(fmt==='other'){await deleteAsset(it.id);needDownload.push(it);continue;}
    if(rec.blobIsWav&&fmt==='wav'&&sizeOk(rec.srcSize||rec.blob.size,it.size)){bump(it);continue;}
-   /* ★ ИСПРАВЛЕНО: было `continue` без bump(it) → счётчик «Звуки 0/N» в фазе Проверки ★ */
    if(!rec.blobIsWav&&(fmt==='mp3'||fmt==='ogg'||fmt==='opus')){bump(it);continue;}
    await deleteAsset(it.id);needDownload.push(it);
   }else{
@@ -780,7 +775,6 @@ document.querySelectorAll('.rec-back').forEach(b=>b.addEventListener('click',()=
 async function clearCaches(){try{if(window.caches){const k=await caches.keys();await Promise.all(k.map(x=>caches.delete(x)));}}catch(e){}}
 async function clearTempData(){await clearCaches();try{if('serviceWorker'in navigator){const regs=await navigator.serviceWorker.getRegistrations();await Promise.all(regs.map(r=>r.unregister().catch(()=>false)));}}catch(e){}try{localStorage.removeItem('woland_version');Object.keys(localStorage).forEach(k=>{if(/temp|cache|block|ver|etag|route/i.test(k))localStorage.removeItem(k);});}catch(e){}try{sessionStorage.clear();}catch(e){}}
 function deleteDB(name){return new Promise(res=>{try{const rq=indexedDB.deleteDatabase(name);rq.onsuccess=()=>res(true);rq.onerror=()=>res(false);rq.onblocked=()=>res(false);setTimeout(()=>res(false),2500);}catch(e){res(false);}});}
-/* ★ перезагрузки: жёсткая навигация location.replace — reload() на этом Chrome мог молча не срабатывать ★ */
 function hardRestart(rec){
  const url='./?r='+Date.now()+(rec?'&rec=1':'');
  showToast(rec?'Переход в восстановление...':'Перезагрузка...');
@@ -866,13 +860,13 @@ async function bootSequence(){
  if(fade){fade.style.transition='opacity 1.5s ease-in-out';fade.style.opacity='1';}
  await sleep(1500);if(FROZEN)return;
 
- /* ★ дисклеймер: картинка НЕ обрабатывается; вход инлайн-транзишеном ★ */
+ /* ★ дисклеймер: картинка НЕ обрабатывается; вход инлайн-транзишеном (ускорен на 40%) ★ */
  activateScreen('disclaimer-screen');
  const dImg=$('disclaimer-img');
  if(dImg){
   dImg.style.opacity='0';dImg.style.transform='scale(1.06)';dImg.style.filter='blur(14px) brightness(2)';
   requestAnimationFrame(()=>{requestAnimationFrame(()=>{
-   dImg.style.transition='opacity 1.2s ease, transform 2.4s cubic-bezier(.2,.7,.2,1), filter 2.4s ease';
+   dImg.style.transition='opacity .72s ease, transform 1.44s cubic-bezier(.2,.7,.2,1), filter 1.44s ease';
    dImg.style.opacity='1';dImg.style.transform='scale(1)';dImg.style.filter='blur(0px) brightness(1)';
   });});
  }
@@ -887,15 +881,15 @@ async function bootSequence(){
   if(!vis)discShowFallback('невидим: '+(cs?cs.display+'/'+cs.opacity:'?'));
  },1200);
  setTimeout(()=>{const img=$('disclaimer-img');if(img&&(!img.complete||!img.naturalWidth))discShowFallback('таймаут 2.5 c');},2500);
- if(fade){fade.style.transition='opacity .6s ease';fade.style.opacity='0';}
- await sleep(300);await sleep(2400);if(FROZEN)return;
+ if(fade){fade.style.transition='opacity .36s ease';fade.style.opacity='0';}
+ await sleep(180);await sleep(1440);if(FROZEN)return;
  const dEl=$('disclaimer-screen');if(dEl)dEl.classList.add('glitch-on');
- await sleep(400);
+ await sleep(240);
  await new Promise(res=>{let done=false;const f=()=>{if(done)return;done=true;document.removeEventListener('pointerdown',f);document.removeEventListener('keydown',f);res();};document.addEventListener('pointerdown',f);document.addEventListener('keydown',f);});
  if(FROZEN)return;
  if(dEl)dEl.classList.remove('glitch-on');
  if(dEl)dEl.classList.add('out');
- await sleep(350);
+ await sleep(210);
 
  activateScreen('loading-screen');
  try{await Promise.race([CHALK.init(),sleep(3000)]);}catch(e){}
